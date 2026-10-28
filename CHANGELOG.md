@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: Rust/C source-file selection now lives in one internal language registry (no behavior change).
 - core: a Rust statement marker with no statement after it has nothing to cover: `aristo stamp` reports it and leaves it out of the index. It used to be indexed with a hash of the marker itself.
 - core: Rust statement markers now track the following statement; old marker-only proofs become stale.
 - core: Rust covered-region hashes now preserve CRLF bytes; evidence anchored to normalized newlines becomes stale on restamp.
