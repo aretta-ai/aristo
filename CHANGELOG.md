@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: Rust statement markers now track the following statement; terminal markers fail extraction and old marker-only proofs become stale.
 - core: Rust covered-region hashes now preserve CRLF bytes; evidence anchored to normalized newlines becomes stale on restamp.
 - tests: a kitchen-sink project (`crates/aristo-cli/tests/e2e/`) is run end to end through the CLI, and what a user sees is compared exactly. A change that alters that output has to update the snapshot, so it shows up in review.
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
