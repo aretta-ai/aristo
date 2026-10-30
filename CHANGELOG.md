@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: add versioned, source-scoped claim IDs for safe migration away from traversal-dependent identities.
 - core: the language registry records each language's identity and is tested against conflicting extensions (no behavior change).
 - core: Rust/C source-file selection now lives in one internal language registry (no behavior change).
 - core: a Rust statement marker with no statement after it has nothing to cover: `aristo stamp` reports it and leaves it out of the index. It used to be indexed with a hash of the marker itself.
