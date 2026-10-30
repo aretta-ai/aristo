@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: scope generated claim IDs to source files; ambiguous claims require unique explicit IDs. Restamp and reverify legacy idless claims; old proofs are archived.
 - core: add versioned, source-scoped claim IDs for safe migration away from traversal-dependent identities.
 - core: the language registry records each language's identity and is tested against conflicting extensions (no behavior change).
 - core: Rust/C source-file selection now lives in one internal language registry (no behavior change).

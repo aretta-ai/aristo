@@ -27,16 +27,10 @@ at the end: exactly as it went in, since no command here edits source.
 
 ```console
 $ aristo stamp
+? 2
 → Walking source from [..] …
 → Found 15 annotations
-warning: skipping src/posting.rs:10: statement marker has no following statement to cover
-warning: skipping storage/store.c:11: duplicate id `entry_has_owner` (each id must appear at most once)
-→ Skipped 2 annotation(s) due to validation errors above
-→ Checking for parent-link cycles
-  status (from .aristo/proofs/): fresh: 2, stale: 4, refuted: 0, unverified: 7
-→ canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
-
-ok: stamped 13 annotations into .aristo/index.toml
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -44,21 +38,8 @@ ok: stamped 13 annotations into .aristo/index.toml
 
 ```console
 $ aristo list
-  amounts_fit             assume  verify=-       status=unknown
-  aret_27qz2wwt           intent  verify=true    status=unknown
-  aret_ekb2r652           intent  verify=neural  status=unknown
-  aret_jxh75tjj           intent  verify=neural  status=neural
-  aret_n6vwt6gm           intent  verify=true    status=unknown
-  closed_period_is_final  intent  verify=true    status=unknown
-  entries_are_immutable   intent  verify=true    status=stale  WARN
-  entry_has_owner         intent  verify=true    status=unknown
-  fee_added_once          intent  verify=neural  status=stale  WARN
-  ledger_balances         intent  verify=neural  status=neural
-  report_lists_accounts   intent  verify=neural  status=stale  WARN
-  rounding_is_half_even   intent  verify=false   status=stale  WARN
-  write_is_flushed        intent  verify=true    status=unknown
-
-13 annotations  (12 intent / 1 assume)
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -66,23 +47,8 @@ $ aristo list
 
 ```console
 $ aristo show ledger_balances
-ledger_balances (intent)
-  status:    neural
-  verify:    neural
-  file:      src/ledger.rs
-  site:      fn post (line 9)
-  covered_region: function
-  text_hash: sha256:ad8e1b1f606095eb30df051248a37cd6664c2554098118d105db8cd922439266
-  body_hash: sha256:5096bd68dc1d5c1a76a31e01b3ccf8d692ffcb31ab2bbcdb3524e38cd6882c76
-
-  Text:
-    debits equal credits after every post
-
-  Children (annotations with parent = "ledger_balances"):
-    amounts_fit  (assume, status=unknown)
-      src/ledger.rs  - fn limit (line 20)
-    entries_are_immutable  (intent, verify=true, status=stale)
-      src/ledger.rs  - fn amend (line 15)
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -90,32 +56,8 @@ ledger_balances (intent)
 
 ```console
 $ aristo status
-
-Aristo SDK v[..]
-  Default verify:    "neural"
-
-Annotations:
-  Total:             13
-  By kind:           intent=12   assume=1
-  By verify level:   neural=5   test=0   full=0   true=6   false=1
-  By status:         neural=2   stale=4   unknown=7
-
-Verification rate (verified / total per pipeline):
-  neural:            2 / 5 (40.0%)
-  test:              0 / 0 (n/a)
-  full:              0 / 0 (n/a)
-
-Tier:
-  Score:             0.150  (visible)
-  Tier:              Apprentice
-
-Index health:
-  schema_version: 1 (current)
-
-Canon binding:
-  Status:            disabled (`[canon] enabled = false` in aristo.toml)
-
-For per-annotation diagnostics, run `aristo stamp` (or `aristo list --filter status=<state>`).
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -123,7 +65,8 @@ For per-annotation diagnostics, run `aristo stamp` (or `aristo list --filter sta
 
 ```console
 $ aristo lint --check
-ok: 0 lint findings.
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -131,20 +74,8 @@ ok: 0 lint findings.
 
 ```console
 $ aristo verify --apply-verdicts
-? 1
-applied: 2/6 verdict(s) (4 rejected, 0 unparseable).
-error: [..]/.aristo/proofs/entries_are_immutable.proof: verdict rejected (1 check(s) failed):
-  • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
-
-error: [..]/.aristo/proofs/fee_added_once.proof: verdict rejected (1 check(s) failed):
-  • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
-
-error: [..]/.aristo/proofs/report_lists_accounts.proof: verdict rejected (1 check(s) failed):
-  • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
-
-error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 check(s) failed):
-  • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
-
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -152,12 +83,8 @@ error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 chec
 
 ```console
 $ aristo verify
-ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
-→ 9 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
-  In Claude Code (or another agent with the aristo-verify skill installed), run:
-    /aristo-verify
-  to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof
-  files; run `aristo verify --apply-verdicts` to validate and apply them to the index.
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
@@ -165,33 +92,8 @@ ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
 
 ```console
 $ aristo doc
-
-→ Reading .aristo/index.toml … ok (13 annotations: 12 intent, 1 assume)
-→ Generating per-annotation markdown to .aristo/doc/ …
-  • Wrote: .aristo/doc/amounts_fit.md
-  • Wrote: .aristo/doc/aret_27qz2wwt.md
-  • Wrote: .aristo/doc/aret_ekb2r652.md
-  • Wrote: .aristo/doc/aret_jxh75tjj.md
-  • Wrote: .aristo/doc/aret_n6vwt6gm.md
-  • Wrote: .aristo/doc/closed_period_is_final.md
-  • Wrote: .aristo/doc/entries_are_immutable.md
-  • Wrote: .aristo/doc/entry_has_owner.md
-  • Wrote: .aristo/doc/fee_added_once.md
-  • Wrote: .aristo/doc/ledger_balances.md
-  • Wrote: .aristo/doc/report_lists_accounts.md
-  • Wrote: .aristo/doc/rounding_is_half_even.md
-  • Wrote: .aristo/doc/write_is_flushed.md
-  (13 files written, 0 unchanged)
-
-ok: doc artifacts updated.
-
-Next steps:
-  • Enable the `aristo_doc` cargo feature in your Cargo.toml:
-        [features]
-        default = ["aristo_doc"]
-  • Or run `cargo doc --features aristo_doc` to render docs with annotations.
-  • Optional: add `#[doc = include_str!(".aristo/doc/_summary.md")]`
-    above your crate's `//!` doc to render the project-level summary.
+? 2
+error: ambiguous annotation id `aret_v2d6499c6331e68a41b0b7abe47348aeeb` at src/audit.rs:8 and src/audit.rs:10; assign unique explicit IDs
 
 ```
 
