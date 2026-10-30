@@ -29,7 +29,7 @@ $ aristo stamp
 warning: skipping storage/store.c:4: duplicate id `entry_has_owner` (each id must appear at most once)
 → Skipped 1 annotation(s) due to validation errors above
 → Checking for parent-link cycles
-  status (from .aristo/proofs/): fresh: 4, stale: 2, refuted: 0, unverified: 8
+  status (from .aristo/proofs/): fresh: 3, stale: 3, refuted: 0, unverified: 8
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
 ok: stamped 14 annotations into .aristo/index.toml
@@ -51,7 +51,7 @@ $ aristo list
   fee_added_once          intent  verify=neural  status=neural
   ledger_balances         intent  verify=neural  status=neural
   period_is_closed        intent  verify=true    status=unknown
-  report_lists_accounts   intent  verify=neural  status=neural
+  report_lists_accounts   intent  verify=neural  status=stale  WARN
   rounding_is_half_even   intent  verify=false   status=stale  WARN
   write_is_flushed        intent  verify=true    status=unknown
 
@@ -95,15 +95,15 @@ Annotations:
   Total:             14
   By kind:           intent=13   assume=1
   By verify level:   neural=5   test=0   full=0   true=7   false=1
-  By status:         neural=4   stale=2   unknown=8
+  By status:         neural=3   stale=3   unknown=8
 
 Verification rate (verified / total per pipeline):
-  neural:            4 / 5 (80.0%)
+  neural:            3 / 5 (60.0%)
   test:              0 / 0 (n/a)
   full:              0 / 0 (n/a)
 
 Tier:
-  Score:             0.200  (visible)
+  Score:             0.150  (visible)
   Tier:              Apprentice
 
 Index health:
@@ -129,9 +129,12 @@ ok: 0 lint findings.
 ```console
 $ aristo verify --apply-verdicts
 ? 1
-applied: 4/6 verdict(s) (2 rejected, 0 unparseable).
+applied: 3/6 verdict(s) (3 rejected, 0 unparseable).
 error: [..]/.aristo/proofs/entries_are_immutable.proof: verdict rejected (1 check(s) failed):
   • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
+
+error: [..]/.aristo/proofs/report_lists_accounts.proof: verdict rejected (1 check(s) failed):
+  • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
 
 error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 check(s) failed):
   • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
@@ -143,8 +146,8 @@ error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 chec
 
 ```console
 $ aristo verify
-ok: 0 annotations verified, 6 skipped (2 documentation-only, 4 already clean).
-→ 8 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
+ok: 0 annotations verified, 5 skipped (2 documentation-only, 3 already clean).
+→ 9 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
   In Claude Code (or another agent with the aristo-verify skill installed), run:
     /aristo-verify
   to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof
