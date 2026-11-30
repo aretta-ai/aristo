@@ -38,6 +38,7 @@ warning: skipping storage/store.c:11: duplicate id `entry_has_owner`, also at sr
 → Checking for parent-link cycles
   • aret_jxh75tjj: archived orphan proof → .aristo/archive/proofs/aret_jxh75tjj.proof
   status (from .aristo/proofs/): fresh: 1, stale: 4, refuted: 0, unverified: 5
+warning: closed_period_is_final (src/posting.rs): parent `period_closes` names no claim
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
 ok: stamped 10 annotations into .aristo/index.toml
@@ -124,7 +125,9 @@ For per-annotation diagnostics, run `aristo stamp` (or `aristo list --filter sta
 
 ```console
 $ aristo lint --check
-ok: 0 lint findings.
+? 1
+error: 1 lint finding (error severity)
+  • closed_period_is_final (src/posting.rs:[..]): dangling_parent (parent `period_closes` names no claim)
 
 ```
 

@@ -41,6 +41,16 @@ pub enum IndexEntry {
     Assume(AssumeEntry),
 }
 
+impl IndexEntry {
+    /// The entry's parent link, whichever kind of annotation it is.
+    pub fn parent(&self) -> Option<&ParentLink> {
+        match self {
+            Self::Intent(entry) => entry.parent.as_ref(),
+            Self::Assume(entry) => entry.parent.as_ref(),
+        }
+    }
+}
+
 /// `intent` annotation: a verifiable claim about code. Carries a verify
 /// level, may be server-bound, may carry a verification certificate.
 ///

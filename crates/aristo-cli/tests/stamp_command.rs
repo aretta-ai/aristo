@@ -1227,3 +1227,24 @@ fn stamp_reports_identical_claims_on_two_items_that_share_a_site_label() {
         ));
     assert_eq!(only_id(&read_index(tmp.path())), "kept");
 }
+
+#[test]
+fn stamp_warns_about_a_parent_that_names_no_claim_and_keeps_the_claim() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    write_lib(
+        tmp.path(),
+        "#[aristo::intent(\"root\", id = \"root\")] fn a() {}\n\
+         #[aristo::intent(\"held\", id = \"held\", parent = \"root\")] fn b() {}\n\
+         #[aristo::intent(\"lost\", id = \"lost\", parent = \"ghost\")] fn c() {}\n",
+    );
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains(
+            "warning: lost (src/lib.rs): parent `ghost` names no claim",
+        ))
+        .stderr(contains("parent `root`").not());
+    lookup(&read_index(tmp.path()), "lost");
+}
