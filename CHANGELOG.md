@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: claims that share an id are each reported by `aristo stamp`, with the other's location, and none of them is indexed. A repeated explicit id used to let the later claim replace the earlier one, under a warning that named the wrong one.
 - core: document legacy ID helpers as compatibility APIs; new indexing uses source-scoped identities.
 - cli: rebuild legacy claim-ID caches on read so upgrades cannot retain obsolete proof associations before restamping.
 - cli: guard claim-ID migrations with regressions for proof transfer, legacy archival, file moves, and duplicate IDs.

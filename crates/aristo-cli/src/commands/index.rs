@@ -50,7 +50,8 @@ pub(crate) fn walk_options_from_workspace(ws: &Workspace) -> CliResult<WalkOptio
      Because the generated id is a pure function of identity, re-stamping \
      unchanged source mints the same ids, so the index keeps each entry's \
      prior status and proof instead of treating it as removed-then-new. \
-     Duplicate identities abort the build; source order must not choose an owner.",
+     Annotations that share an id are each reported and none is indexed, so \
+     source order never chooses an owner.",
     verify = "test",
     id = "build_entries_assigns_deterministic_ids_when_missing"
 )]
@@ -61,9 +62,13 @@ pub(crate) fn build_entries(
     let mut entries: BTreeMap<AnnotationId, IndexEntry> = BTreeMap::new();
     let mut parents_map: HashMap<AnnotationId, Vec<AnnotationId>> = HashMap::new();
     let mut skipped = 0usize;
-    let mut owners: BTreeMap<AnnotationId, &DiscoveredAnnotation> = BTreeMap::new();
 
-    for d in discovered {
+    // An id for every usable annotation first, so that all the annotations
+    // sharing one are known before any of them is indexed. Both collections
+    // hold positions in `discovered`.
+    let mut resolved: Vec<(usize, AnnotationId)> = Vec::new();
+    let mut owners: BTreeMap<AnnotationId, Vec<usize>> = BTreeMap::new();
+    for (position, d) in discovered.iter().enumerate() {
         if let Some(problem) = d.annotation.problem {
             eprintln!(
                 "warning: skipping {}:{}: {problem}",
@@ -76,15 +81,17 @@ pub(crate) fn build_entries(
         let Some(ann_id) = resolve_id(d, &mut skipped) else {
             continue;
         };
-        if let Some(previous) = owners.insert(ann_id.clone(), d) {
-            return Err(CliError::Other {
-                message: format!(
-                    "ambiguous annotation id `{ann_id}` at {}:{} and {}:{}; assign unique explicit IDs",
-                    previous.file.display(), previous.annotation.line,
-                    d.file.display(), d.annotation.line,
-                ),
-                exit_code: 2,
-            });
+        owners.entry(ann_id.clone()).or_default().push(position);
+        resolved.push((position, ann_id));
+    }
+
+    for (position, ann_id) in resolved {
+        let d = &discovered[position];
+        let sharers = &owners[&ann_id];
+        if sharers.len() > 1 {
+            warn_shared_id(discovered, position, sharers, &ann_id);
+            skipped += 1;
+            continue;
         }
         let Some(parent_ids) = resolve_parent_ids(d, &mut skipped) else {
             continue;
@@ -104,6 +111,42 @@ pub(crate) fn build_entries(
         eprintln!("→ Skipped {skipped} annotation(s) due to validation errors above");
     }
     Ok((entries, parents_map))
+}
+
+/// Warns that `discovered[position]` is skipped because its id is shared,
+/// naming every other annotation in `sharers` (positions in `discovered`).
+fn warn_shared_id(
+    discovered: &[DiscoveredAnnotation],
+    position: usize,
+    sharers: &[usize],
+    id: &AnnotationId,
+) {
+    let place = |position: usize| {
+        let d = &discovered[position];
+        format!("{}:{}", d.file.display(), d.annotation.line)
+    };
+    let others = sharers
+        .iter()
+        .filter(|&&other| other != position)
+        .map(|&other| place(other))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let all_idless = sharers
+        .iter()
+        .all(|&sharer| discovered[sharer].annotation.id.is_none());
+    if all_idless {
+        eprintln!(
+            "warning: skipping {}: identical to the claim at {others} (same file, site and text); \
+             give each its own explicit `id`",
+            place(position)
+        );
+    } else {
+        eprintln!(
+            "warning: skipping {}: duplicate id `{id}`, also at {others}; \
+             each id must appear at most once",
+            place(position)
+        );
+    }
 }
 
 fn resolve_id(d: &DiscoveredAnnotation, skipped: &mut usize) -> Option<AnnotationId> {

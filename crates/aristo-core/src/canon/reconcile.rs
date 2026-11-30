@@ -89,7 +89,8 @@ pub struct RawLiveIds {
 #[aristo::intent(
     "The reconcile's live-id authority is derived from the RAW walk, \
      before build_entries validation: an annotation skipped with a \
-     warning (invalid parent id or invalid verify value) \
+     warning (invalid parent id, invalid verify value, or an id shared \
+     with another annotation) \
      still contributes its id, and an idless annotation contributes \
      the same deterministic aret_* id build_entries would mint \
      (same relative path and source identity). Treating \

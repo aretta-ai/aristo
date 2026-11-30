@@ -687,11 +687,11 @@ fn stamp_idless_reword_changes_id() {
 }
 
 #[test]
-fn stamp_idless_duplicates_require_explicit_ids() {
-    // Position cannot safely identify identical claims after a deletion.
+fn stamp_reports_each_of_two_identical_idless_claims_and_indexes_neither() {
+    // Position cannot safely identify identical claims after a deletion, so
+    // neither gets an id; each is reported, and the rest of the file is indexed.
     let tmp = tempfile::tempdir().unwrap();
     aristo_in(tmp.path()).arg("init").assert().success();
-    let original_index = fs::read(tmp.path().join(".aristo/index.toml")).unwrap();
     write_lib(
         tmp.path(),
         r#"
@@ -700,19 +700,23 @@ fn stamp_idless_duplicates_require_explicit_ids() {
                 let _a = 1;
                 aristo::intent_stmt!("loop body is independent");
                 let _b = 2;
+                aristo::intent_stmt!("the sum fits", id = "sum_fits");
+                let _c = _a + _b;
             }
         "#,
     );
     aristo_in(tmp.path())
-        .arg("stamp")
+        .args(["stamp", "--skip-canon"])
         .assert()
-        .failure()
-        .code(2)
-        .stderr(contains("assign unique explicit IDs"));
-    assert_eq!(
-        fs::read(tmp.path().join(".aristo/index.toml")).unwrap(),
-        original_index
-    );
+        .success()
+        .stderr(contains(
+            "warning: skipping src/lib.rs:3: identical to the claim at src/lib.rs:5",
+        ))
+        .stderr(contains(
+            "warning: skipping src/lib.rs:5: identical to the claim at src/lib.rs:3",
+        ))
+        .stderr(contains("give each its own explicit `id`"));
+    assert_eq!(only_id(&read_index(tmp.path())), "sum_fits");
 }
 
 #[test]
@@ -1171,18 +1175,15 @@ fn moving_an_idless_claim_requires_new_evidence() {
 }
 
 #[test]
-fn duplicate_explicit_ids_fail_without_replacing_the_existing_index() {
+fn stamp_reports_both_claims_that_share_an_explicit_id_and_indexes_neither() {
+    // Neither claim may win: whichever were indexed would take the other's proof.
     let tmp = tempfile::tempdir().unwrap();
     aristo_in(tmp.path()).arg("init").assert().success();
     write_lib(
         tmp.path(),
-        "#[aristo::intent(\"claim\", id = \"shared\")] fn a() {} ",
+        "#[aristo::intent(\"claim\", id = \"shared\")] fn a() {}\n\
+         #[aristo::intent(\"another\", id = \"unique\")] fn c() {}\n",
     );
-    aristo_in(tmp.path())
-        .args(["stamp", "--skip-canon"])
-        .assert()
-        .success();
-    let before = fs::read(tmp.path().join(".aristo/index.toml")).unwrap();
     fs::write(
         tmp.path().join("b.c"),
         "// @aristo intent(\"different claim\", id = \"shared\")\nint b(void) { return 0; }",
@@ -1191,11 +1192,38 @@ fn duplicate_explicit_ids_fail_without_replacing_the_existing_index() {
     aristo_in(tmp.path())
         .args(["stamp", "--skip-canon"])
         .assert()
-        .failure()
-        .code(2)
-        .stderr(contains("ambiguous annotation id `shared`"));
-    assert_eq!(
-        fs::read(tmp.path().join(".aristo/index.toml")).unwrap(),
-        before
+        .success()
+        .stderr(contains(
+            "warning: skipping b.c:1: duplicate id `shared`, also at src/lib.rs:1",
+        ))
+        .stderr(contains(
+            "warning: skipping src/lib.rs:1: duplicate id `shared`, also at b.c:1",
+        ));
+    assert_eq!(only_id(&read_index(tmp.path())), "unique");
+}
+
+#[test]
+fn stamp_reports_identical_claims_on_two_items_that_share_a_site_label() {
+    // A site label does not name the module, so `fn new` in two modules of one
+    // file is one label, and identical idless claims on them cannot be told
+    // apart. That is reported, not fatal.
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    write_lib(
+        tmp.path(),
+        "#[aristo::intent(\"stays indexed\", id = \"kept\")] fn c() {}\n\
+         mod a { #[aristo::intent(\"never panics\")] pub fn new() {} }\n\
+         mod b { #[aristo::intent(\"never panics\")] pub fn new() {} }\n",
     );
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains(
+            "warning: skipping src/lib.rs:2: identical to the claim at src/lib.rs:3",
+        ))
+        .stderr(contains(
+            "warning: skipping src/lib.rs:3: identical to the claim at src/lib.rs:2",
+        ));
+    assert_eq!(only_id(&read_index(tmp.path())), "kept");
 }
