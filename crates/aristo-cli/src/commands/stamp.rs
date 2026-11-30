@@ -818,6 +818,8 @@ pub(crate) fn merge_status_from_proofs(
     entries: &mut std::collections::BTreeMap<AnnotationId, IndexEntry>,
     ws: &crate::Workspace,
 ) -> CliResult<()> {
+    let default_method = ws.load_config().verify.effective_default_method();
+
     // PHASE 1 — focal anchor check only (no cross-entry dependency).
     let mut focal: Vec<(AnnotationId, Status)> = Vec::new();
     for (id, entry) in entries.iter() {
@@ -867,7 +869,7 @@ pub(crate) fn merge_status_from_proofs(
         // validates (drift caught here is structural — refuted-sibling ground,
         // attempts budget, method mismatch, body shape — not the anchor drift
         // already handled in Phase 1).
-        if !validate(id, &pf, &snapshot, &ws.root).is_empty() {
+        if !validate(id, &pf, &snapshot, &ws.root, default_method).is_empty() {
             if let Some(e) = entries.get_mut(id) {
                 set_status(e, Status::Stale);
             }

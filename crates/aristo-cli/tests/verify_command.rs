@@ -803,3 +803,67 @@ rationale = "would close gap"
         "budget-exhausted entry must not be enqueued"
     );
 }
+
+/// A valid neural proof of one composition step, anchored at `text_h` and the
+/// all-zero body hash that `workspace_with_one_neural_intent` writes.
+fn neural_proof(text_h: &str) -> String {
+    let zero_hash = format!("sha256:{}", "0".repeat(64));
+    format!(
+        r#"[verdict]
+type = "verified"
+method = "neural"
+produced_at_text_hash = "{text_h}"
+produced_at_body_hash = "{zero_hash}"
+produced_by = "test@0"
+attempts = 1
+property_kind = "invariant"
+
+[verified.proof]
+conclusion = "the property holds"
+
+[[verified.proof.steps]]
+path = "0"
+claim = "trivially"
+relation_to_parent = "decomposes"
+grounds = [{{ kind = "composition", reason = "single-step proof" }}]
+"#
+    )
+}
+
+/// Rewrite the one intent's `verify` line in the hand-built index.
+fn set_verify(dir: &Path, verify: &str) {
+    let path = dir.join(".aristo/index.toml");
+    let index = fs::read_to_string(&path).unwrap();
+    assert!(index.contains("verify = \"neural\""));
+    fs::write(
+        path,
+        index.replace("verify = \"neural\"", &format!("verify = {verify}")),
+    )
+    .unwrap();
+}
+
+#[test]
+fn apply_verdicts_judges_verify_true_by_the_project_default_method() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text_h = workspace_with_one_neural_intent(tmp.path(), "my_intent", "the property holds");
+    set_verify(tmp.path(), "true");
+    write_proof(tmp.path(), "my_intent", &neural_proof(&text_h));
+
+    // The built-in default is "test", so a neural proof is the wrong method.
+    aristo_in(tmp.path())
+        .args(["verify", "--apply-verdicts"])
+        .assert()
+        .failure()
+        .stderr(contains("verdict.method"));
+
+    fs::write(
+        tmp.path().join("aristo.toml"),
+        "[verify]\ndefault_method = \"neural\"\n",
+    )
+    .unwrap();
+    aristo_in(tmp.path())
+        .args(["verify", "--apply-verdicts"])
+        .assert()
+        .success()
+        .stdout(contains("applied: 1/1 verdict(s)"));
+}

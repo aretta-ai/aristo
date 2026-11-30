@@ -96,6 +96,14 @@ pub struct VerifyConfig {
     pub cache: VerifyCacheConfig,
 }
 
+impl VerifyConfig {
+    /// The method `verify = true` resolves to: `default_method`, or `"test"`
+    /// when the project sets none.
+    pub fn effective_default_method(&self) -> VerifyMethod {
+        self.default_method.unwrap_or(VerifyMethod::Test)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyCacheConfig {
@@ -722,6 +730,14 @@ threshold = 200
         assert!(empty.instance.url.is_none());
         // Unknown key under [instance] is rejected (deny_unknown_fields).
         assert!(toml::from_str::<ConfigFile>("[instance]\nhost = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn the_default_method_is_test_unless_the_project_sets_one() {
+        let mut verify = VerifyConfig::default();
+        assert_eq!(verify.effective_default_method(), VerifyMethod::Test);
+        verify.default_method = Some(VerifyMethod::Neural);
+        assert_eq!(verify.effective_default_method(), VerifyMethod::Neural);
     }
 
     #[test]

@@ -147,7 +147,7 @@ pub(crate) fn run(
         if !matches_all(id, entry, &filters) {
             continue;
         }
-        if !rerun && skip_because_proof_still_holds(id, entry, &ws, &index) {
+        if !rerun && skip_because_proof_still_holds(id, entry, &ws, &index, &cfg) {
             stats.skipped_clean += 1;
             if counts_toward_canon_dispatch(id, entry, &cfg) {
                 skipped_clean_canon_full += 1;
@@ -539,10 +539,7 @@ fn resolve_verify_level(entry: &IndexEntry, cfg: &ConfigFile) -> VerifyLevel {
         IndexEntry::Assume(_) => return VerifyLevel::Bool(false),
     };
     match raw {
-        VerifyLevel::Bool(true) => match cfg.verify.default_method {
-            Some(m) => VerifyLevel::Method(m),
-            None => VerifyLevel::Method(VerifyMethod::Test), // the default
-        },
+        VerifyLevel::Bool(true) => VerifyLevel::Method(cfg.verify.effective_default_method()),
         other => other,
     }
 }
@@ -581,6 +578,7 @@ fn skip_because_proof_still_holds(
     entry: &IndexEntry,
     ws: &Workspace,
     index: &IndexFile,
+    cfg: &ConfigFile,
 ) -> bool {
     if !is_terminal_status(status_of(entry)) {
         return false;
@@ -596,7 +594,14 @@ fn skip_because_proof_still_holds(
     let Ok(pf) = ProofFile::parse(&raw) else {
         return false;
     };
-    validator::validate(id, &pf, index, &ws.root).is_empty()
+    validator::validate(
+        id,
+        &pf,
+        index,
+        &ws.root,
+        cfg.verify.effective_default_method(),
+    )
+    .is_empty()
 }
 
 fn is_terminal_status(s: Status) -> bool {

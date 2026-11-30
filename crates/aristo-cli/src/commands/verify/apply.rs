@@ -37,6 +37,7 @@ pub(crate) fn run_apply_verdicts(
     let mut updates: Vec<(AnnotationId, Status)> = Vec::new();
     let mut rejections: Vec<(PathBuf, ValidatorReport)> = Vec::new();
     let mut parse_errors: Vec<(PathBuf, String)> = Vec::new();
+    let default_method = ws.load_config().verify.effective_default_method();
 
     for path in collect_proof_files(&proofs_dir)? {
         let id = match id_from_filename(&path) {
@@ -60,7 +61,7 @@ pub(crate) fn run_apply_verdicts(
         if rewrite_hashes {
             clear_ground_hashes(&mut pf);
         }
-        let report = validate(&id, &pf, index, &ws.root);
+        let report = validate(&id, &pf, index, &ws.root, default_method);
         if !report.is_empty() {
             rejections.push((path, report));
             rejected += 1;
