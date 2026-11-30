@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: the agent reminder to capture an intent after a run of edits no longer spells the annotation as `aristo::intent`, which is Rust's form and was shown in C repositories too. It points at `aristo lang` for the syntax.
 - cli: a `parent` that names no claim is reported. `aristo stamp` warns and keeps the claim; `aristo lint --check` fails on it (rule `dangling_parent`, an error unless `[lint.rules.dangling_parent]` says otherwise). It used to be accepted silently.
 - core: when the parent graph has more than one cycle, `aristo stamp` reports the same one on every run (the first in id order). The report used to change from run to run.
 - cli: claims that share an id are each reported by `aristo stamp`, with the other's location, and none of them is indexed. A repeated explicit id used to let the later claim replace the earlier one, under a warning that named the wrong one.

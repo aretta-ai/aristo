@@ -200,6 +200,6 @@ Next steps:
 
 ```console
 $ aristo nudge --event post-tool-use
-{"hookSpecificOutput":{"additionalContext":"Aristo: 3 source edits since your last annotation. If any of them embodied a non-obvious decision (a chosen invariant, a refactor trap, an intentional-not-incomplete choice), capture it now with an `aristo::intent` while the rationale is fresh — see the aristo-authoring skill. Skip if the edits were purely mechanical.","hookEventName":"PostToolUse"}}
+{"hookSpecificOutput":{"additionalContext":"Aristo: 3 source edits since your last annotation. If any of them embodied a non-obvious decision (a chosen invariant, a refactor trap, an intentional-not-incomplete choice), capture it now as an Aristo intent while the rationale is fresh: `aristo lang` shows the syntax for this repository's language, and the aristo-authoring skill says what is worth capturing. Skip if the edits were purely mechanical.","hookEventName":"PostToolUse"}}
 
 ```
