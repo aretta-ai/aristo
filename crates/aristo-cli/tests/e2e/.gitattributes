@@ -1,0 +1,2 @@
+# The point of this file is its Windows line endings; git must not convert them.
+kitchen_sink.in/src/report.rs -text

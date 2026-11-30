@@ -1,0 +1,196 @@
+# The kitchen-sink project, end to end
+
+One small project that uses everything Aristo offers: a ledger with a Rust core and a C storage layer.
+Below are the commands a user runs on it, in order, and exactly what they see. A pull request that
+changes what a user sees changes this file, and that difference is its effect.
+
+What the project in `kitchen_sink.in/` holds:
+
+| Where | What |
+|---|---|
+| `src/ledger.rs` | a claim with a proof; a child claim that leaves `verify` to the project default (`neural`) and has a neural proof; an assume; a claim switched to `verify = false` that kept its proof |
+| `src/report.rs` | a claim whose proof was made when the file had LF line endings; the file now has CRLF |
+| `src/posting.rs` | a statement claim whose proof was made before its statement changed (the fee was 1 and is now 2); a statement marker with nothing after it; a claim whose `parent` names no claim |
+| `src/accounts/` | the same claim on the same function in two files, neither with an `id`; only the one in `checking.rs` was verified |
+| `src/audit.rs` | an id that `storage/store.c` uses too; one claim written twice in one function, with no `id` |
+| `storage/` | C claims; the one in `store.h` sits inside an include guard |
+| `docs/design.md`, `tools/check.py`, `legacy/OLD.RS` | text that looks like a claim, in files Aristo does not read |
+| `.aristo/nudge-state.toml` | three source edits since a claim was last written |
+
+The commands run on a copy of the project. `kitchen_sink.out/` holds `src/ledger.rs` as it must be
+at the end: exactly as it went in, since no command here edits source.
+
+## Index the project
+
+```console
+$ aristo stamp
+→ Walking source from [..] …
+→ Found 15 annotations
+warning: skipping storage/store.c:4: duplicate id `entry_has_owner` (each id must appear at most once)
+→ Skipped 1 annotation(s) due to validation errors above
+→ Checking for parent-link cycles
+  status (from .aristo/proofs/): fresh: 4, stale: 2, refuted: 0, unverified: 8
+→ canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
+
+ok: stamped 14 annotations into .aristo/index.toml
+
+```
+
+## Every claim and its status
+
+```console
+$ aristo list
+  amounts_fit             assume  verify=-       status=unknown
+  aret_27qz2wwt           intent  verify=true    status=unknown
+  aret_ekb2r652           intent  verify=neural  status=unknown
+  aret_jxh75tjj           intent  verify=neural  status=neural
+  aret_n6vwt6gm           intent  verify=true    status=unknown
+  closed_period_is_final  intent  verify=true    status=unknown
+  entries_are_immutable   intent  verify=true    status=stale  WARN
+  entry_has_owner         intent  verify=true    status=unknown
+  fee_added_once          intent  verify=neural  status=neural
+  ledger_balances         intent  verify=neural  status=neural
+  period_is_closed        intent  verify=true    status=unknown
+  report_lists_accounts   intent  verify=neural  status=neural
+  rounding_is_half_even   intent  verify=false   status=stale  WARN
+  write_is_flushed        intent  verify=true    status=unknown
+
+14 annotations  (13 intent / 1 assume)
+
+```
+
+## One claim in full
+
+```console
+$ aristo show ledger_balances
+ledger_balances (intent)
+  status:    neural
+  verify:    neural
+  file:      src/ledger.rs
+  site:      fn post (line 3)
+  covered_region: function
+  text_hash: sha256:ad8e1b1f606095eb30df051248a37cd6664c2554098118d105db8cd922439266
+  body_hash: sha256:fbfcdc474fbad99efe79f955068acd9492024cf33f35f79e8454a4ffc7078c41
+
+  Text:
+    debits equal credits after every post
+
+  Children (annotations with parent = "ledger_balances"):
+    amounts_fit  (assume, status=unknown)
+      src/ledger.rs  - fn limit (line 11)
+    entries_are_immutable  (intent, verify=true, status=stale)
+      src/ledger.rs  - fn amend (line 8)
+
+```
+
+## The project at a glance
+
+```console
+$ aristo status
+
+Aristo SDK v[..]
+  Default verify:    "neural"
+
+Annotations:
+  Total:             14
+  By kind:           intent=13   assume=1
+  By verify level:   neural=5   test=0   full=0   true=7   false=1
+  By status:         neural=4   stale=2   unknown=8
+
+Verification rate (verified / total per pipeline):
+  neural:            4 / 5 (80.0%)
+  test:              0 / 0 (n/a)
+  full:              0 / 0 (n/a)
+
+Tier:
+  Score:             0.200  (visible)
+  Tier:              Apprentice
+
+Index health:
+  schema_version: 1 (current)
+
+Canon binding:
+  Status:            disabled (`[canon] enabled = false` in aristo.toml)
+
+For per-annotation diagnostics, run `aristo stamp` (or `aristo list --filter status=<state>`).
+
+```
+
+## Check the wording and the links
+
+```console
+$ aristo lint --check
+ok: 0 lint findings.
+
+```
+
+## Apply the proofs on disk
+
+```console
+$ aristo verify --apply-verdicts
+? 1
+applied: 4/6 verdict(s) (2 rejected, 0 unparseable).
+error: [..]/.aristo/proofs/entries_are_immutable.proof: verdict rejected (1 check(s) failed):
+  • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
+
+error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 check(s) failed):
+  • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
+
+
+```
+
+## Ask for what is still unverified
+
+```console
+$ aristo verify
+ok: 0 annotations verified, 6 skipped (2 documentation-only, 4 already clean).
+→ 8 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
+  In Claude Code (or another agent with the aristo-verify skill installed), run:
+    /aristo-verify
+  to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof
+  files; run `aristo verify --apply-verdicts` to validate and apply them to the index.
+
+```
+
+## Render the claim pages
+
+```console
+$ aristo doc
+
+→ Reading .aristo/index.toml … ok (14 annotations: 13 intent, 1 assume)
+→ Generating per-annotation markdown to .aristo/doc/ …
+  • Wrote: .aristo/doc/amounts_fit.md
+  • Wrote: .aristo/doc/aret_27qz2wwt.md
+  • Wrote: .aristo/doc/aret_ekb2r652.md
+  • Wrote: .aristo/doc/aret_jxh75tjj.md
+  • Wrote: .aristo/doc/aret_n6vwt6gm.md
+  • Wrote: .aristo/doc/closed_period_is_final.md
+  • Wrote: .aristo/doc/entries_are_immutable.md
+  • Wrote: .aristo/doc/entry_has_owner.md
+  • Wrote: .aristo/doc/fee_added_once.md
+  • Wrote: .aristo/doc/ledger_balances.md
+  • Wrote: .aristo/doc/period_is_closed.md
+  • Wrote: .aristo/doc/report_lists_accounts.md
+  • Wrote: .aristo/doc/rounding_is_half_even.md
+  • Wrote: .aristo/doc/write_is_flushed.md
+  (14 files written, 0 unchanged)
+
+ok: doc artifacts updated.
+
+Next steps:
+  • Enable the `aristo_doc` cargo feature in your Cargo.toml:
+        [features]
+        default = ["aristo_doc"]
+  • Or run `cargo doc --features aristo_doc` to render docs with annotations.
+  • Optional: add `#[doc = include_str!(".aristo/doc/_summary.md")]`
+    above your crate's `//!` doc to render the project-level summary.
+
+```
+
+## The reminder a coding agent gets after three edits
+
+```console
+$ aristo nudge --event post-tool-use
+{"hookSpecificOutput":{"additionalContext":"Aristo: 3 source edits since your last annotation. If any of them embodied a non-obvious decision (a chosen invariant, a refactor trap, an intentional-not-incomplete choice), capture it now with an `aristo::intent` while the rationale is fresh — see the aristo-authoring skill. Skip if the edits were purely mechanical.","hookEventName":"PostToolUse"}}
+
+```
