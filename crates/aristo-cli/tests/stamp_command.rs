@@ -1000,3 +1000,30 @@ fn stamp_marks_marker_only_evidence_stale() {
         aristo_core::index::Status::Stale
     );
 }
+
+#[test]
+fn stamp_reports_a_marker_with_no_following_statement_and_indexes_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    fs::write(
+        tmp.path().join("lib.rs"),
+        "fn first() { aristo::intent_stmt!(\"dangling\", id = \"dangling_claim\"); }\n\
+         fn second() { aristo::intent_stmt!(\"anchored\", id = \"anchored_claim\"); let value = 1; }\n",
+    )
+    .unwrap();
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains(
+            "warning: skipping lib.rs:1: statement marker has no following statement",
+        ));
+    let index = read_index(tmp.path());
+    let has = |id: &str| {
+        index
+            .entries
+            .contains_key(&aristo_core::index::AnnotationId::parse(id).unwrap())
+    };
+    assert!(has("anchored_claim"));
+    assert!(!has("dangling_claim"));
+}

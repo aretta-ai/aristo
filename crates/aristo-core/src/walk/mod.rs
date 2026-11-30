@@ -23,7 +23,8 @@ pub use count::{
     count_fns_in_source, count_fns_per_module, count_fns_per_module_with, FnCountByModule,
 };
 pub use extract::{
-    extract_from_source, AnnotationForm, ExtractError, ExtractedAnnotation, ParentRaw,
+    extract_from_source, AnnotationForm, AnnotationProblem, ExtractError, ExtractedAnnotation,
+    ParentRaw,
 };
 pub use extract_c::{
     extract_c_expose_directives, extract_c_inspect_directives, extract_from_c_source,
