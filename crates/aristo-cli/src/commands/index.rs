@@ -66,6 +66,15 @@ pub(crate) fn build_entries(
     let mut ordinal_counter: HashMap<(AnnotationKind, String, String), usize> = HashMap::new();
 
     for d in discovered {
+        if let Some(problem) = d.annotation.problem {
+            eprintln!(
+                "warning: skipping {}:{}: {problem}",
+                d.file.display(),
+                d.annotation.line
+            );
+            skipped += 1;
+            continue;
+        }
         let Some(ann_id) = resolve_id(d, &mut skipped, &mut ordinal_counter) else {
             continue;
         };
@@ -306,6 +315,7 @@ mod tests {
                 covered_region: aristo_core::index::CoveredRegion::Function,
                 text_hash: aristo_core::hash::text_hash("x"),
                 body_hash: aristo_core::hash::body_hash("x"),
+                problem: None,
             },
         };
         assert_eq!(

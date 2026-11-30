@@ -1,4 +1,7 @@
-use aristo_core::{hash::body_hash, walk::extract_from_source};
+use aristo_core::{
+    hash::body_hash,
+    walk::{extract_from_source, AnnotationProblem},
+};
 
 #[test]
 fn markers_cover_the_following_target_in_open_visit_contexts() {
@@ -28,10 +31,24 @@ fn statement_hash_tracks_only_the_attached_statement() {
 }
 
 #[test]
-fn terminal_markers_are_rejected_instead_of_hashing_themselves() {
-    let error = extract_from_source("fn work() { aristo::intent_stmt!(\"claim\"); }").unwrap_err();
-    assert!(
-        error.to_string().contains("no following statement"),
-        "{error}"
+fn a_marker_with_no_following_statement_is_reported_and_the_rest_is_still_read() {
+    let source = "fn first() { aristo::intent_stmt!(\"dangling\"); }\n\
+                  fn second() { aristo::intent_stmt!(\"anchored\"); let value = 1; }\n\
+                  fn third() { let value = 1; aristo::intent_stmt!(\"one\"); aristo::assume_stmt!(\"two\"); }";
+    let annotations = extract_from_source(source).unwrap();
+    let seen: Vec<_> = annotations
+        .iter()
+        .map(|a| (a.text.as_str(), a.problem))
+        .collect();
+    let dangling = Some(AnnotationProblem::MarkerWithoutStatement);
+    assert_eq!(
+        seen,
+        [
+            ("dangling", dangling),
+            ("anchored", None),
+            ("one", dangling),
+            ("two", dangling)
+        ]
     );
+    assert_eq!(annotations[1].body_hash, body_hash("let value = 1;"));
 }

@@ -827,6 +827,7 @@ mod tests {
                 covered_region: crate::index::CoveredRegion::Function,
                 text_hash: crate::hash::text_hash(text),
                 body_hash: crate::hash::body_hash("fn body() {}"),
+                problem: None,
             },
         }
     }

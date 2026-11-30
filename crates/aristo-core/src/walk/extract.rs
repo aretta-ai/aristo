@@ -73,6 +73,21 @@ pub struct ExtractedAnnotation {
     pub text_hash: Sha256,
     /// Hash of the covered region's source bytes, verbatim.
     pub body_hash: Sha256,
+    /// Why this annotation cannot be used as written, when it cannot.
+    /// `aristo stamp` reports it and leaves the claim out of the index;
+    /// the rest of the file is read as usual.
+    pub problem: Option<AnnotationProblem>,
+}
+
+/// Why an annotation that was found in source cannot be used as written.
+/// Its `Display` text is the reason shown to the author.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AnnotationProblem {
+    /// A statement marker ends its block, so there is no statement for it
+    /// to cover.
+    #[error("statement marker has no following statement to cover")]
+    MarkerWithoutStatement,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,16 +116,12 @@ pub fn extract_from_source(source: &str) -> Result<Vec<ExtractedAnnotation>, Ext
     let file: syn::File = syn::parse_str(source)?;
     let mut visitor = Walker::new(source);
     visitor.visit_file(&file);
-    if let Some(error) = visitor.error {
-        return Err(error.into());
-    }
     Ok(visitor.found)
 }
 
 struct Walker<'a> {
     source: &'a str,
     found: Vec<ExtractedAnnotation>,
-    error: Option<syn::Error>,
     /// Site label active for any `intent_stmt!` / `assume_stmt!` invocation
     /// discovered during a `visit_block` descent. Set when entering an
     /// item-level fn / impl-method / trait default method; restored on
@@ -125,7 +136,6 @@ impl<'a> Walker<'a> {
         Self {
             source,
             found: Vec::new(),
-            error: None,
             current_site: None,
         }
     }
@@ -170,10 +180,18 @@ impl<'a> Walker<'a> {
         }
     }
 
+    #[aristo::intent(
+        "A statement marker that ends its block is returned with `problem` \
+         set and an empty covered region. It is never dropped and never an \
+         extraction error, so one misplaced marker cannot hide the other \
+         annotations of its file or stop a command.",
+        verify = "test",
+        id = "marker_without_statement_is_reported_not_fatal"
+    )]
     fn process_stmt_macro(
         &mut self,
         stmt: &syn::StmtMacro,
-        target: &syn::Stmt,
+        target: Option<&syn::Stmt>,
         enclosing_site: &str,
     ) {
         let Some(kind) = match_aristo_stmt_macro(&stmt.mac) else {
@@ -182,15 +200,25 @@ impl<'a> Walker<'a> {
         let Ok(args) = stmt.mac.parse_body::<AnnotationArgs>() else {
             return;
         };
-        self.found.push(make_annotation(
-            kind,
-            AnnotationForm::Statement,
-            args,
-            enclosing_site,
-            stmt.span().start().line,
-            CoveredRegion::Statement,
-            source_slice(self.source, target.span()),
-        ));
+        let (covered, problem) = match target {
+            Some(target) => (source_slice(self.source, target.span()), None),
+            None => (
+                String::new(),
+                Some(AnnotationProblem::MarkerWithoutStatement),
+            ),
+        };
+        self.found.push(ExtractedAnnotation {
+            problem,
+            ..make_annotation(
+                kind,
+                AnnotationForm::Statement,
+                args,
+                enclosing_site,
+                stmt.span().start().line,
+                CoveredRegion::Statement,
+                covered,
+            )
+        });
     }
 }
 
@@ -217,6 +245,7 @@ pub(crate) fn make_annotation(
         covered_region,
         text_hash: text_h,
         body_hash: body_h,
+        problem: None,
     }
 }
 
@@ -253,16 +282,7 @@ impl<'ast> Visit<'ast> for Walker<'_> {
                     let target = node.stmts[index + 1..].iter().find(|candidate| {
                         !matches!(candidate, syn::Stmt::Macro(m) if match_aristo_stmt_macro(&m.mac).is_some())
                     });
-                    if let Some(target) = target {
-                        self.process_stmt_macro(marker, target, &site);
-                    } else {
-                        self.error.get_or_insert_with(|| {
-                            syn::Error::new(
-                                marker.span(),
-                                "Aristo marker has no following statement",
-                            )
-                        });
-                    }
+                    self.process_stmt_macro(marker, target, &site);
                 }
             }
             syn::visit::visit_stmt(self, stmt);
