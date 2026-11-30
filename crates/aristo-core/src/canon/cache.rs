@@ -370,10 +370,7 @@ impl CacheEntry {
             .iter()
             .map(|m| (m.canon_id.as_str(), m.version.as_str()))
             .collect();
-        if stale_in(&accepted_pairs) {
-            return false;
-        }
-        true
+        !stale_in(&accepted_pairs)
     }
 
     /// Is this `(canon_id, text_hash)` tuple already suppressed by
