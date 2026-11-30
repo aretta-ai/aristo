@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: an intent switched to `verify = false` is no longer marked stale by a proof it kept, and `aristo verify --apply-verdicts` no longer fails on that proof. The proof stays on disk and counts again once the claim is checkable.
 - cli: a proof is judged by the method its claim resolves to. A claim with `verify = true`, or with no `verify`, takes `[verify] default_method`; the proof validator used to refuse every proof of such a claim, so it went stale at each `aristo stamp`.
 - cli: the agent reminder to capture an intent after a run of edits no longer spells the annotation as `aristo::intent`, which is Rust's form and was shown in C repositories too. It points at `aristo lang` for the syntax.
 - cli: a `parent` that names no claim is reported. `aristo stamp` warns and keeps the claim; `aristo lint --check` fails on it (rule `dangling_parent`, an error unless `[lint.rules.dangling_parent]` says otherwise). It used to be accepted silently.

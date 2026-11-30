@@ -867,3 +867,22 @@ fn apply_verdicts_judges_verify_true_by_the_project_default_method() {
         .success()
         .stdout(contains("applied: 1/1 verdict(s)"));
 }
+
+#[test]
+fn apply_verdicts_leaves_the_kept_proof_of_a_documentation_only_intent_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text_h = workspace_with_one_neural_intent(tmp.path(), "my_intent", "the property holds");
+    set_verify(tmp.path(), "false");
+    let proof = neural_proof(&text_h);
+    write_proof(tmp.path(), "my_intent", &proof);
+
+    aristo_in(tmp.path())
+        .args(["verify", "--apply-verdicts"])
+        .assert()
+        .success()
+        .stderr(contains("error").not());
+    assert_eq!(
+        fs::read_to_string(tmp.path().join(".aristo/proofs/my_intent.proof")).unwrap(),
+        proof
+    );
+}

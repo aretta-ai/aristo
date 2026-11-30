@@ -37,7 +37,7 @@ warning: skipping storage/store.c:11: duplicate id `entry_has_owner`, also at sr
 → Skipped 5 annotation(s) due to validation errors above
 → Checking for parent-link cycles
   • aret_jxh75tjj: archived orphan proof → .aristo/archive/proofs/aret_jxh75tjj.proof
-  status (from .aristo/proofs/): fresh: 2, stale: 3, refuted: 0, unverified: 5
+  status (from .aristo/proofs/): fresh: 2, stale: 2, refuted: 0, unverified: 6
 warning: closed_period_is_final (src/posting.rs): parent `period_closes` names no claim
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
@@ -57,7 +57,7 @@ $ aristo list
   fee_added_once                           intent  verify=neural  status=stale  WARN
   ledger_balances                          intent  verify=neural  status=neural
   report_lists_accounts                    intent  verify=neural  status=stale  WARN
-  rounding_is_half_even                    intent  verify=false   status=stale  WARN
+  rounding_is_half_even                    intent  verify=false   status=unknown
   write_is_flushed                         intent  verify=true    status=unknown
 
 10 annotations  (9 intent / 1 assume)
@@ -100,7 +100,7 @@ Annotations:
   Total:             10
   By kind:           intent=9   assume=1
   By verify level:   neural=5   test=0   full=0   true=3   false=1
-  By status:         neural=2   stale=3   unknown=5
+  By status:         neural=2   stale=2   unknown=6
 
 Verification rate (verified / total per pipeline):
   neural:            1 / 5 (20.0%)
@@ -136,15 +136,12 @@ error: 1 lint finding (error severity)
 ```console
 $ aristo verify --apply-verdicts
 ? 1
-applied: 2/5 verdict(s) (3 rejected, 0 unparseable).
+applied: 2/4 verdict(s) (2 rejected, 0 unparseable).
 error: [..]/.aristo/proofs/fee_added_once.proof: verdict rejected (1 check(s) failed):
   • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
 
 error: [..]/.aristo/proofs/report_lists_accounts.proof: verdict rejected (1 check(s) failed):
   • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
-
-error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 check(s) failed):
-  • verdict.method: focal entry is documentation only (an assume, or verify = false); it accepts no proof
 
 
 ```

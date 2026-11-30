@@ -1323,3 +1323,35 @@ fn stamp_judges_a_proof_by_the_project_default_method_when_the_claim_names_none(
         );
     }
 }
+
+#[test]
+fn stamp_does_not_judge_a_documentation_only_intent_by_a_proof_it_still_has() {
+    use aristo_core::{index::Status, proof::VerdictType};
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    let source = |verify: &str| {
+        format!("#[aristo::intent(\"returns one\", verify = {verify}, id = \"claim\")] fn value() -> i32 {{ 1 }}")
+    };
+    let stamp = || {
+        aristo_in(tmp.path())
+            .args(["stamp", "--skip-canon"])
+            .assert()
+            .success();
+    };
+    write_lib(tmp.path(), &source("\"neural\""));
+    stamp();
+    write_valid_proof(tmp.path(), "claim", VerdictType::Verified);
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Neural);
+
+    // Made documentation only: the proof stays on disk and says nothing.
+    write_lib(tmp.path(), &source("false"));
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Unknown);
+    assert!(tmp.path().join(".aristo/proofs/claim.proof").is_file());
+
+    // Made checkable again: the kept proof still matches, so it counts again.
+    write_lib(tmp.path(), &source("\"neural\""));
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Neural);
+}

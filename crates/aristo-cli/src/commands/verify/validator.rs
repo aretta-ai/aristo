@@ -673,6 +673,13 @@ fn entry_hashes(entry: &IndexEntry) -> (Sha256, Sha256) {
     }
 }
 
+/// True for an entry a proof can speak for: an intent that is not
+/// `verify = false`. An assume or a documentation-only intent is never
+/// judged by a proof, not even one it kept from when it was checkable.
+pub(crate) fn accepts_proof(entry: &IndexEntry) -> bool {
+    entry_verify(entry) != VerifyLevel::Bool(false)
+}
+
 fn entry_verify(entry: &IndexEntry) -> VerifyLevel {
     match entry {
         IndexEntry::Intent(e) => e.verify,

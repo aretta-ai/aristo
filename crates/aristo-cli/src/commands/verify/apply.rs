@@ -17,7 +17,7 @@ use aristo_core::proof::{Ground, ProofFile, VerdictType};
 
 use crate::commands::index::atomic_write;
 use crate::commands::verify::validator::{
-    parse_line_range, slice_lines, validate, ValidatorReport,
+    accepts_proof, parse_line_range, slice_lines, validate, ValidatorReport,
 };
 use crate::{CliError, CliResult, Workspace};
 
@@ -47,6 +47,15 @@ pub(crate) fn run_apply_verdicts(
                 continue;
             }
         };
+        // A proof kept by an entry that is now documentation only is neither
+        // applied nor rejected: it says nothing until the entry is checkable.
+        if index
+            .entries
+            .get(&id)
+            .is_some_and(|entry| !accepts_proof(entry))
+        {
+            continue;
+        }
         let raw = fs::read_to_string(&path).map_err(|e| CliError::Other {
             message: format!("read {}: {e}", path.display()),
             exit_code: 1,
