@@ -23,6 +23,7 @@ fn extraction(d: &DiscoveredAnnotation) -> Value {
         "text": a.text, "raw_verify": a.verify, "id": a.id, "parent": parent,
         "site": a.site, "line": a.line, "covered_region": a.covered_region,
         "text_hash": a.text_hash, "body_hash": a.body_hash,
+        "problem": a.problem.map(|problem| problem.to_string()),
     })
 }
 

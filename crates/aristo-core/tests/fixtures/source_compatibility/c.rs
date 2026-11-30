@@ -19,3 +19,6 @@ fn nested() {
         }
     };
 }
+fn dangling() {
+    aristo::intent_stmt!("nothing follows this marker");
+}

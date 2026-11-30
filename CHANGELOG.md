@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- tests: the Rust/C reference corpus also pins a statement marker with no statement after it: what the walker returns for it and the warning `aristo stamp` prints.
 - cli: guard mixed Rust/C stamp ids, parent links and hashes against fixed reference outputs before the language-provider changes, together with the warning for each claim `stamp` leaves out.
 - core: pin Rust/C extraction outputs across LF and CRLF (functions, methods, trait signatures, types, nested expressions, headers with and without an include guard) to guard the source-provider refactor.
 - cli: corrected two C-instrumentation surface footguns found by the ART stress test. The `aristo lang` C cheat sheet no longer over-promises that `site = "..."` reaches a *macro-defined* function — `site` matches a real definition elsewhere in the file (the helper a definition-macro delegates to), and cannot reach a function synthesized by a macro (no definition exists to match). And `aristo instrument vendor-c`'s guidance now states that any file using `ARISTO_TU_LOCAL` includes `aristo.h` in both builds, so the vendor include path must be on the production compile line too (previously the message implied production needed nothing from the vendored dir).
