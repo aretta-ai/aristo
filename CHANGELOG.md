@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: C annotations inside a header guard are now found. Every real C header wraps its body in `#ifndef X / #define X … #endif`, which tree-sitter nests in a `preproc_ifdef` node; the extractor walked only the file's direct children, so it silently found **zero** directives (intents, `inspect`, `expose`) in any guarded header — while `#pragma once` happened to work. The C walks now flatten through `#ifndef`/`#ifdef`/`#if` conditionals (every branch, since we can't evaluate them), so directives in guarded headers and feature-gated blocks are extracted. Surfaced by instrumenting a real C codebase (an adaptive radix tree).
 - cli: an intent switched to `verify = false` is no longer marked stale by a proof it kept, and `aristo verify --apply-verdicts` no longer fails on that proof. The proof stays on disk and counts again once the claim is checkable.
 - cli: a proof is judged by the method its claim resolves to. A claim with `verify = true`, or with no `verify`, takes `[verify] default_method`; the proof validator used to refuse every proof of such a claim, so it went stale at each `aristo stamp`.
 - cli: the agent reminder to capture an intent after a run of edits no longer spells the annotation as `aristo::intent`, which is Rust's form and was shown in C repositories too. It points at `aristo lang` for the syntax.
