@@ -16,7 +16,7 @@
 //! are NOT cycle errors — they're caught by `aristo stamp`'s separate
 //! id-resolution pass and surfaced with a different diagnostic.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use crate::index::AnnotationId;
 
@@ -56,7 +56,18 @@ fn format_path(path: &[AnnotationId]) -> String {
     verify = "neural",
     id = "detect_cycles_returns_first_cycle_only"
 )]
-pub fn detect_cycles(parents: &HashMap<AnnotationId, Vec<AnnotationId>>) -> Result<(), CycleError> {
+#[aristo::intent(
+    "The search starts from the ids in ascending order and follows each \
+     id's parents in the order they were written, so the same graph gives \
+     the same cycle on every run. The graph is an ordered map for that \
+     reason: starting from a hash map's iteration order would make the \
+     report differ between runs of one command on one tree.",
+    verify = "test",
+    id = "detect_cycles_report_is_the_same_on_every_run"
+)]
+pub fn detect_cycles(
+    parents: &BTreeMap<AnnotationId, Vec<AnnotationId>>,
+) -> Result<(), CycleError> {
     let mut visited: HashSet<AnnotationId> = HashSet::new();
     let mut on_stack: HashSet<AnnotationId> = HashSet::new();
     let mut path: Vec<AnnotationId> = Vec::new();
@@ -74,7 +85,7 @@ pub fn detect_cycles(parents: &HashMap<AnnotationId, Vec<AnnotationId>>) -> Resu
 
 fn dfs(
     node: &AnnotationId,
-    parents: &HashMap<AnnotationId, Vec<AnnotationId>>,
+    parents: &BTreeMap<AnnotationId, Vec<AnnotationId>>,
     visited: &mut HashSet<AnnotationId>,
     on_stack: &mut HashSet<AnnotationId>,
     path: &mut Vec<AnnotationId>,
@@ -115,7 +126,7 @@ mod tests {
         AnnotationId::parse(s).expect("test id must parse")
     }
 
-    fn graph(edges: &[(&str, &[&str])]) -> HashMap<AnnotationId, Vec<AnnotationId>> {
+    fn graph(edges: &[(&str, &[&str])]) -> BTreeMap<AnnotationId, Vec<AnnotationId>> {
         edges
             .iter()
             .map(|(node, parents)| (id(node), parents.iter().map(|p| id(p)).collect::<Vec<_>>()))
@@ -123,8 +134,26 @@ mod tests {
     }
 
     #[test]
+    fn the_same_cycle_is_reported_on_every_call() {
+        // Two separate cycles. Which one a hash map reaches first changes from
+        // one map to the next, so the report used to change between runs.
+        let edges: &[(&str, &[&str])] = &[
+            ("m", &["n"]),
+            ("n", &["m"]),
+            ("a", &["b"]),
+            ("b", &["a"]),
+            ("y", &["z"]),
+            ("z", &["y"]),
+        ];
+        for _ in 0..64 {
+            let err = detect_cycles(&graph(edges)).unwrap_err();
+            assert_eq!(err.path, vec![id("a"), id("b")]);
+        }
+    }
+
+    #[test]
     fn empty_graph_is_acyclic() {
-        let g = HashMap::new();
+        let g = BTreeMap::new();
         detect_cycles(&g).unwrap();
     }
 
@@ -216,7 +245,7 @@ mod tests {
         let edges: Vec<(String, Vec<String>)> = (0..10)
             .map(|i| (format!("n{i}"), vec![format!("n{}", (i + 1) % 10)]))
             .collect();
-        let g: HashMap<AnnotationId, Vec<AnnotationId>> = edges
+        let g: BTreeMap<AnnotationId, Vec<AnnotationId>> = edges
             .iter()
             .map(|(n, ps)| (id(n), ps.iter().map(|p| id(p)).collect()))
             .collect();
