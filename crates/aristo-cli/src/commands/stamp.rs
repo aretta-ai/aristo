@@ -115,6 +115,7 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
         },
         entries,
     };
+    warn_on_dangling_parents(&index);
     let toml_text = toml::to_string_pretty(&index).map_err(|e| CliError::Other {
         message: format!("serializing index.toml: {e}"),
         exit_code: 1,
@@ -615,6 +616,15 @@ fn warn_on_counterexamples(index: &IndexFile) {
         "    Inspect: aristo show <id>     |     Re-verify after fixing: \
          aristo verify --rerun --filter id=<id>"
     );
+}
+
+/// One warning per parent id that names no claim. The claim stays indexed:
+/// only its link is wrong, and `aristo lint --check` is what fails on it.
+fn warn_on_dangling_parents(index: &IndexFile) {
+    for (id, parent) in index.dangling_parents() {
+        let (file, _) = entry_location(&index.entries[id]);
+        eprintln!("warning: {id} ({file}): parent `{parent}` names no claim");
+    }
 }
 
 fn entry_status(entry: &IndexEntry) -> Status {

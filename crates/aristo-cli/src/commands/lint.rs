@@ -1,5 +1,6 @@
 //! `aristo lint --check [--strict]` — static text-quality pass over
-//! every annotation in the index.
+//! every annotation in the index, plus one check of its structure: a
+//! `parent` that names no claim.
 //!
 //! Pure text analysis per mockup 07 D3. No LLM, no I/O beyond reading
 //! the index. Rule catalog is a closed set in [`rules`]; per-project
@@ -48,17 +49,13 @@ pub(crate) fn run(check: bool, fix: bool, strict: bool) -> CliResult<()> {
 
     let mut findings: Vec<Finding> = Vec::new();
     for (id, entry) in &index.entries {
-        let text = entry_text(entry);
-        let file = entry_file(entry).to_string();
-        for outcome in rules::run_check_rules(text, &overrides) {
-            findings.push(Finding {
-                id: id.clone(),
-                file: file.clone(),
-                rule: outcome.rule_name,
-                severity: outcome.severity,
-                message: outcome.message,
-            });
+        for outcome in rules::run_check_rules(entry_text(entry), &overrides) {
+            findings.push(Finding::new(id, entry, outcome));
         }
+    }
+    for (id, parent) in index.dangling_parents() {
+        let outcome = rules::dangling_parent(parent, &overrides);
+        findings.push(Finding::new(id, &index.entries[id], outcome));
     }
 
     findings.sort_by(|a, b| match a.id.cmp(&b.id) {
@@ -128,6 +125,18 @@ struct Finding {
     rule: &'static str,
     severity: Severity,
     message: String,
+}
+
+impl Finding {
+    fn new(id: &AnnotationId, entry: &IndexEntry, outcome: rules::CheckOutcome) -> Self {
+        Self {
+            id: id.clone(),
+            file: entry_file(entry).to_string(),
+            rule: outcome.rule_name,
+            severity: outcome.severity,
+            message: outcome.message,
+        }
+    }
 }
 
 fn entry_text(entry: &IndexEntry) -> &str {

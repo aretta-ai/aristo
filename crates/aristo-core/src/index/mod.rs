@@ -138,6 +138,32 @@ impl IndexFile {
         }
         Ok(())
     }
+
+    /// Every `(claim, parent)` pair whose `parent` names no entry of this
+    /// index, ordered by claim id and, within one claim, as its parents were
+    /// written.
+    #[aristo::intent(
+        "A parent id is dangling exactly when it is not a key of this index. \
+         Every such pair is returned, one per missing parent, and a parent \
+         that is present is never returned. The order follows the ordered \
+         entry map, so two runs over one index list the same pairs in the \
+         same order.",
+        verify = "test",
+        id = "dangling_parents_are_exactly_the_parent_ids_missing_from_the_index"
+    )]
+    pub fn dangling_parents(&self) -> Vec<(&AnnotationId, &AnnotationId)> {
+        self.entries
+            .iter()
+            .flat_map(|(id, entry)| {
+                entry
+                    .parent()
+                    .into_iter()
+                    .flat_map(ParentLink::iter)
+                    .map(move |parent| (id, parent))
+            })
+            .filter(|(_, parent)| !self.entries.contains_key(*parent))
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -207,6 +233,39 @@ mod tests {
             generated_at: None,
             source_root: None,
         }
+    }
+
+    #[test]
+    fn dangling_parents_lists_each_parent_that_names_no_entry() {
+        let id = |s: &str| AnnotationId::parse(s).unwrap();
+        let intent_with = |parent: Option<ParentLink>| {
+            IndexEntry::Intent(IntentEntry {
+                parent,
+                ..local_intent()
+            })
+        };
+        let file = IndexFile {
+            meta: meta_minimal(),
+            entries: BTreeMap::from([
+                (id("root"), intent_with(None)),
+                (
+                    id("held"),
+                    intent_with(Some(ParentLink::Single(id("root")))),
+                ),
+                (
+                    id("lost"),
+                    intent_with(Some(ParentLink::Single(id("ghost")))),
+                ),
+                (
+                    id("mixed"),
+                    intent_with(Some(ParentLink::Multiple(vec![id("root"), id("phantom")]))),
+                ),
+            ]),
+        };
+        assert_eq!(
+            file.dangling_parents(),
+            [(&id("lost"), &id("ghost")), (&id("mixed"), &id("phantom"))]
+        );
     }
 
     #[test]

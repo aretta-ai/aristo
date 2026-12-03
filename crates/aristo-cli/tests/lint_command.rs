@@ -290,3 +290,55 @@ fn multiple_findings_listed_in_stable_order() {
         "findings should be sorted by id (alpha before bravo); got:\n{stdout}"
     );
 }
+
+#[test]
+fn a_parent_that_names_no_claim_is_an_error_finding() {
+    let tmp = tempfile::tempdir().unwrap();
+    workspace_with_one_intent(
+        tmp.path(),
+        "child",
+        "every key maps to at most one cell",
+        "src/x.rs",
+        &[],
+    );
+    let index_path = tmp.path().join(".aristo/index.toml");
+    let mut index = fs::read_to_string(&index_path).unwrap();
+    index.push_str("parent = \"ghost\"\n");
+    fs::write(&index_path, index).unwrap();
+
+    aristo_in(tmp.path())
+        .args(["lint", "--check"])
+        .assert()
+        .failure()
+        .code(1)
+        .stdout(contains("child"))
+        .stdout(contains("dangling_parent"))
+        .stdout(contains("parent `ghost` names no claim"));
+}
+
+#[test]
+fn a_dangling_parent_follows_its_configured_severity() {
+    let tmp = tempfile::tempdir().unwrap();
+    workspace_with_one_intent(
+        tmp.path(),
+        "child",
+        "every key maps to at most one cell",
+        "src/x.rs",
+        &[("dangling_parent", "warn")],
+    );
+    let index_path = tmp.path().join(".aristo/index.toml");
+    let mut index = fs::read_to_string(&index_path).unwrap();
+    index.push_str("parent = \"ghost\"\n");
+    fs::write(&index_path, index).unwrap();
+
+    aristo_in(tmp.path())
+        .args(["lint", "--check"])
+        .assert()
+        .success();
+    aristo_in(tmp.path())
+        .args(["lint", "--check", "--strict"])
+        .assert()
+        .failure()
+        .code(1)
+        .stdout(contains("dangling_parent"));
+}

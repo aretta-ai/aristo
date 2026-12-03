@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use aristo_core::config::{ConfigFile, Severity as CoreSeverity};
+use aristo_core::index::AnnotationId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Severity {
@@ -69,6 +70,17 @@ pub(crate) fn run_check_rules(text: &str, overrides: &Overrides) -> Vec<CheckOut
     }
     out.extend(check_weasel_words(text, overrides));
     out
+}
+
+/// The one rule about structure rather than text: `parent` names no claim in
+/// the index. An error by default, because every reader of the parent graph
+/// would otherwise show the claim as a root.
+pub(crate) fn dangling_parent(parent: &AnnotationId, overrides: &Overrides) -> CheckOutcome {
+    CheckOutcome {
+        rule_name: "dangling_parent",
+        severity: overrides.for_rule("dangling_parent", Severity::Error),
+        message: format!("parent `{parent}` names no claim"),
+    }
 }
 
 fn check_empty_text(text: &str, overrides: &Overrides) -> Option<CheckOutcome> {

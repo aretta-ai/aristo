@@ -13,8 +13,9 @@
 //! the path simply has length 1.
 //!
 //! References to ids that aren't in the map (orphan parent references)
-//! are NOT cycle errors — they're caught by `aristo stamp`'s separate
-//! id-resolution pass and surfaced with a different diagnostic.
+//! are NOT cycle errors. They are listed by
+//! [`IndexFile::dangling_parents`](crate::index::IndexFile::dangling_parents),
+//! which `aristo stamp` warns about and `aristo lint --check` fails on.
 
 use std::collections::{BTreeMap, HashSet};
 
