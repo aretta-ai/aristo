@@ -370,13 +370,18 @@ fn print_additional_context(event_name: &str, context: &str) {
 }
 
 /// PostToolUse agent nudge body: prod the coding agent to capture intent.
+///
+/// The text names no language's syntax, because it is shown in every
+/// repository: `aristo lang` is where the agent reads the form to write.
 fn authoring_debt_context(edits: usize) -> String {
     format!(
         "Aristo: {edits} source edits since your last annotation. If any of \
          them embodied a non-obvious decision (a chosen invariant, a refactor \
-         trap, an intentional-not-incomplete choice), capture it now with an \
-         `aristo::intent` while the rationale is fresh — see the \
-         aristo-authoring skill. Skip if the edits were purely mechanical."
+         trap, an intentional-not-incomplete choice), capture it now as an \
+         Aristo intent while the rationale is fresh: `aristo lang` shows the \
+         syntax for this repository's language, and the aristo-authoring \
+         skill says what is worth capturing. Skip if the edits were purely \
+         mechanical."
     )
 }
 
@@ -478,6 +483,17 @@ mod tests {
         assert_eq!(parse_event("stop"), None);
         assert_eq!(parse_event("Stop"), None);
         assert_eq!(parse_event("nonsense"), None);
+    }
+
+    #[test]
+    fn authoring_debt_context_names_no_language_syntax() {
+        // The reminder is shown in every repository, so it must not spell the
+        // annotation the way one language does.
+        let c = authoring_debt_context(4);
+        for spelling in ["aristo::", "#[", "@aristo", "intent("] {
+            assert!(!c.contains(spelling), "`{spelling}` in: {c}");
+        }
+        assert!(c.contains("aristo lang"), "{c}");
     }
 
     #[test]
