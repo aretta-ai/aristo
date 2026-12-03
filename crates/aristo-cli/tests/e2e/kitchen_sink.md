@@ -30,13 +30,17 @@ $ aristo stamp
 → Walking source from [..] …
 → Found 15 annotations
 warning: skipping src/posting.rs:10: statement marker has no following statement to cover
-warning: skipping storage/store.c:11: duplicate id `entry_has_owner` (each id must appear at most once)
-→ Skipped 2 annotation(s) due to validation errors above
+warning: skipping src/audit.rs:1: duplicate id `entry_has_owner`, also at storage/store.c:11; each id must appear at most once
+warning: skipping src/audit.rs:8: identical to the claim at src/audit.rs:10 (same file, site and text); give each its own explicit `id`
+warning: skipping src/audit.rs:10: identical to the claim at src/audit.rs:8 (same file, site and text); give each its own explicit `id`
+warning: skipping storage/store.c:11: duplicate id `entry_has_owner`, also at src/audit.rs:1; each id must appear at most once
+→ Skipped 5 annotation(s) due to validation errors above
 → Checking for parent-link cycles
-  status (from .aristo/proofs/): fresh: 2, stale: 4, refuted: 0, unverified: 7
+  • aret_jxh75tjj: archived orphan proof → .aristo/archive/proofs/aret_jxh75tjj.proof
+  status (from .aristo/proofs/): fresh: 1, stale: 4, refuted: 0, unverified: 5
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
-ok: stamped 13 annotations into .aristo/index.toml
+ok: stamped 10 annotations into .aristo/index.toml
 
 ```
 
@@ -44,21 +48,18 @@ ok: stamped 13 annotations into .aristo/index.toml
 
 ```console
 $ aristo list
-  amounts_fit             assume  verify=-       status=unknown
-  aret_27qz2wwt           intent  verify=true    status=unknown
-  aret_ekb2r652           intent  verify=neural  status=unknown
-  aret_jxh75tjj           intent  verify=neural  status=neural
-  aret_n6vwt6gm           intent  verify=true    status=unknown
-  closed_period_is_final  intent  verify=true    status=unknown
-  entries_are_immutable   intent  verify=true    status=stale  WARN
-  entry_has_owner         intent  verify=true    status=unknown
-  fee_added_once          intent  verify=neural  status=stale  WARN
-  ledger_balances         intent  verify=neural  status=neural
-  report_lists_accounts   intent  verify=neural  status=stale  WARN
-  rounding_is_half_even   intent  verify=false   status=stale  WARN
-  write_is_flushed        intent  verify=true    status=unknown
+  amounts_fit                              assume  verify=-       status=unknown
+  aret_v236c01ed9de581dee497c9130eddc0c3f  intent  verify=neural  status=unknown
+  aret_v29afff175039b8b70ed8a564542574d67  intent  verify=neural  status=unknown
+  closed_period_is_final                   intent  verify=true    status=unknown
+  entries_are_immutable                    intent  verify=true    status=stale  WARN
+  fee_added_once                           intent  verify=neural  status=stale  WARN
+  ledger_balances                          intent  verify=neural  status=neural
+  report_lists_accounts                    intent  verify=neural  status=stale  WARN
+  rounding_is_half_even                    intent  verify=false   status=stale  WARN
+  write_is_flushed                         intent  verify=true    status=unknown
 
-13 annotations  (12 intent / 1 assume)
+10 annotations  (9 intent / 1 assume)
 
 ```
 
@@ -95,13 +96,13 @@ Aristo SDK v[..]
   Default verify:    "neural"
 
 Annotations:
-  Total:             13
-  By kind:           intent=12   assume=1
-  By verify level:   neural=5   test=0   full=0   true=6   false=1
-  By status:         neural=2   stale=4   unknown=7
+  Total:             10
+  By kind:           intent=9   assume=1
+  By verify level:   neural=5   test=0   full=0   true=3   false=1
+  By status:         neural=1   stale=4   unknown=5
 
 Verification rate (verified / total per pipeline):
-  neural:            2 / 5 (40.0%)
+  neural:            1 / 5 (20.0%)
   test:              0 / 0 (n/a)
   full:              0 / 0 (n/a)
 
@@ -132,7 +133,7 @@ ok: 0 lint findings.
 ```console
 $ aristo verify --apply-verdicts
 ? 1
-applied: 2/6 verdict(s) (4 rejected, 0 unparseable).
+applied: 1/5 verdict(s) (4 rejected, 0 unparseable).
 error: [..]/.aristo/proofs/entries_are_immutable.proof: verdict rejected (1 check(s) failed):
   • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
 
@@ -152,8 +153,8 @@ error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 chec
 
 ```console
 $ aristo verify
-ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
-→ 9 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
+ok: 0 annotations verified, 3 skipped (2 documentation-only, 1 already clean).
+→ 7 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
   In Claude Code (or another agent with the aristo-verify skill installed), run:
     /aristo-verify
   to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof
@@ -166,22 +167,19 @@ ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
 ```console
 $ aristo doc
 
-→ Reading .aristo/index.toml … ok (13 annotations: 12 intent, 1 assume)
+→ Reading .aristo/index.toml … ok (10 annotations: 9 intent, 1 assume)
 → Generating per-annotation markdown to .aristo/doc/ …
   • Wrote: .aristo/doc/amounts_fit.md
-  • Wrote: .aristo/doc/aret_27qz2wwt.md
-  • Wrote: .aristo/doc/aret_ekb2r652.md
-  • Wrote: .aristo/doc/aret_jxh75tjj.md
-  • Wrote: .aristo/doc/aret_n6vwt6gm.md
+  • Wrote: .aristo/doc/aret_v236c01ed9de581dee497c9130eddc0c3f.md
+  • Wrote: .aristo/doc/aret_v29afff175039b8b70ed8a564542574d67.md
   • Wrote: .aristo/doc/closed_period_is_final.md
   • Wrote: .aristo/doc/entries_are_immutable.md
-  • Wrote: .aristo/doc/entry_has_owner.md
   • Wrote: .aristo/doc/fee_added_once.md
   • Wrote: .aristo/doc/ledger_balances.md
   • Wrote: .aristo/doc/report_lists_accounts.md
   • Wrote: .aristo/doc/rounding_is_half_even.md
   • Wrote: .aristo/doc/write_is_flushed.md
-  (13 files written, 0 unchanged)
+  (10 files written, 0 unchanged)
 
 ok: doc artifacts updated.
 

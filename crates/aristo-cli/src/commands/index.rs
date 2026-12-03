@@ -45,11 +45,13 @@ pub(crate) fn walk_options_from_workspace(ws: &Workspace) -> CliResult<WalkOptio
 #[aristo::intent(
     "Every discovered annotation gets an id: the user-written `id =` if \
      present, otherwise a deterministic content-addressed `aret_…` id \
-     derived from the annotation's kind, text, and site. The build never \
+     derived from its relative file path, kind, text, and site. The build never \
      returns an entry without an id; there is no `unindexed` half-state. \
      Because the generated id is a pure function of identity, re-stamping \
      unchanged source mints the same ids, so the index keeps each entry's \
-     prior status and proof instead of treating it as removed-then-new.",
+     prior status and proof instead of treating it as removed-then-new. \
+     Annotations that share an id are each reported and none is indexed, so \
+     source order never chooses an owner.",
     verify = "test",
     id = "build_entries_assigns_deterministic_ids_when_missing"
 )]
@@ -60,12 +62,13 @@ pub(crate) fn build_entries(
     let mut entries: BTreeMap<AnnotationId, IndexEntry> = BTreeMap::new();
     let mut parents_map: HashMap<AnnotationId, Vec<AnnotationId>> = HashMap::new();
     let mut skipped = 0usize;
-    // Counts idless annotations per identity bucket so duplicates that would
-    // otherwise mint the same deterministic id get distinct source-order
-    // ordinals. Keyed exactly the way `id::deterministic_id` hashes (ID-D2).
-    let mut ordinal_counter: HashMap<(AnnotationKind, String, String), usize> = HashMap::new();
 
-    for d in discovered {
+    // An id for every usable annotation first, so that all the annotations
+    // sharing one are known before any of them is indexed. Both collections
+    // hold positions in `discovered`.
+    let mut resolved: Vec<(usize, AnnotationId)> = Vec::new();
+    let mut owners: BTreeMap<AnnotationId, Vec<usize>> = BTreeMap::new();
+    for (position, d) in discovered.iter().enumerate() {
         if let Some(problem) = d.annotation.problem {
             eprintln!(
                 "warning: skipping {}:{}: {problem}",
@@ -75,9 +78,21 @@ pub(crate) fn build_entries(
             skipped += 1;
             continue;
         }
-        let Some(ann_id) = resolve_id(d, &mut skipped, &mut ordinal_counter) else {
+        let Some(ann_id) = resolve_id(d, &mut skipped) else {
             continue;
         };
+        owners.entry(ann_id.clone()).or_default().push(position);
+        resolved.push((position, ann_id));
+    }
+
+    for (position, ann_id) in resolved {
+        let d = &discovered[position];
+        let sharers = &owners[&ann_id];
+        if sharers.len() > 1 {
+            warn_shared_id(discovered, position, sharers, &ann_id);
+            skipped += 1;
+            continue;
+        }
         let Some(parent_ids) = resolve_parent_ids(d, &mut skipped) else {
             continue;
         };
@@ -88,16 +103,7 @@ pub(crate) fn build_entries(
         let parent_link = parent_link_from_ids(&parent_ids);
         let entry = build_index_entry(d, parent_link, verify);
 
-        if entries.insert(ann_id.clone(), entry).is_some() {
-            eprintln!(
-                "warning: skipping {}:{}: duplicate id `{}` (each id must appear at most once)",
-                d.file.display(),
-                d.annotation.line,
-                ann_id.as_str()
-            );
-            skipped += 1;
-            continue;
-        }
+        entries.insert(ann_id.clone(), entry);
         parents_map.insert(ann_id, parent_ids);
     }
 
@@ -107,11 +113,43 @@ pub(crate) fn build_entries(
     Ok((entries, parents_map))
 }
 
-fn resolve_id(
-    d: &DiscoveredAnnotation,
-    skipped: &mut usize,
-    ordinal_counter: &mut HashMap<(AnnotationKind, String, String), usize>,
-) -> Option<AnnotationId> {
+/// Warns that `discovered[position]` is skipped because its id is shared,
+/// naming every other annotation in `sharers` (positions in `discovered`).
+fn warn_shared_id(
+    discovered: &[DiscoveredAnnotation],
+    position: usize,
+    sharers: &[usize],
+    id: &AnnotationId,
+) {
+    let place = |position: usize| {
+        let d = &discovered[position];
+        format!("{}:{}", d.file.display(), d.annotation.line)
+    };
+    let others = sharers
+        .iter()
+        .filter(|&&other| other != position)
+        .map(|&other| place(other))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let all_idless = sharers
+        .iter()
+        .all(|&sharer| discovered[sharer].annotation.id.is_none());
+    if all_idless {
+        eprintln!(
+            "warning: skipping {}: identical to the claim at {others} (same file, site and text); \
+             give each its own explicit `id`",
+            place(position)
+        );
+    } else {
+        eprintln!(
+            "warning: skipping {}: duplicate id `{id}`, also at {others}; \
+             each id must appear at most once",
+            place(position)
+        );
+    }
+}
+
+fn resolve_id(d: &DiscoveredAnnotation, skipped: &mut usize) -> Option<AnnotationId> {
     match &d.annotation.id {
         Some(s) => match AnnotationId::parse(s) {
             Ok(id) => Some(id),
@@ -125,22 +163,12 @@ fn resolve_id(
                 None
             }
         },
-        None => {
-            // No user-written id → derive a deterministic content-addressed
-            // one from (kind, text, site). Uses the LINE-FREE site
-            // (`ExtractedAnnotation.site`, not the index entry's
-            // `"… (line N)"`) so unrelated line shifts don't re-churn the id.
-            let key = id::id_bucket_key(d.annotation.kind, &d.annotation.text, &d.annotation.site);
-            let ordinal = ordinal_counter.entry(key).or_insert(0);
-            let resolved = id::deterministic_id(
-                d.annotation.kind,
-                &d.annotation.text,
-                &d.annotation.site,
-                *ordinal,
-            );
-            *ordinal += 1;
-            Some(resolved)
-        }
+        None => Some(id::source_scoped_id(
+            &d.file,
+            d.annotation.kind,
+            &d.annotation.text,
+            &d.annotation.site,
+        )),
     }
 }
 

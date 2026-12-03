@@ -8,6 +8,12 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: claims that share an id are each reported by `aristo stamp`, with the other's location, and none of them is indexed. A repeated explicit id used to let the later claim replace the earlier one, under a warning that named the wrong one.
+- core: document legacy ID helpers as compatibility APIs; new indexing uses source-scoped identities.
+- cli: rebuild legacy claim-ID caches on read so upgrades cannot retain obsolete proof associations before restamping.
+- cli: guard claim-ID migrations with regressions for proof transfer, legacy archival, file moves, and duplicate IDs.
+- cli: scope generated claim IDs to source files; ambiguous claims require unique explicit IDs. Restamp and reverify legacy idless claims; old proofs are archived.
+- core: add versioned, source-scoped claim IDs for safe migration away from traversal-dependent identities.
 - core: the language registry records each language's identity and is tested against conflicting extensions (no behavior change).
 - core: Rust/C source-file selection now lives in one internal language registry (no behavior change).
 - core: a Rust statement marker with no statement after it has nothing to cover: `aristo stamp` reports it and leaves it out of the index. It used to be indexed with a hash of the marker itself.
