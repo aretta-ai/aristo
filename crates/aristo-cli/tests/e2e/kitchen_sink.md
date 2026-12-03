@@ -28,7 +28,7 @@ at the end: exactly as it went in, since no command here edits source.
 ```console
 $ aristo stamp
 → Walking source from [..] …
-→ Found 15 annotations
+→ Found 16 annotations
 warning: skipping src/posting.rs:10: statement marker has no following statement to cover
 warning: skipping src/audit.rs:1: duplicate id `entry_has_owner`, also at storage/store.c:11; each id must appear at most once
 warning: skipping src/audit.rs:8: identical to the claim at src/audit.rs:10 (same file, site and text); give each its own explicit `id`
@@ -37,11 +37,11 @@ warning: skipping storage/store.c:11: duplicate id `entry_has_owner`, also at sr
 → Skipped 5 annotation(s) due to validation errors above
 → Checking for parent-link cycles
   • aret_jxh75tjj: archived orphan proof → .aristo/archive/proofs/aret_jxh75tjj.proof
-  status (from .aristo/proofs/): fresh: 2, stale: 2, refuted: 0, unverified: 6
+  status (from .aristo/proofs/): fresh: 2, stale: 2, refuted: 0, unverified: 7
 warning: closed_period_is_final (src/posting.rs): parent `period_closes` names no claim
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
-ok: stamped 10 annotations into .aristo/index.toml
+ok: stamped 11 annotations into .aristo/index.toml
 
 ```
 
@@ -52,6 +52,7 @@ $ aristo list
   amounts_fit                              assume  verify=-       status=unknown
   aret_v236c01ed9de581dee497c9130eddc0c3f  intent  verify=neural  status=unknown
   aret_v29afff175039b8b70ed8a564542574d67  intent  verify=neural  status=unknown
+  caller_holds_lock                        assume  verify=-       status=unknown
   closed_period_is_final                   intent  verify=true    status=unknown
   entries_are_immutable                    intent  verify=true    status=neural
   fee_added_once                           intent  verify=neural  status=stale  WARN
@@ -60,7 +61,7 @@ $ aristo list
   rounding_is_half_even                    intent  verify=false   status=unknown
   write_is_flushed                         intent  verify=true    status=unknown
 
-10 annotations  (9 intent / 1 assume)
+11 annotations  (9 intent / 2 assume)
 
 ```
 
@@ -97,10 +98,10 @@ Aristo SDK v[..]
   Default verify:    "neural"
 
 Annotations:
-  Total:             10
-  By kind:           intent=9   assume=1
+  Total:             11
+  By kind:           intent=9   assume=2
   By verify level:   neural=5   test=0   full=0   true=3   false=1
-  By status:         neural=2   stale=2   unknown=6
+  By status:         neural=2   stale=2   unknown=7
 
 Verification rate (verified / total per pipeline):
   neural:            1 / 5 (20.0%)
@@ -150,7 +151,7 @@ error: [..]/.aristo/proofs/report_lists_accounts.proof: verdict rejected (1 chec
 
 ```console
 $ aristo verify
-ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
+ok: 0 annotations verified, 5 skipped (3 documentation-only, 2 already clean).
 → 6 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
   In Claude Code (or another agent with the aristo-verify skill installed), run:
     /aristo-verify
@@ -164,11 +165,12 @@ ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
 ```console
 $ aristo doc
 
-→ Reading .aristo/index.toml … ok (10 annotations: 9 intent, 1 assume)
+→ Reading .aristo/index.toml … ok (11 annotations: 9 intent, 2 assume)
 → Generating per-annotation markdown to .aristo/doc/ …
   • Wrote: .aristo/doc/amounts_fit.md
   • Wrote: .aristo/doc/aret_v236c01ed9de581dee497c9130eddc0c3f.md
   • Wrote: .aristo/doc/aret_v29afff175039b8b70ed8a564542574d67.md
+  • Wrote: .aristo/doc/caller_holds_lock.md
   • Wrote: .aristo/doc/closed_period_is_final.md
   • Wrote: .aristo/doc/entries_are_immutable.md
   • Wrote: .aristo/doc/fee_added_once.md
@@ -176,7 +178,7 @@ $ aristo doc
   • Wrote: .aristo/doc/report_lists_accounts.md
   • Wrote: .aristo/doc/rounding_is_half_even.md
   • Wrote: .aristo/doc/write_is_flushed.md
-  (10 files written, 0 unchanged)
+  (11 files written, 0 unchanged)
 
 ok: doc artifacts updated.
 
