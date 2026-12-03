@@ -34,6 +34,23 @@
 
 #[test]
 fn cli_scenarios() {
+    run_scenarios("tests/cmd/active/*.md");
+}
+
+/// The kitchen-sink fixture, end to end. `tests/e2e/kitchen_sink.in/` is one
+/// small project that uses everything Aristo offers, and
+/// `tests/e2e/kitchen_sink.md` is the commands a user runs on it with exactly
+/// what they see: a snapshot test, in the same format as the scenarios above.
+///
+/// It is not part of the Phase 0 specification in `tests/cmd/`. A change that
+/// alters what a user sees updates the snapshot in the same commit, so the
+/// difference is reviewed with the change that caused it.
+#[test]
+fn e2e_kitchen_sink() {
+    run_scenarios("tests/e2e/*.md");
+}
+
+fn run_scenarios(glob: &str) {
     // Isolate spawned binaries from developer-machine credentials.
     // Without this, a developer who has logged in to dev.aretta.ai
     // via `aristo auth login` sees `lifecycle_ci_gates.md`
@@ -60,5 +77,5 @@ fn cli_scenarios() {
     let cases = trycmd::TestCases::new();
     cases.env("HOME", home);
     cases.env("XDG_CONFIG_HOME", xdg);
-    cases.case("tests/cmd/active/*.md");
+    cases.case(glob);
 }
