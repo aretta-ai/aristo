@@ -29,13 +29,14 @@ at the end: exactly as it went in, since no command here edits source.
 $ aristo stamp
 → Walking source from [..] …
 → Found 15 annotations
+warning: skipping src/posting.rs:10: statement marker has no following statement to cover
 warning: skipping storage/store.c:11: duplicate id `entry_has_owner` (each id must appear at most once)
-→ Skipped 1 annotation(s) due to validation errors above
+→ Skipped 2 annotation(s) due to validation errors above
 → Checking for parent-link cycles
-  status (from .aristo/proofs/): fresh: 3, stale: 3, refuted: 0, unverified: 8
+  status (from .aristo/proofs/): fresh: 2, stale: 4, refuted: 0, unverified: 7
 → canon-match: skipped (disabled via aristo.toml `[canon] enabled = false`).
 
-ok: stamped 14 annotations into .aristo/index.toml
+ok: stamped 13 annotations into .aristo/index.toml
 
 ```
 
@@ -51,14 +52,13 @@ $ aristo list
   closed_period_is_final  intent  verify=true    status=unknown
   entries_are_immutable   intent  verify=true    status=stale  WARN
   entry_has_owner         intent  verify=true    status=unknown
-  fee_added_once          intent  verify=neural  status=neural
+  fee_added_once          intent  verify=neural  status=stale  WARN
   ledger_balances         intent  verify=neural  status=neural
-  period_is_closed        intent  verify=true    status=unknown
   report_lists_accounts   intent  verify=neural  status=stale  WARN
   rounding_is_half_even   intent  verify=false   status=stale  WARN
   write_is_flushed        intent  verify=true    status=unknown
 
-14 annotations  (13 intent / 1 assume)
+13 annotations  (12 intent / 1 assume)
 
 ```
 
@@ -95,13 +95,13 @@ Aristo SDK v[..]
   Default verify:    "neural"
 
 Annotations:
-  Total:             14
-  By kind:           intent=13   assume=1
-  By verify level:   neural=5   test=0   full=0   true=7   false=1
-  By status:         neural=3   stale=3   unknown=8
+  Total:             13
+  By kind:           intent=12   assume=1
+  By verify level:   neural=5   test=0   full=0   true=6   false=1
+  By status:         neural=2   stale=4   unknown=7
 
 Verification rate (verified / total per pipeline):
-  neural:            3 / 5 (60.0%)
+  neural:            2 / 5 (40.0%)
   test:              0 / 0 (n/a)
   full:              0 / 0 (n/a)
 
@@ -132,9 +132,12 @@ ok: 0 lint findings.
 ```console
 $ aristo verify --apply-verdicts
 ? 1
-applied: 3/6 verdict(s) (3 rejected, 0 unparseable).
+applied: 2/6 verdict(s) (4 rejected, 0 unparseable).
 error: [..]/.aristo/proofs/entries_are_immutable.proof: verdict rejected (1 check(s) failed):
   • verdict.method: focal entry has verify=true/false; only verify=neural/test/full entries accept a method-bound proof
+
+error: [..]/.aristo/proofs/fee_added_once.proof: verdict rejected (1 check(s) failed):
+  • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
 
 error: [..]/.aristo/proofs/report_lists_accounts.proof: verdict rejected (1 check(s) failed):
   • verdict.produced_at_body_hash: differs from current index body_hash; entry code drifted since verification
@@ -149,7 +152,7 @@ error: [..]/.aristo/proofs/rounding_is_half_even.proof: verdict rejected (1 chec
 
 ```console
 $ aristo verify
-ok: 0 annotations verified, 5 skipped (2 documentation-only, 3 already clean).
+ok: 0 annotations verified, 4 skipped (2 documentation-only, 2 already clean).
 → 9 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
   In Claude Code (or another agent with the aristo-verify skill installed), run:
     /aristo-verify
@@ -163,7 +166,7 @@ ok: 0 annotations verified, 5 skipped (2 documentation-only, 3 already clean).
 ```console
 $ aristo doc
 
-→ Reading .aristo/index.toml … ok (14 annotations: 13 intent, 1 assume)
+→ Reading .aristo/index.toml … ok (13 annotations: 12 intent, 1 assume)
 → Generating per-annotation markdown to .aristo/doc/ …
   • Wrote: .aristo/doc/amounts_fit.md
   • Wrote: .aristo/doc/aret_27qz2wwt.md
@@ -175,11 +178,10 @@ $ aristo doc
   • Wrote: .aristo/doc/entry_has_owner.md
   • Wrote: .aristo/doc/fee_added_once.md
   • Wrote: .aristo/doc/ledger_balances.md
-  • Wrote: .aristo/doc/period_is_closed.md
   • Wrote: .aristo/doc/report_lists_accounts.md
   • Wrote: .aristo/doc/rounding_is_half_even.md
   • Wrote: .aristo/doc/write_is_flushed.md
-  (14 files written, 0 unchanged)
+  (13 files written, 0 unchanged)
 
 ok: doc artifacts updated.
 

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: a Rust statement marker with no statement after it has nothing to cover: `aristo stamp` reports it and leaves it out of the index. It used to be indexed with a hash of the marker itself.
+- core: Rust statement markers now track the following statement; old marker-only proofs become stale.
 - core: Rust covered-region hashes now preserve CRLF bytes; evidence anchored to normalized newlines becomes stale on restamp.
 - tests: a kitchen-sink project (`crates/aristo-cli/tests/e2e/`) is run end to end through the CLI, and what a user sees is compared exactly. A change that alters that output has to update the snapshot, so it shows up in review.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).

@@ -953,3 +953,77 @@ fn stamp_marks_old_newline_normalized_evidence_stale() {
         aristo_core::index::Status::Stale
     );
 }
+
+#[test]
+fn stamp_marks_marker_only_evidence_stale() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    let source = "fn value() { aristo::intent_stmt!(\"returns one\", verify = \"neural\", id = \"marker_claim\"); let value = 1; }";
+    fs::write(tmp.path().join("lib.rs"), source).unwrap();
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success();
+    write_valid_proof(
+        tmp.path(),
+        "marker_claim",
+        aristo_core::proof::VerdictType::Inconclusive,
+    );
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success();
+    let id = aristo_core::index::AnnotationId::parse("marker_claim").unwrap();
+    assert_eq!(
+        match &read_index(tmp.path()).entries[&id] {
+            aristo_core::index::IndexEntry::Intent(e) => e.status,
+            _ => panic!("expected intent"),
+        },
+        aristo_core::index::Status::Inconclusive
+    );
+    let proof_path = tmp.path().join(".aristo/proofs/marker_claim.proof");
+    let original = fs::read_to_string(&proof_path).unwrap();
+    let mut proof: aristo_core::proof::ProofFile = toml::from_str(&original).unwrap();
+    proof.verdict.produced_at_body_hash = aristo_core::hash::body_hash(
+        "aristo::intent_stmt!(\"returns one\", verify = \"neural\", id = \"marker_claim\");",
+    );
+    fs::write(&proof_path, proof.to_toml().unwrap()).unwrap();
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success();
+    assert_eq!(
+        match &read_index(tmp.path()).entries[&id] {
+            aristo_core::index::IndexEntry::Intent(e) => e.status,
+            _ => panic!("expected intent"),
+        },
+        aristo_core::index::Status::Stale
+    );
+}
+
+#[test]
+fn stamp_reports_a_marker_with_no_following_statement_and_indexes_the_rest() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    fs::write(
+        tmp.path().join("lib.rs"),
+        "fn first() { aristo::intent_stmt!(\"dangling\", id = \"dangling_claim\"); }\n\
+         fn second() { aristo::intent_stmt!(\"anchored\", id = \"anchored_claim\"); let value = 1; }\n",
+    )
+    .unwrap();
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains(
+            "warning: skipping lib.rs:1: statement marker has no following statement",
+        ));
+    let index = read_index(tmp.path());
+    let has = |id: &str| {
+        index
+            .entries
+            .contains_key(&aristo_core::index::AnnotationId::parse(id).unwrap())
+    };
+    assert!(has("anchored_claim"));
+    assert!(!has("dangling_claim"));
+}

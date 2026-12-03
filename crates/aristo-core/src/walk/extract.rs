@@ -73,6 +73,21 @@ pub struct ExtractedAnnotation {
     pub text_hash: Sha256,
     /// Hash of the covered region's source bytes, verbatim.
     pub body_hash: Sha256,
+    /// Why this annotation cannot be used as written, when it cannot.
+    /// `aristo stamp` reports it and leaves the claim out of the index;
+    /// the rest of the file is read as usual.
+    pub problem: Option<AnnotationProblem>,
+}
+
+/// Why an annotation that was found in source cannot be used as written.
+/// Its `Display` text is the reason shown to the author.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AnnotationProblem {
+    /// A statement marker ends its block, so there is no statement for it
+    /// to cover.
+    #[error("statement marker has no following statement to cover")]
+    MarkerWithoutStatement,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -165,27 +180,45 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn process_stmt_macro(&mut self, stmt: &syn::StmtMacro, enclosing_site: &str) {
+    #[aristo::intent(
+        "A statement marker that ends its block is returned with `problem` \
+         set and an empty covered region. It is never dropped and never an \
+         extraction error, so one misplaced marker cannot hide the other \
+         annotations of its file or stop a command.",
+        verify = "test",
+        id = "marker_without_statement_is_reported_not_fatal"
+    )]
+    fn process_stmt_macro(
+        &mut self,
+        stmt: &syn::StmtMacro,
+        target: Option<&syn::Stmt>,
+        enclosing_site: &str,
+    ) {
         let Some(kind) = match_aristo_stmt_macro(&stmt.mac) else {
             return;
         };
         let Ok(args) = stmt.mac.parse_body::<AnnotationArgs>() else {
             return;
         };
-        // For statement form the "covered region" body is just the macro
-        // tokens for now. Hashing identical macro invocations attached to
-        // different statements WILL collide on body_hash; slice 17
-        // (`aristo stamp`) refines this by including the following stmt
-        // when computing the canonical body span.
-        self.found.push(make_annotation(
-            kind,
-            AnnotationForm::Statement,
-            args,
-            enclosing_site,
-            stmt.span().start().line,
-            CoveredRegion::Statement,
-            source_slice(self.source, stmt.span()),
-        ));
+        let (covered, problem) = match target {
+            Some(target) => (source_slice(self.source, target.span()), None),
+            None => (
+                String::new(),
+                Some(AnnotationProblem::MarkerWithoutStatement),
+            ),
+        };
+        self.found.push(ExtractedAnnotation {
+            problem,
+            ..make_annotation(
+                kind,
+                AnnotationForm::Statement,
+                args,
+                enclosing_site,
+                stmt.span().start().line,
+                CoveredRegion::Statement,
+                covered,
+            )
+        });
     }
 }
 
@@ -212,6 +245,7 @@ pub(crate) fn make_annotation(
         covered_region,
         text_hash: text_h,
         body_hash: body_h,
+        problem: None,
     }
 }
 
@@ -223,7 +257,7 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         // the intent prose) leave body_hash unchanged — drift detection
         // cares about CODE drift, not annotation text drift.
         self.process_attrs(&node.attrs, &site, &node.block, CoveredRegion::Function);
-        self.with_site(site, |this| syn::visit::visit_block(this, &node.block));
+        self.with_site(site, |this| this.visit_block(&node.block));
     }
 
     #[aristo::intent(
@@ -240,14 +274,19 @@ impl<'ast> Visit<'ast> for Walker<'_> {
         verify = "test",
         id = "stmt_form_intents_use_open_visit_descent_not_whitelist"
     )]
-    fn visit_stmt_macro(&mut self, node: &'ast syn::StmtMacro) {
-        if let Some(site) = self.current_site.clone() {
-            self.process_stmt_macro(node, &site);
+    fn visit_block(&mut self, node: &'ast syn::Block) {
+        for (index, stmt) in node.stmts.iter().enumerate() {
+            if let (Some(site), syn::Stmt::Macro(marker)) = (self.current_site.clone(), stmt) {
+                if match_aristo_stmt_macro(&marker.mac).is_some() {
+                    // Adjacent annotations share the next non-annotation target.
+                    let target = node.stmts[index + 1..].iter().find(|candidate| {
+                        !matches!(candidate, syn::Stmt::Macro(m) if match_aristo_stmt_macro(&m.mac).is_some())
+                    });
+                    self.process_stmt_macro(marker, target, &site);
+                }
+            }
+            syn::visit::visit_stmt(self, stmt);
         }
-        // Continue default traversal so nested macros (e.g., a macro
-        // invocation whose body contains another stmt-macro) are also
-        // visited.
-        syn::visit::visit_stmt_macro(self, node);
     }
 
     fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
@@ -314,9 +353,7 @@ impl<'ast> Visit<'ast> for Walker<'_> {
                     &method.block,
                     CoveredRegion::Function,
                 );
-                self.with_site(method_site, |this| {
-                    syn::visit::visit_block(this, &method.block)
-                });
+                self.with_site(method_site, |this| this.visit_block(&method.block));
             }
         }
     }
@@ -819,6 +856,7 @@ mod tests {
             fn build() -> impl Fn() {
                 || {
                     aristo::intent_stmt!("the closure runs on every tick");
+                    tick();
                 }
             }
         "#;
@@ -833,6 +871,7 @@ mod tests {
             fn raw() {
                 unsafe {
                     aristo::intent_stmt!("the raw pointer is non-null at this point");
+                    read_pointer();
                 }
             }
         "#;
