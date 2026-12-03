@@ -92,6 +92,19 @@ pub enum VerifyLevel {
     Method(VerifyMethod),
 }
 
+impl VerifyLevel {
+    /// The method this level asks for: its own, or `project_default` for
+    /// `verify = true`. `None` for `verify = false`, which is documentation
+    /// only and is never checked.
+    pub fn method(self, project_default: VerifyMethod) -> Option<VerifyMethod> {
+        match self {
+            Self::Method(method) => Some(method),
+            Self::Bool(true) => Some(project_default),
+            Self::Bool(false) => None,
+        }
+    }
+}
+
 /// Named verification methods (the string form of [`VerifyLevel`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -143,6 +156,17 @@ mod tests {
         assert_eq!(v, serde_json::json!("pending-deepen"));
         let back: Status = serde_json::from_value(serde_json::json!("pending-deepen")).unwrap();
         assert_eq!(back, Status::PendingDeepen);
+    }
+
+    #[test]
+    fn verify_level_resolves_to_a_method_through_the_project_default() {
+        let default = VerifyMethod::Neural;
+        assert_eq!(VerifyLevel::Bool(true).method(default), Some(default));
+        assert_eq!(
+            VerifyLevel::Method(VerifyMethod::Full).method(default),
+            Some(VerifyMethod::Full)
+        );
+        assert_eq!(VerifyLevel::Bool(false).method(default), None);
     }
 
     #[test]

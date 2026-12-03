@@ -15,7 +15,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use aristo_core::hash::{body_hash, text_hash};
-use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Sha256, Status, VerifyLevel};
+use aristo_core::index::{
+    AnnotationId, IndexEntry, IndexFile, Sha256, Status, VerifyLevel, VerifyMethod,
+};
 use aristo_core::proof::{
     Gap, Ground, InconclusiveBody, Proof, ProofFile, ProofStep, VerdictBody, Violation,
 };
@@ -85,13 +87,14 @@ pub(crate) fn validate(
     pf: &ProofFile,
     index: &IndexFile,
     workspace_root: &Path,
+    default_method: VerifyMethod,
 ) -> ValidatorReport {
     let mut r = ValidatorReport::empty();
 
     // ─── verdict meta ───
     check_attempts_budget(&mut r, pf);
     check_focal_entry_hashes(&mut r, focal_id, pf, index);
-    check_method_matches(&mut r, focal_id, pf, index);
+    check_method_matches(&mut r, focal_id, pf, index, default_method);
 
     // ─── body shape ───
     let body = match pf.body() {
@@ -198,26 +201,34 @@ fn check_focal_entry_hashes(
     }
 }
 
+#[aristo::intent(
+    "A proof is judged against the method its claim resolves to: the \
+     claim's own, or the project's default when the claim says \
+     `verify = true` or says nothing. A documentation-only entry accepts \
+     no proof. Comparing against the unresolved `verify = true` would \
+     refuse every proof of a claim that left the method to the project, \
+     at submit and again at every `aristo stamp`.",
+    verify = "test",
+    id = "proof_method_is_checked_against_the_resolved_method"
+)]
 fn check_method_matches(
     r: &mut ValidatorReport,
     focal_id: &AnnotationId,
     pf: &ProofFile,
     index: &IndexFile,
+    default_method: VerifyMethod,
 ) {
     let Some(entry) = index.entries.get(focal_id) else {
         return; // already reported by check_focal_entry_hashes
     };
-    let entry_method = match entry_verify(entry) {
-        VerifyLevel::Method(m) => m,
-        VerifyLevel::Bool(_) => {
-            r.push(
-                "verdict.method".into(),
-                "focal entry has verify=true/false; only verify=neural/test/full \
-                 entries accept a method-bound proof"
-                    .into(),
-            );
-            return;
-        }
+    let Some(entry_method) = entry_verify(entry).method(default_method) else {
+        r.push(
+            "verdict.method".into(),
+            "focal entry is documentation only (an assume, or verify = false); \
+             it accepts no proof"
+                .into(),
+        );
+        return;
     };
     if pf.verdict.method != entry_method {
         r.push(
@@ -662,6 +673,13 @@ fn entry_hashes(entry: &IndexEntry) -> (Sha256, Sha256) {
     }
 }
 
+/// True for an entry a proof can speak for: an intent that is not
+/// `verify = false`. An assume or a documentation-only intent is never
+/// judged by a proof, not even one it kept from when it was checkable.
+pub(crate) fn accepts_proof(entry: &IndexEntry) -> bool {
+    entry_verify(entry) != VerifyLevel::Bool(false)
+}
+
 fn entry_verify(entry: &IndexEntry) -> VerifyLevel {
     match entry {
         IndexEntry::Intent(e) => e.verify,
@@ -784,12 +802,62 @@ mod tests {
         assert!(r.is_empty());
     }
 
+    /// `validate` for the fixtures, whose proofs are neural: the project default
+    /// is neural too, so a fixture's method never decides a test by accident.
+    fn validate_with_neural_default(
+        focal: &str,
+        pf: &ProofFile,
+        idx: &IndexFile,
+        root: &Path,
+    ) -> ValidatorReport {
+        validate(&sample_id(focal), pf, idx, root, VerifyMethod::Neural)
+    }
+
+    /// `index_with_one_intent`, with the focal entry's `verify` replaced.
+    fn index_with_verify(verify: VerifyLevel) -> IndexFile {
+        let mut idx = index_with_one_intent("foo", "the property", Status::Unknown);
+        match idx.entries.get_mut(&sample_id("foo")) {
+            Some(IndexEntry::Intent(entry)) => entry.verify = verify,
+            _ => unreachable!("the fixture holds one intent"),
+        }
+        idx
+    }
+
+    fn method_failures(idx: &IndexFile, default_method: VerifyMethod) -> usize {
+        // `minimal_verified` is a neural proof.
+        let pf = minimal_verified("the property", "body");
+        validate(&sample_id("foo"), &pf, idx, Path::new("/"), default_method)
+            .failures
+            .iter()
+            .filter(|failure| failure.location == "verdict.method")
+            .count()
+    }
+
+    #[test]
+    fn verify_true_is_judged_by_the_project_default_method() {
+        let idx = index_with_verify(VerifyLevel::Bool(true));
+        assert_eq!(method_failures(&idx, VerifyMethod::Neural), 0);
+        assert_eq!(method_failures(&idx, VerifyMethod::Test), 1);
+    }
+
+    #[test]
+    fn a_named_method_ignores_the_project_default() {
+        let idx = index_with_verify(VerifyLevel::Method(VerifyMethod::Neural));
+        assert_eq!(method_failures(&idx, VerifyMethod::Full), 0);
+    }
+
+    #[test]
+    fn a_documentation_only_entry_accepts_no_proof() {
+        let idx = index_with_verify(VerifyLevel::Bool(false));
+        assert_eq!(method_failures(&idx, VerifyMethod::Neural), 1);
+    }
+
     #[test]
     fn minimal_valid_verdict_passes() {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let pf = minimal_verified("the property", "body");
         let tmp = tempfile::tempdir().unwrap();
-        let report = validate(&sample_id("foo"), &pf, &idx, tmp.path());
+        let report = validate_with_neural_default("foo", &pf, &idx, tmp.path());
         assert!(report.is_empty(), "expected pass; got: {}", report.render());
     }
 
@@ -798,7 +866,7 @@ mod tests {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let mut pf = minimal_verified("the property", "body");
         pf.verdict.attempts = 0;
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -810,7 +878,7 @@ mod tests {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let mut pf = minimal_verified("the property", "body");
         pf.verdict.attempts = MAX_REPAIR_ATTEMPTS + 1;
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -822,7 +890,7 @@ mod tests {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let mut pf = minimal_verified("DIFFERENT TEXT", "body");
         pf.verdict.attempts = 1;
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -833,7 +901,7 @@ mod tests {
     fn rejects_dangling_focal_id() {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let pf = minimal_verified("anything", "body");
-        let report = validate(&sample_id("bar"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("bar", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -850,7 +918,7 @@ mod tests {
             relation: GroundRelation::Instantiates,
             reason: None,
         }];
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -886,7 +954,7 @@ mod tests {
             relation: GroundRelation::Instantiates,
             reason: None,
         }];
-        let report = validate(&sample_id("focal"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("focal", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -921,7 +989,7 @@ mod tests {
             relation: GroundRelation::Instantiates,
             reason: None,
         }];
-        let report = validate(&sample_id("focal"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("focal", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -959,7 +1027,7 @@ mod tests {
             relation: GroundRelation::Instantiates,
             reason: None,
         }];
-        let report = validate(&sample_id("focal"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("focal", &pf, &idx, Path::new("/"));
         assert!(
             report.is_empty(),
             "absent at_text_hash should pass; got: {}",
@@ -983,7 +1051,7 @@ mod tests {
             code_text_hash: None,
             reason: "see header".into(),
         }];
-        let report = validate(&sample_id("foo"), &pf, &idx, tmp.path());
+        let report = validate_with_neural_default("foo", &pf, &idx, tmp.path());
         assert!(
             report.is_empty(),
             "absent code_text_hash should pass; got: {}",
@@ -996,7 +1064,7 @@ mod tests {
         let idx = index_with_one_intent("foo", "the property", Status::Unknown);
         let mut pf = minimal_verified("the property", "body");
         pf.verified.as_mut().unwrap().proof.steps[0].grounds = vec![];
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -1030,7 +1098,7 @@ mod tests {
                 proposed_promotion: false,
             },
         ];
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -1051,7 +1119,7 @@ mod tests {
             },
         });
         pf.verdict.r#type = VerdictType::Inconclusive;
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         assert!(report
             .failures
             .iter()
@@ -1100,7 +1168,7 @@ mod tests {
             },
         });
         pf.verdict.r#type = VerdictType::Inconclusive;
-        let report = validate(&sample_id("focal"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("focal", &pf, &idx, Path::new("/"));
         assert!(
             report
                 .failures
@@ -1133,7 +1201,7 @@ mod tests {
             },
         });
         pf.verdict.r#type = VerdictType::Inconclusive;
-        let report = validate(&sample_id("focal"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("focal", &pf, &idx, Path::new("/"));
         assert!(
             report.is_empty(),
             "no matching suggestion → inconclusive verdict stands; got: {}",
@@ -1147,7 +1215,7 @@ mod tests {
         let mut pf = minimal_verified("WRONG TEXT", "body");
         pf.verdict.attempts = 99; // also over budget
         pf.verified.as_mut().unwrap().proof.steps[0].grounds = vec![]; // empty grounds
-        let report = validate(&sample_id("foo"), &pf, &idx, Path::new("/"));
+        let report = validate_with_neural_default("foo", &pf, &idx, Path::new("/"));
         // Expect at least: stale text hash + attempts over budget + empty grounds
         assert!(
             report.failures.len() >= 3,

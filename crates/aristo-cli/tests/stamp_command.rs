@@ -37,21 +37,35 @@ fn lookup<'a>(
 /// hashes, so the proofs-join derives the verdict's status. Status is sourced
 /// from `.aristo/proofs/` now (Option B), not poked into the index directly.
 fn write_valid_proof(root: &Path, id: &str, kind: aristo_core::proof::VerdictType) {
-    use aristo_core::index::{AnnotationKind, IndexEntry, VerifyLevel};
+    use aristo_core::index::{IndexEntry, VerifyLevel};
+    let method = match lookup(&read_index(root), id) {
+        IndexEntry::Intent(e) => match e.verify {
+            VerifyLevel::Method(m) => m,
+            _ => panic!("entry `{id}` must declare a verify method"),
+        },
+        _ => panic!("expected Intent for `{id}`"),
+    };
+    write_valid_proof_by(root, id, kind, method);
+}
+
+/// [`write_valid_proof`] for an entry that names no method itself
+/// (`verify = true`, or no `verify` at all): the caller says which method
+/// produced the proof.
+fn write_valid_proof_by(
+    root: &Path,
+    id: &str,
+    kind: aristo_core::proof::VerdictType,
+    method: aristo_core::index::VerifyMethod,
+) {
+    use aristo_core::index::{AnnotationKind, IndexEntry};
     use aristo_core::proof::{
         CounterexampleBody, Gap, Ground, InconclusiveBody, Proof, ProofFile, ProofStep,
         PropertyKind, RelationKind, SuggestedAnnotation, VerdictMeta, VerdictType, VerifiedBody,
         Violation,
     };
     let idx = read_index(root);
-    let (text_h, body_h, method) = match lookup(&idx, id) {
-        IndexEntry::Intent(e) => {
-            let m = match e.verify {
-                VerifyLevel::Method(m) => m,
-                _ => panic!("entry `{id}` must declare a verify method"),
-            };
-            (e.text_hash.clone(), e.body_hash.clone(), m)
-        }
+    let (text_h, body_h) = match lookup(&idx, id) {
+        IndexEntry::Intent(e) => (e.text_hash.clone(), e.body_hash.clone()),
         _ => panic!("expected Intent for `{id}`"),
     };
     let step = || ProofStep {
@@ -1247,4 +1261,97 @@ fn stamp_warns_about_a_parent_that_names_no_claim_and_keeps_the_claim() {
         ))
         .stderr(contains("parent `root`").not());
     lookup(&read_index(tmp.path()), "lost");
+}
+
+fn intent_status(root: &Path, id: &str) -> aristo_core::index::Status {
+    match lookup(&read_index(root), id) {
+        aristo_core::index::IndexEntry::Intent(e) => e.status,
+        _ => panic!("expected Intent for `{id}`"),
+    }
+}
+
+#[test]
+fn stamp_judges_a_proof_by_the_project_default_method_when_the_claim_names_none() {
+    use aristo_core::{index::Status, index::VerifyMethod, proof::VerdictType};
+    // `verify = true` and a missing `verify` both mean "the project's default".
+    for verify_arg in ["", ", verify = true"] {
+        let tmp = tempfile::tempdir().unwrap();
+        aristo_in(tmp.path()).arg("init").assert().success();
+        fs::write(
+            tmp.path().join("aristo.toml"),
+            "[verify]\ndefault_method = \"neural\"\n",
+        )
+        .unwrap();
+        write_lib(
+            tmp.path(),
+            &format!(
+                "#[aristo::intent(\"returns one\", id = \"claim\"{verify_arg})] fn value() -> i32 {{ 1 }}"
+            ),
+        );
+        let stamp = || {
+            aristo_in(tmp.path())
+                .args(["stamp", "--skip-canon"])
+                .assert()
+                .success();
+        };
+        stamp();
+        write_valid_proof_by(
+            tmp.path(),
+            "claim",
+            VerdictType::Verified,
+            VerifyMethod::Neural,
+        );
+        stamp();
+        assert_eq!(
+            intent_status(tmp.path(), "claim"),
+            Status::Neural,
+            "{verify_arg:?}"
+        );
+
+        // A proof produced by another method than the default still does not count.
+        write_valid_proof_by(
+            tmp.path(),
+            "claim",
+            VerdictType::Verified,
+            VerifyMethod::Full,
+        );
+        stamp();
+        assert_eq!(
+            intent_status(tmp.path(), "claim"),
+            Status::Stale,
+            "{verify_arg:?}"
+        );
+    }
+}
+
+#[test]
+fn stamp_does_not_judge_a_documentation_only_intent_by_a_proof_it_still_has() {
+    use aristo_core::{index::Status, proof::VerdictType};
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    let source = |verify: &str| {
+        format!("#[aristo::intent(\"returns one\", verify = {verify}, id = \"claim\")] fn value() -> i32 {{ 1 }}")
+    };
+    let stamp = || {
+        aristo_in(tmp.path())
+            .args(["stamp", "--skip-canon"])
+            .assert()
+            .success();
+    };
+    write_lib(tmp.path(), &source("\"neural\""));
+    stamp();
+    write_valid_proof(tmp.path(), "claim", VerdictType::Verified);
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Neural);
+
+    // Made documentation only: the proof stays on disk and says nothing.
+    write_lib(tmp.path(), &source("false"));
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Unknown);
+    assert!(tmp.path().join(".aristo/proofs/claim.proof").is_file());
+
+    // Made checkable again: the kept proof still matches, so it counts again.
+    write_lib(tmp.path(), &source("\"neural\""));
+    stamp();
+    assert_eq!(intent_status(tmp.path(), "claim"), Status::Neural);
 }

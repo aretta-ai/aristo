@@ -92,7 +92,8 @@ pub(crate) fn run_submit_verdict(
         exit_code: 2,
     })?;
 
-    let report = validate(&id, &pf, index, &ws.root);
+    let default_method = ws.load_config().verify.effective_default_method();
+    let report = validate(&id, &pf, index, &ws.root, default_method);
     if !report.is_empty() {
         eprintln!("error: {}", report.render());
         return Err(CliError::Silent { exit_code: 1 });

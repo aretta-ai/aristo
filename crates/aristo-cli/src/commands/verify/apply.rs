@@ -17,7 +17,7 @@ use aristo_core::proof::{Ground, ProofFile, VerdictType};
 
 use crate::commands::index::atomic_write;
 use crate::commands::verify::validator::{
-    parse_line_range, slice_lines, validate, ValidatorReport,
+    accepts_proof, parse_line_range, slice_lines, validate, ValidatorReport,
 };
 use crate::{CliError, CliResult, Workspace};
 
@@ -37,6 +37,7 @@ pub(crate) fn run_apply_verdicts(
     let mut updates: Vec<(AnnotationId, Status)> = Vec::new();
     let mut rejections: Vec<(PathBuf, ValidatorReport)> = Vec::new();
     let mut parse_errors: Vec<(PathBuf, String)> = Vec::new();
+    let default_method = ws.load_config().verify.effective_default_method();
 
     for path in collect_proof_files(&proofs_dir)? {
         let id = match id_from_filename(&path) {
@@ -46,6 +47,15 @@ pub(crate) fn run_apply_verdicts(
                 continue;
             }
         };
+        // A proof kept by an entry that is now documentation only is neither
+        // applied nor rejected: it says nothing until the entry is checkable.
+        if index
+            .entries
+            .get(&id)
+            .is_some_and(|entry| !accepts_proof(entry))
+        {
+            continue;
+        }
         let raw = fs::read_to_string(&path).map_err(|e| CliError::Other {
             message: format!("read {}: {e}", path.display()),
             exit_code: 1,
@@ -60,7 +70,7 @@ pub(crate) fn run_apply_verdicts(
         if rewrite_hashes {
             clear_ground_hashes(&mut pf);
         }
-        let report = validate(&id, &pf, index, &ws.root);
+        let report = validate(&id, &pf, index, &ws.root, default_method);
         if !report.is_empty() {
             rejections.push((path, report));
             rejected += 1;

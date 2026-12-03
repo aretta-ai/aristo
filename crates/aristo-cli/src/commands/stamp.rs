@@ -43,7 +43,7 @@ use crate::commands::index::{
 };
 use crate::commands::verify::apply::derived_status;
 use crate::commands::verify::pending::proof_path_for;
-use crate::commands::verify::validator::validate;
+use crate::commands::verify::validator::{accepts_proof, validate};
 use crate::{CliError, CliResult};
 use aristo_core::proof::ProofFile;
 
@@ -814,13 +814,27 @@ fn focal_status_from_proof(
     verify = "neural",
     id = "merge_status_from_proofs_sources_status_from_proof_files"
 )]
+#[aristo::intent(
+    "A documentation-only entry (an assume, or an intent with \
+     `verify = false`) is never given a status from a proof, in either \
+     pass. A proof it kept from when it was checkable stays on disk and \
+     counts again, unchanged, once the entry is checkable. Judging it \
+     meanwhile would mark a claim that asks for no check as Stale.",
+    verify = "test",
+    id = "documentation_only_entries_are_not_judged_by_proofs"
+)]
 pub(crate) fn merge_status_from_proofs(
     entries: &mut std::collections::BTreeMap<AnnotationId, IndexEntry>,
     ws: &crate::Workspace,
 ) -> CliResult<()> {
+    let default_method = ws.load_config().verify.effective_default_method();
+
     // PHASE 1 — focal anchor check only (no cross-entry dependency).
     let mut focal: Vec<(AnnotationId, Status)> = Vec::new();
     for (id, entry) in entries.iter() {
+        if !accepts_proof(entry) {
+            continue;
+        }
         let path = proof_path_for(ws, id);
         let Ok(raw) = fs::read_to_string(&path) else {
             // No proof on disk -> leave the Unknown that build_entries set.
@@ -867,7 +881,7 @@ pub(crate) fn merge_status_from_proofs(
         // validates (drift caught here is structural — refuted-sibling ground,
         // attempts budget, method mismatch, body shape — not the anchor drift
         // already handled in Phase 1).
-        if !validate(id, &pf, &snapshot, &ws.root).is_empty() {
+        if !validate(id, &pf, &snapshot, &ws.root, default_method).is_empty() {
             if let Some(e) = entries.get_mut(id) {
                 set_status(e, Status::Stale);
             }
