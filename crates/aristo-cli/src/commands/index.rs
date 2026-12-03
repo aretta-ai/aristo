@@ -2,7 +2,7 @@
 //! entries, detect cycles, write atomically. `aristo stamp` drives it;
 //! the helpers here are shared by every command that reads the index.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -20,7 +20,7 @@ use crate::{CliError, CliResult, Workspace};
 /// `IndexFile.entries`, the second feeds [`detect_cycles`].
 pub(crate) type BuiltEntries = (
     BTreeMap<AnnotationId, IndexEntry>,
-    HashMap<AnnotationId, Vec<AnnotationId>>,
+    BTreeMap<AnnotationId, Vec<AnnotationId>>,
 );
 
 pub(crate) fn workspace_or_error() -> CliResult<Workspace> {
@@ -60,7 +60,7 @@ pub(crate) fn build_entries(
     _root: &Path,
 ) -> CliResult<BuiltEntries> {
     let mut entries: BTreeMap<AnnotationId, IndexEntry> = BTreeMap::new();
-    let mut parents_map: HashMap<AnnotationId, Vec<AnnotationId>> = HashMap::new();
+    let mut parents_map: BTreeMap<AnnotationId, Vec<AnnotationId>> = BTreeMap::new();
     let mut skipped = 0usize;
 
     // An id for every usable annotation first, so that all the annotations

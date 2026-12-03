@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: when the parent graph has more than one cycle, `aristo stamp` reports the same one on every run (the first in id order). The report used to change from run to run.
 - cli: claims that share an id are each reported by `aristo stamp`, with the other's location, and none of them is indexed. A repeated explicit id used to let the later claim replace the earlier one, under a warning that named the wrong one.
 - core: document legacy ID helpers as compatibility APIs; new indexing uses source-scoped identities.
 - cli: rebuild legacy claim-ID caches on read so upgrades cannot retain obsolete proof associations before restamping.
