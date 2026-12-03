@@ -1,0 +1,8 @@
+[verify]
+default_method = "neural"
+
+[canon]
+enabled = false
+
+[doc]
+commit_artifacts = false

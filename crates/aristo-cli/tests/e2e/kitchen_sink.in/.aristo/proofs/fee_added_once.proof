@@ -1,0 +1,17 @@
+[verdict]
+type = "verified"
+method = "neural"
+produced_at_text_hash = "sha256:d567138f9667f80022d44ecd2b3679432b12fbb33504ad6e1c22393dfac12a2c"
+produced_at_body_hash = "sha256:e5626502a77b9430840b7d843074d98c6ba3eeab6aaf4402f996bbe752fb009d"
+produced_by = "aristo-neural-verifier@v0.0.6"
+attempts = 1
+property_kind = "invariant"
+
+[verified.proof]
+conclusion = "the fee is added exactly once"
+
+[[verified.proof.steps]]
+path = "0"
+claim = "settle adds the fee of 2 in a single statement"
+relation_to_parent = "decomposes"
+grounds = [{ kind = "composition", reason = "read from the code the claim covers" }]

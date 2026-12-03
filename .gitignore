@@ -43,6 +43,8 @@
 # this file is a personal audit trail. `aristo init` wires this ignore for
 # consumer repos (see init.rs `ARISTO_GITIGNORE_ENTRIES`).
 .aristo/nudge-state.toml
+# …except the one the kitchen-sink fixture ships as part of its project.
+!crates/aristo-cli/tests/e2e/*.in/.aristo/nudge-state.toml
 
 # Per-pipeline queue state — pending tasks, claimed-in-flight entries,
 # and the workers' atomic-rename machinery. Runtime only; a fresh clone

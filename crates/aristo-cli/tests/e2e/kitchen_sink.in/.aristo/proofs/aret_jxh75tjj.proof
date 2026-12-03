@@ -1,0 +1,17 @@
+[verdict]
+type = "verified"
+method = "neural"
+produced_at_text_hash = "sha256:f4867a7c31606c4744143a4336ae757505ff676589845be3d0ef152fdcf9d7b8"
+produced_at_body_hash = "sha256:9f0968cc529d43baed9b9b7e2d86f0e78a3bff03ddb7f8c4ca3ab3bad513380b"
+produced_by = "aristo-neural-verifier@v0.0.6"
+attempts = 1
+property_kind = "invariant"
+
+[verified.proof]
+conclusion = "withdraw never returns less than zero for a balance of zero or more"
+
+[[verified.proof.steps]]
+path = "0"
+claim = "withdraw never returns less than zero for a balance of zero or more"
+relation_to_parent = "decomposes"
+grounds = [{ kind = "composition", reason = "read from the code the claim covers" }]

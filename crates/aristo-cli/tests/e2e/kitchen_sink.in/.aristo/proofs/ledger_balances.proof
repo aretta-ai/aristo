@@ -1,0 +1,17 @@
+[verdict]
+type = "verified"
+method = "neural"
+produced_at_text_hash = "sha256:ad8e1b1f606095eb30df051248a37cd6664c2554098118d105db8cd922439266"
+produced_at_body_hash = "sha256:5096bd68dc1d5c1a76a31e01b3ccf8d692ffcb31ab2bbcdb3524e38cd6882c76"
+produced_by = "aristo-neural-verifier@v0.0.6"
+attempts = 1
+property_kind = "invariant"
+
+[verified.proof]
+conclusion = "debits equal credits after every post"
+
+[[verified.proof.steps]]
+path = "0"
+claim = "post adds the same amount to both sides, so two sides that were equal are still equal"
+relation_to_parent = "decomposes"
+grounds = [{ kind = "composition", reason = "read from the code the claim covers" }]
