@@ -152,16 +152,17 @@ fn escape_label(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Assign a Mermaid-safe node identifier to each graph node. Mermaid
-/// identifiers can only contain `[A-Za-z0-9_]`, so any id with `:` (the
-/// `aristos:` namespace) or `-` gets transformed. Sanitization is
-/// deterministic and reversible: `:` → `__`, anything else outside the
-/// safe charset → `_`. Iteration order matches the BTreeMap-driven
-/// build (stable across runs).
+/// Assign distinct Mermaid identifiers in stable graph order. Sanitizing
+/// `aristos:foo` and `aristos__foo` produces the same name, so extend a
+/// name already in use until it is unique. Labels retain the original ids.
 fn node_ids(g: &Graph) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::with_capacity(g.nodes.len());
+    let mut used = std::collections::HashSet::with_capacity(g.nodes.len());
     for n in &g.nodes {
-        let mermaid_id = sanitize_for_mermaid(n.id.as_str());
+        let mut mermaid_id = sanitize_for_mermaid(n.id.as_str());
+        while !used.insert(mermaid_id.clone()) {
+            mermaid_id.push('_');
+        }
         out.insert(n.id.as_str().to_string(), mermaid_id);
     }
     out
@@ -307,6 +308,32 @@ mod tests {
         };
         let out = render(&g);
         assert!(out.contains("aristos__foo[\"aristos:foo<br/>"));
+    }
+
+    #[test]
+    fn render_keeps_a_prefixed_id_distinct_from_its_local_lookalike() {
+        let g = Graph {
+            nodes: vec![
+                intent_node("aristos:foo", VerifyClass::Full, false),
+                intent_node("aristos__foo", VerifyClass::Neural, true),
+                intent_node("aristos__foo_", VerifyClass::Test, false),
+            ],
+            edges: vec![Edge {
+                from: id("aristos__foo"),
+                to: id("aristos:foo"),
+            }],
+            axis: ColorAxis::Verify,
+        };
+        let ids = node_ids(&g);
+        let distinct = ids.values().collect::<std::collections::HashSet<_>>();
+        assert_eq!(distinct.len(), 3);
+        let parent = &ids["aristos:foo"];
+        let child = &ids["aristos__foo"];
+        let out = render(&g);
+        assert!(out.contains(&format!("{child} --> {parent}")));
+        assert!(out.contains(&format!("class {child} critical")));
+        assert!(out.contains(&format!("{parent}[\"aristos:foo<br/>")));
+        assert!(out.contains(&format!("{child}[\"aristos__foo<br/>")));
     }
 
     #[test]
