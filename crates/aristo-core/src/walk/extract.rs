@@ -285,6 +285,9 @@ impl<'ast> Visit<'ast> for Walker<'_> {
                         default_block,
                         CoveredRegion::Function,
                     );
+                    self.with_site(method_site, |this| {
+                        syn::visit::visit_block(this, default_block)
+                    });
                 } else {
                     self.process_attrs(
                         &method.attrs,
@@ -673,6 +676,24 @@ mod tests {
         assert_eq!(ann.len(), 2);
         assert_eq!(ann[0].site, "trait Doublable");
         assert_eq!(ann[1].site, "trait Doublable::doubled");
+    }
+
+    #[test]
+    fn statement_in_default_trait_method_has_method_site() {
+        let ann = extract(
+            r#"
+            trait Holder {
+                fn get(&self) -> i32 {
+                    aristo::intent_stmt!("returns two", id = "nested");
+                    2
+                }
+            }
+            "#,
+        );
+        assert_eq!(ann.len(), 1);
+        assert_eq!(ann[0].id.as_deref(), Some("nested"));
+        assert_eq!(ann[0].site, "trait Holder::get");
+        assert_eq!(ann[0].covered_region, CoveredRegion::Statement);
     }
 
     #[test]

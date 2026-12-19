@@ -195,6 +195,9 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         for item in &node.items {
             if let syn::TraitItem::Fn(method) = item {
                 self.process_attrs(&method.attrs);
+                if let Some(block) = &method.default {
+                    syn::visit::visit_block(self, block);
+                }
             }
         }
     }
@@ -503,6 +506,24 @@ mod tests {
         let occs = scan(src);
         let ids: Vec<&str> = occs.iter().map(|o| o.value.as_str()).collect();
         assert_eq!(ids, vec!["ctor_invariant", "method_stmt"]);
+    }
+
+    #[test]
+    fn statement_in_default_trait_method_has_renameable_id_and_parent() {
+        let src = r#"
+            trait Holder {
+                fn get(&self) -> i32 {
+                    aristo::intent_stmt!("returns two", id = "nested", parent = "outer");
+                    2
+                }
+            }
+        "#;
+        let occs = scan(src);
+        let ids: Vec<_> = occs
+            .iter()
+            .map(|o| &src[o.byte_start..o.byte_end])
+            .collect();
+        assert_eq!(ids, ["nested", "outer"]);
     }
 
     #[test]
