@@ -106,10 +106,10 @@ pub(crate) struct RunnerArgs<'a> {
 }
 
 /// Execute the canon-match step end-to-end:
-/// 1. Build the right [`CanonClient`] for the tier / test mode.
-/// 2. Read the existing cache.
-/// 3. Determine the annotation batch (cache-misses + drift + refresh).
-/// 4. Call the API (if batch is non-empty).
+/// 1. Read the existing cache.
+/// 2. Determine the annotation batch (cache-misses + drift + refresh).
+/// 3. Build the [`CanonClient`] only if the batch is non-empty.
+/// 4. Call the API.
 /// 5. Update + atomic-write the cache.
 /// 6. Return a [`CanonStepOutcome`] for stamp/critique to print.
 pub(crate) fn run_canon_step(args: RunnerArgs) -> CliResult<CanonStepOutcome> {
@@ -128,10 +128,6 @@ pub(crate) fn run_canon_step(args: RunnerArgs) -> CliResult<CanonStepOutcome> {
         exit_code: 1,
     })?;
 
-    // ── Select the canon client. No client = no API call; the caller
-    //    branches on the outcome to print the nudge or the diagnosis. ──────
-    let selection = select_client(args.config, &args.ws.root);
-
     // ── Collect annotations needing a fresh match ──────────────────────────
     let batch = collect_batch(args.index, &cache, args.refresh_flag);
     if batch.is_empty() {
@@ -139,8 +135,9 @@ pub(crate) fn run_canon_step(args: RunnerArgs) -> CliResult<CanonStepOutcome> {
         return Ok(CanonStepOutcome::CacheHit { existing_pending });
     }
 
-    // ── No-client short-circuits: nothing reaches the server ──────────────
-    let (client, target) = match selection {
+    // Resolving the repository can contact the server even before matching.
+    // Keep that lookup off the cache-hit path.
+    let (client, target) = match select_client(args.config, &args.ws.root) {
         ClientSelection::Client { client, target } => (client, target),
         ClientSelection::NotSignedIn => {
             return Ok(CanonStepOutcome::NotSignedIn {
