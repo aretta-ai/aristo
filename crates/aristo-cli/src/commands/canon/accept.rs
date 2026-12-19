@@ -46,7 +46,6 @@
 //! Phase 2. No `verified_outcome` write; no test-binary dispatch;
 //! no signed certificate read-back.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -206,14 +205,10 @@ pub(crate) fn apply_acceptance(
     // that looks up an annotation by `parse_line_from_site`) finds
     // a stale line and fails with "no attribute found at line N".
     //
-    // Approach: walk the in-memory `new_source` (no second disk
-    // read), build a map from each annotation's stripped site
-    // (e.g., `"fn be_one"`) to its current line number, then update
-    // every index entry that points at this file. The match uses
-    // stripped site (function name + kind) which is unique per file
-    // and stable under canon's id-prefix rewrites — `id =` changes
-    // but the surrounding `fn name() {...}` doesn't.
-    let fresh = extract_from_source(&new_source).map_err(|e| CliError::Other {
+    // Several annotations can share the same site (stacked attributes
+    // or same-named functions in different modules). Only lines after
+    // the rewritten argument list move, by exactly its change in height.
+    extract_from_source(&new_source).map_err(|e| CliError::Other {
         message: format!(
             "internal: failed to re-walk `{}` after rewrite: {e}\n\
              The source file may be unparseable after the rewrite; report \
@@ -222,10 +217,10 @@ pub(crate) fn apply_acceptance(
         ),
         exit_code: 1,
     })?;
-    let mut line_by_site: BTreeMap<String, usize> = BTreeMap::new();
-    for ann in &fresh {
-        line_by_site.insert(ann.site.clone(), ann.line);
-    }
+    let old_end = source[..rewrite.byte_end].lines().count();
+    let new_end = new_source[..rewrite.byte_start + rewrite.replacement.len()]
+        .lines()
+        .count();
 
     // 7. Rewrite the index entry.
     let mut new_intent = intent.clone();
@@ -236,12 +231,6 @@ pub(crate) fn apply_acceptance(
     // so the next critique session re-runs against the canonical text.
     new_intent.last_critiqued_at_text_hash = None;
     new_intent.last_critique_finding_count = None;
-    // Refresh the just-rewritten entry's own site too — even though
-    // the attribute starts at the same line, the human-readable
-    // "fn name (line N)" needs the post-shift N. (For a one-and-only
-    // annotation at the top of the file the line stays put, but a
-    // sibling above could have shifted it.)
-    new_intent.site = refresh_site(&new_intent.site, &line_by_site);
     index.entries.remove(&ann_id);
     index
         .entries
@@ -253,8 +242,13 @@ pub(crate) fn apply_acceptance(
         if !same_file {
             continue;
         }
-        let new_site = refresh_site(entry_site(entry), &line_by_site);
-        set_entry_site(entry, new_site);
+        let site = entry_site(entry);
+        if let Some(line) = parse_line_from_site(site).filter(|&line| line > old_end) {
+            if let Some((name, _)) = site.rsplit_once(" (line ") {
+                let new_site = format!("{name} (line {})", new_end + (line - old_end));
+                set_entry_site(entry, new_site);
+            }
+        }
     }
 
     let index_toml = toml::to_string_pretty(&index).map_err(|e| CliError::Other {
@@ -314,25 +308,6 @@ pub(crate) fn apply_acceptance(
         prefixed_id.as_str(),
     );
     Ok(())
-}
-
-/// Given an existing `"<site> (line N)"` string and a fresh
-/// `stripped_site -> line` map, return a new site string with the
-/// post-rewrite line. Falls back to the original string when the
-/// stripped site isn't in the map — covers the corner where a
-/// sibling annotation is unparseable post-rewrite (shouldn't happen
-/// but is harmless to no-op).
-fn refresh_site(old: &str, line_by_site: &BTreeMap<String, usize>) -> String {
-    // Site format is `"<stripped> (line N)"`. Strip the trailing
-    // ` (line N)` to get the stripped site for map lookup.
-    let stripped = match old.rfind(" (line ") {
-        Some(idx) => &old[..idx],
-        None => old,
-    };
-    match line_by_site.get(stripped) {
-        Some(line) => format!("{stripped} (line {line})"),
-        None => old.to_string(),
-    }
 }
 
 /// Per-entry site accessor — index.rs has one for read; this is the

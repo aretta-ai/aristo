@@ -497,6 +497,33 @@ fn accept_then_sibling_accept_succeeds_after_line_shift() {
     );
 }
 
+#[test]
+fn accepting_stacked_intents_bottom_up_preserves_both_bindings() {
+    let source = TWO_MULTILINE_SOURCE.replace("pub fn first_fn() {}", "");
+    let ws = setup_workspace(&source);
+    let fixture = ws.path().join("fixtures/canon");
+    write_two_match_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+
+    for (id, canon) in [
+        ("second_anno", "checkout_total_non_negative"),
+        ("first_anno", "cell_written_exactly_once_per_page_edit"),
+    ] {
+        let out = aristo_in(ws.path())
+            .args(["canon", "accept", id, canon])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    let post = std::fs::read_to_string(ws.path().join("src/lib.rs")).unwrap();
+    assert!(
+        post.contains("aristos:cell_written_exactly_once_per_page_edit"),
+        "{post}"
+    );
+    assert!(post.contains("kanon:checkout_total_non_negative"), "{post}");
+}
+
 // ─── equal-confidence dual-tier tie-break regression ─────────────────────
 
 /// Server response listing the SAME canon entry at BOTH prefix tiers
