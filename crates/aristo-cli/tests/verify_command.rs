@@ -74,6 +74,34 @@ fn verify_false_intent_is_counted_as_skipped_documentation_only() {
 }
 
 #[test]
+fn neural_dispatch_names_only_verifiers_installed_at_the_project_root() {
+    for (pi, claude) in [(false, false), (true, false), (false, true), (true, true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        workspace_with_one_intent_at(root, "verify = \"neural\"");
+        for (host, installed) in [(".pi", pi), (".claude", claude)] {
+            // An empty directory can survive an uninstall.
+            let dir = root.join(host).join("skills/aristo-verify");
+            fs::create_dir_all(&dir).unwrap();
+            if installed {
+                fs::write(dir.join("SKILL.md"), "fixture").unwrap();
+            }
+        }
+        let subdir = root.join("src");
+        fs::create_dir(&subdir).unwrap();
+        let result = aristo_in(&subdir).arg("verify").assert().success();
+        let output = String::from_utf8_lossy(&result.get_output().stdout);
+        assert_eq!(output.contains("/skill:aristo-verify"), pi, "{output}");
+        assert_eq!(output.contains("/aristo-verify"), claude, "{output}");
+        assert_eq!(output.contains("in your agent"), !pi && !claude, "{output}");
+        assert!(
+            output.contains("The SDK writes accepted verdicts"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
 fn verify_neural_intent_writes_pending_request_file() {
     let tmp = tempfile::tempdir().unwrap();
     workspace_with_one_intent_at(tmp.path(), "verify = \"neural\"");
@@ -83,7 +111,9 @@ fn verify_neural_intent_writes_pending_request_file() {
         .assert()
         .success()
         .stdout(contains("1 entry pending neural verification"))
-        .stdout(contains("/aristo-verify"));
+        .stdout(contains("Run the aristo-verify skill in your agent"))
+        .stdout(contains("/aristo-verify").not())
+        .stdout(contains("/skill:aristo-verify").not());
 
     let task_path = tmp
         .path()

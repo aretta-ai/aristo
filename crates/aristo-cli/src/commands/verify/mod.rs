@@ -191,7 +191,7 @@ pub(crate) fn run(
     // Only a deliberate single-id rerun may reclaim a current worker's task.
     let reclaim = rerun && matches!(filters.as_slice(), [Filter::Id(ids)] if ids.len() == 1);
     let pending_count = pending::dispatch(&ws, &index, &pending_neural, reclaim)?;
-    emit_summary(&stats, pending_count);
+    emit_summary(&ws, &stats, pending_count);
 
     // §14 canon-verify dispatch. Auth required (user-confirmed in
     // session): without an arta_* token, server-side authorization
@@ -532,7 +532,7 @@ struct Stats {
     skipped_clean: usize,
 }
 
-fn emit_summary(stats: &Stats, pending_neural: usize) {
+fn emit_summary(ws: &Workspace, stats: &Stats, pending_neural: usize) {
     let total_skipped = stats.skipped_doc_only + stats.skipped_clean;
     let reason: String = match (stats.skipped_doc_only, stats.skipped_clean) {
         (_, 0) => "documentation-only".to_string(),
@@ -549,17 +549,32 @@ fn emit_summary(stats: &Stats, pending_neural: usize) {
         println!(
             "→ {pending_neural} {word} pending neural verification — enqueued under .aristo/verify-queue/pending/."
         );
-        println!(
-            "  In Claude Code (or another agent with the aristo-verify skill installed), run:"
-        );
-        println!("    /aristo-verify");
-        println!(
-            "  to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof"
-        );
-        println!(
-            "  files; run `aristo verify --apply-verdicts` to validate and apply them to the index."
-        );
+        emit_verifier_hint(ws);
     }
+}
+
+fn emit_verifier_hint(ws: &Workspace) {
+    let installed = |host: &str| {
+        ws.root
+            .join(host)
+            .join("skills/aristo-verify/SKILL.md")
+            .is_file()
+    };
+    let mut commands = Vec::new();
+    if installed(".pi") {
+        commands.push("/skill:aristo-verify in Pi");
+    }
+    if installed(".claude") {
+        commands.push("/aristo-verify in Claude Code");
+    }
+    if commands.is_empty() {
+        commands.push("the aristo-verify skill in your agent");
+    }
+    println!("  Run {} to process the queue.", commands.join(" or "));
+    println!("  The SDK writes accepted verdicts to .aristo/proofs/<id>.proof on submission.");
+    println!(
+        "  Run `aristo verify --apply-verdicts` to revalidate proofs and refresh the local cache."
+    );
 }
 
 fn parse_filters(filter_strings: &[String]) -> CliResult<Vec<Filter>> {
