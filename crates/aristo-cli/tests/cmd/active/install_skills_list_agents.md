@@ -12,6 +12,7 @@ Supported agents:
   • codex         — AGENTS.md section injection
   • opencode      — AGENTS.md section injection (shares block with codex)
   • antigravity   — file copy to .antigravity/skills/<skill>.md (format TBD)
+  • pi            — project-only skills in .pi/skills/ + .pi/extensions/aristo.ts
 
 Default install scope: project-level. Pass --user to install at user level
 (skills available across all projects on this machine).

@@ -85,7 +85,7 @@ enum Commands {
         file: Option<PathBuf>,
     },
 
-    /// Install Aristo skills for a coding agent (claude-code, cursor, codex, opencode, antigravity).
+    /// Install Aristo skills for a coding agent (see --list-agents; Pi is project-only).
     InstallSkills {
         /// Target agent. Required unless `--list-agents` is used.
         #[arg(long, value_name = "name")]
@@ -93,7 +93,7 @@ enum Commands {
         /// List supported agents and exit.
         #[arg(long)]
         list_agents: bool,
-        /// Install at user-level (e.g. ~/.claude/skills/) instead of project-level.
+        /// Install at user-level instead of project-level (not supported for Pi).
         #[arg(long)]
         user: bool,
         /// Re-pin installed skills to this binary's version. With `--agent`,
@@ -119,7 +119,7 @@ enum Commands {
         /// Uninstall from user-level instead of project-level.
         #[arg(long)]
         user: bool,
-        /// Override the "skip locally-modified" safety check.
+        /// Override the "skip locally-modified" safety check (not for Pi).
         #[arg(long)]
         force: bool,
     },

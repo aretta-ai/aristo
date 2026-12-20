@@ -91,3 +91,13 @@ fn configured_exclusions_apply_to_every_score_surface() {
     fs::write(root.join("generated/broken.rs"), "fn broken(").unwrap();
     assert_adept(root);
 }
+
+#[test]
+fn installing_pi_never_changes_the_project_score() {
+    let tmp = verified_project();
+    let root = tmp.path();
+    assert_adept(root);
+    cli(root, &["install-skills", "--agent", "pi"]);
+    assert!(root.join(".pi/extensions/aristo.ts").is_file());
+    assert_adept(root);
+}

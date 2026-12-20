@@ -124,6 +124,23 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
 - aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
+- skills: Pi authoring and review ask for a decision before applying a change.
+- skills: Pi verification and critique distinguish worker tasks from decisions reserved for the owner.
+- skills: the Pi renderer checks section order and translates invocations without changing source paths.
+- skills: Pi can show advisory nudges and cached counts without sending prompt text or tool inputs to the CLI. Set `ARISTO_PI_DISABLE=1` to opt out.
+- skills: extension tests cover cancellation, missing binaries and keeping diagnostic output out of agent context.
+- cli: Pi upgrades check ownership and payload hashes before touching files. Edits survive upgrades and uninstall.
+- cli: `aristo install-skills --agent pi` installs nine project skills and one extension. Check, update and uninstall stay in the project.
+- cli: `install-skills --list-agents` lists Pi’s project-only paths. Help explains the restrictions on user scope and forced removal.
+- cli: neural dispatch shows the project’s Pi or Claude Code verification command and gives neutral advice when neither is installed.
+- cli: Pi checks detect partial installs and stale payloads without rewriting current files or changing their timestamps.
+- cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
+- skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
+- docs: the README, setup guide and roadmap explain the project-only Pi target, and a new decision record explains its design.
+- docs: CLAUDE.md section 12 records the maintainer sign-off for the Pi row in the agent list and for agent-neutral verification advice.
+- ci: CI runs the Pi extension's Node tests.
+- aristo: re-verified the three self claims the Pi target changes; all three hold.
 
 ## [0.8.4] — 2026-10-19
 

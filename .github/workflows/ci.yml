@@ -158,3 +158,16 @@ jobs:
       - run: npm ci --prefix scripts/ts-oracle
       - run: node --test scripts/ts-oracle/oracle.test.mjs
       - run: node scripts/ts-oracle/golden.mjs
+
+  # The Pi extension (crates/aristo-cli/src/skills/pi/aristo.ts) is tested
+  # with node --test against a fake CLI. Node 22.18+ strips its types; its
+  # only package import is type-only, so no npm install is needed.
+  pi-extension:
+    name: Pi extension tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test crates/aristo-cli/src/skills/pi/aristo.test.mjs

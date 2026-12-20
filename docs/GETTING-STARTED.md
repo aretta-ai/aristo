@@ -39,7 +39,8 @@ $ cargo install aristo-cli   # the `aristo` CLI
 **TypeScript / JavaScript (Alpha):** you still install the CLI with
 Cargo. Directives are comments, so there's no npm package to install
 and nothing to import. Check with `aristo lang --file src/clamp.ts`.
-If your release doesn't include the feature you need, run
+For Pi, look for `pi` in `aristo install-skills --list-agents`. If
+your release doesn't include the feature you need, run
 `cargo install --locked --path crates/aristo-cli` from the root of
 an Aristo checkout that does.
 
@@ -62,8 +63,21 @@ or the same claim can get indexed twice. The walker skips
 
 ### Install skills for your agent
 
-For **Claude Code**, run `aristo install-skills --agent claude-code`.
-Cursor, Codex, OpenCode and Antigravity are also supported;
+For **Pi** (project-only), run:
+
+```console
+$ aristo install-skills --agent pi
+```
+
+Review the skills in `.pi/skills/` and the advisory extension
+`.pi/extensions/aristo.ts` before loading them. Extensions run as
+you. In a trusted Pi project, use `/reload`, then `/skill:aristo-help`.
+The extension can show reminders and cached status. It doesn't
+verify claims for you. Set `ARISTO_PI_DISABLE=1` to disable its hooks.
+Shipyard desktop needs a host change to load this integration.
+
+For **Claude Code**, use `aristo install-skills --agent claude-code`
+instead. Cursor, Codex, OpenCode and Antigravity are also supported;
 `aristo install-skills --list-agents` shows the names to use.
 
 ## The loop in practice
@@ -123,7 +137,7 @@ stable id up front and edit the directive in source. Don't rely on
 `lint --fix`, `rename` or `canon accept` to rewrite it.
 
 The claim is recorded but not yet verified. Ask your agent to check
-`clamp_in_range` with `/aristo-verify`
+`clamp_in_range` with `/skill:aristo-verify` in Pi or `/aristo-verify`
 in Claude Code. Use the explicit `verify = "neural"` shown above:
 with a neural project default, `verify = true` can queue a check
 whose proof the current validator rejects.
@@ -196,8 +210,8 @@ generated documentation.
 The first indexed TypeScript or JavaScript annotation, even an
 assumption, brings both languages into the coverage calculation.
 Unannotated scripts alone don't lower a Rust project's score.
-`[index] exclude` applies to both indexing and coverage. Aristo
-still reads claims in
+`[index] exclude` applies to both indexing and coverage. The managed
+Pi extension is skipped automatically. Aristo still reads claims in
 `.d.ts`, `*.test.*`, `*.spec.*` and `__tests__/`, but skips those
 files and bodiless signatures when counting functions.
 
