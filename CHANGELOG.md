@@ -108,6 +108,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Pi checks detect partial installs and stale payloads without rewriting current files or changing their timestamps.
 - cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
 - skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
+- docs: the README shows how to annotate a TypeScript project, install Pi skills and check a proof locally.
 
 ## [0.8.4] — 2026-10-19
 
