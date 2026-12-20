@@ -640,6 +640,8 @@ mod tests {
 
     #[test]
     fn ts_files_do_not_change_rust_score_or_tier_until_indexed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
         let mut index = make_index(vec![(
             "rust",
             intent(
@@ -650,11 +652,15 @@ mod tests {
             ),
         )]);
         let score = |index: &IndexFile| {
-            let counts = fn_counts(&[("lib.rs", 1), ("client.ts", 1), ("vendor.js", 1)]);
+            let counts = count_fns_for_root(root, &crate::walk::WalkOptions::none()).unwrap();
             compute_tier(index, &counts, None)
         };
-        let before = compute_tier(&index, &fn_counts(&[("lib.rs", 1)]), None);
+        std::fs::write(root.join("lib.rs"), "fn x() {}").unwrap();
+        let before = score(&index);
         assert_eq!(before.tier, Tier::Ascendent);
+        for file in ["client.ts", "vendor.js"] {
+            std::fs::write(root.join(file), "function x() {}").unwrap();
+        }
         let mixed = score(&index);
         assert_eq!(mixed.coverage_score, before.coverage_score);
         assert_eq!(mixed.visible_score, before.visible_score);

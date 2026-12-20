@@ -81,6 +81,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
 - cli: the regular transcript checks every TypeScript item selector against the indexed directive line.
 - core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
+- core: coverage counts named functions, methods and bound arrows, not overload signatures or callback expressions.
 
 ## [0.8.4] — 2026-10-19
 
