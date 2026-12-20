@@ -17,9 +17,15 @@ use crate::Workspace;
 pub(super) fn deleted_proof_ids(
     ws: &Workspace,
     owners: &super::ProofOwners<'_>,
+    require_evidence: bool,
 ) -> io::Result<BTreeSet<AnnotationId>> {
+    // Outside Git there are no tracked proofs to lose. Only the opt-in
+    // evidence policy requires history even in a standalone directory.
     if !ws.root.ancestors().any(|p| p.join(".git").exists()) {
-        return Err(io::Error::other("not a Git checkout"));
+        if require_evidence {
+            return Err(io::Error::other("not a Git checkout"));
+        }
+        return Ok(BTreeSet::new());
     }
 
     // HEAD covers local edits. Compare the incoming change to the Actions

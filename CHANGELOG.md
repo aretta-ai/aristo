@@ -34,6 +34,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Git fixtures cover shallow history, lost proofs, project defaults and opt-outs in both audit modes.
 - skills: verification now teaches scoped dispatch to the per-id queue rather than the retired single-file request.
 - docs: the index decision records when reads re-check source, which proofs strict audit requires and how shallow history affects CI.
+- cli: strict audit no longer warns outside Git. Required evidence still needs history, and a shallow checkout still warns.
 
 ## [0.8.4] — 2026-10-19
 

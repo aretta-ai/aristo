@@ -194,18 +194,10 @@ fn unverified_is_not_fresh_and_no_history_is_not_a_strict_failure() {
 fn deletion_check_requires_git_only_when_evidence_is_required() {
     let p = Project::new();
     p.submit(&p.dispatch()).success();
-    let strict = p
-        .run(&["verify", "--audit", "--strict"])
+    p.run(&["verify", "--audit", "--strict"])
         .success()
         .stdout(contains("fresh: 1"))
-        .stderr(contains("warning: proof deletion check skipped"))
-        .stderr(contains("fetch-depth: 0"));
-    assert_eq!(
-        String::from_utf8_lossy(&strict.get_output().stderr)
-            .lines()
-            .count(),
-        1
-    );
+        .stderr("");
     p.run(&["verify", "--audit", "--require-evidence"])
         .code(1)
         .stderr(contains("proof deletion check"))

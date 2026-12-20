@@ -341,7 +341,7 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
     let mut history_error = None;
     let mut deleted = std::collections::BTreeSet::new();
     if strict {
-        match deletions::deleted_proof_ids(ws, &owners) {
+        match deletions::deleted_proof_ids(ws, &owners, require_evidence) {
             Ok(ids) => deleted = ids,
             Err(err) => {
                 let why = format!(
