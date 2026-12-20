@@ -194,6 +194,11 @@ fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
     Err(unsupported_error(None))
 }
 
+/// Init and lang must agree about which manifest wins in a mixed project.
+pub(super) fn is_typescript_project(cwd: &Path) -> bool {
+    matches!(detect_for_dir(cwd), Ok(Lang::TypeScript { .. }))
+}
+
 fn detect_ts_dir_signal(cwd: &Path) -> Option<&'static str> {
     if cwd.join("tsconfig.json").is_file() {
         return Some("tsconfig.json");

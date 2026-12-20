@@ -130,12 +130,22 @@ pub(crate) fn run(_force: bool, ci: bool, ci_verify: bool, hook: bool) -> CliRes
     let mut any_change = false;
 
     // 1. aristo.toml at the workspace root.
+    let mut seeded_typescript = false;
     create_or_note_file(
         &cwd.join("aristo.toml"),
         "aristo.toml",
-        serialize_default_config,
+        || {
+            seeded_typescript = super::lang::is_typescript_project(&cwd);
+            serialize_default_config(seeded_typescript)
+        },
         &mut any_change,
     )?;
+    if seeded_typescript {
+        println!(
+            "ok: seeded [index] exclude for TypeScript build output: {}",
+            TS_BUILD_OUTPUT.join(", ")
+        );
+    }
 
     // 2. .aristo/ directory must exist before its children.
     let aristo_dir = cwd.join(".aristo");
@@ -375,8 +385,19 @@ fn print_verify_token_help(cwd: &Path) {
     println!("  Pushing over HTTPS with a PAT needs the `workflow` scope (`gh auth refresh -s workflow`).");
 }
 
-fn serialize_default_config() -> CliResult<String> {
-    let cfg = ConfigFile::default();
+const TS_BUILD_OUTPUT: &[&str] = &[
+    "**/dist/**",
+    "**/build/**",
+    "**/out/**",
+    "**/.next/**",
+    "**/coverage/**",
+];
+
+fn serialize_default_config(typescript: bool) -> CliResult<String> {
+    let mut cfg = ConfigFile::default();
+    if typescript {
+        cfg.index.exclude = TS_BUILD_OUTPUT.iter().map(|s| s.to_string()).collect();
+    }
     toml::to_string_pretty(&cfg).map_err(|e| {
         CliError::Io(std::io::Error::other(format!(
             "serializing aristo.toml: {e}"
@@ -432,4 +453,24 @@ fn make_executable(_path: &Path) -> CliResult<()> {
     // Windows + non-unix: hook execution semantics differ; skipping the
     // permission bit is harmless. Cross-platform hook portability is post-MVP.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ts_init_excludes_only_generated_build_paths() {
+        let cfg: ConfigFile = toml::from_str(&serialize_default_config(true).unwrap()).unwrap();
+        let opts = aristo_core::walk::WalkOptions::from_index_config(&cfg.index).unwrap();
+        for dir in ["dist", "build", "out", ".next", "coverage"] {
+            for prefix in ["", "packages/client/"] {
+                let path = format!("{prefix}{dir}/bundle.js");
+                assert!(opts.excludes_path(Path::new(&path)), "{path}");
+            }
+        }
+        assert!(!opts.excludes_path(Path::new("src/build.ts")));
+        let rust: ConfigFile = toml::from_str(&serialize_default_config(false).unwrap()).unwrap();
+        assert_eq!(rust, ConfigFile::default());
+    }
 }
