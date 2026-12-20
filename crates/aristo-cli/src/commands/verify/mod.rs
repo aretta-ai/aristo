@@ -298,7 +298,7 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
             continue; // documentation only
         };
         match e.status {
-            Status::Stale => stale.push((id, e)),
+            Status::Stale => stale.push((id, e, method)),
             Status::Counterexample => refuted.push(id.as_str().to_string()),
             s if s.is_terminal_clean() => fresh += 1,
             Status::Inconclusive => inconclusive += 1,
@@ -341,7 +341,8 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
     let mut history_error = None;
     let mut deleted = std::collections::BTreeSet::new();
     if strict {
-        match deletions::deleted_proof_ids(ws, &owners, require_evidence) {
+        let level_for = |id: &AnnotationId| resolve_verify_level(&index.entries[id], &cfg);
+        match deletions::deleted_proof_ids(ws, &owners, require_evidence, level_for) {
             Ok(ids) => deleted = ids,
             Err(err) => {
                 let why = format!(
@@ -362,11 +363,19 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
             "  • unverified: {id} — restore the proof or run `aristo verify --filter id={id}`"
         );
     }
-    for (id, entry) in &stale {
+    for (id, entry, method) in &stale {
         let proof = std::fs::read_to_string(pending::proof_path_for(ws, id))
             .ok()
             .and_then(|raw| ProofFile::parse(&raw).ok());
         let reason = match proof {
+            // Re-verifying cannot help: the claim asks for another method.
+            Some(pf) if pf.verdict.method != *method => {
+                eprintln!(
+                    "  • stale: {id} — claim no longer requests {} verification; remove the obsolete proof",
+                    method_name(pf.verdict.method)
+                );
+                continue;
+            }
             Some(pf) if pf.verdict.produced_at_text_hash != entry.text_hash => {
                 "claim text drifted since verification"
             }
@@ -441,6 +450,14 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
         }
     }
     Ok(())
+}
+
+fn method_name(method: VerifyMethod) -> &'static str {
+    match method {
+        VerifyMethod::Neural => "neural",
+        VerifyMethod::Test => "test",
+        VerifyMethod::Full => "full",
+    }
 }
 
 /// Evidence left behind by a removed or renamed annotation.
