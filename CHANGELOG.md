@@ -96,6 +96,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
 - docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
 - cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
+- skills: the worker guide explains TypeScript proof boundaries, copied hashes, validation and in-place retries.
 
 ## [0.8.4] — 2026-10-19
 
