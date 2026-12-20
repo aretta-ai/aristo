@@ -44,8 +44,10 @@ struct BarView {
     verified_clean: usize,
     /// Verifiable intents (verify != false): the coverage denominator.
     verifiable: usize,
-    /// Intents whose proof is broken or drift-suspected (staleness warning).
+    /// Verifiable intents with a proof that no longer validates.
     stale: usize,
+    /// Verifiable intents with a counterexample on record.
+    refuted: usize,
     /// Pending canon matches/suggestions (signed-in only; 0 otherwise).
     canon: usize,
     /// The active review session, if one is open (takes over the bar).
@@ -105,13 +107,7 @@ pub(crate) fn run() -> CliResult<()> {
                 if matches!(i.verify, VerifyLevel::Bool(false)) {
                     continue; // documentation-only: never verifiable
                 }
-                view.verifiable += 1;
-                if i.status.is_terminal_clean() {
-                    view.verified_clean += 1;
-                }
-                if intent_is_stale(i.status) {
-                    view.stale += 1;
-                }
+                view.count_verifiable(i.status);
             }
         }
     }
@@ -157,6 +153,7 @@ fn statusline(view: &BarView) -> Option<String> {
     // Complete at the last refresh: collapse to the cached tier + a check.
     let complete = view.unreviewed == 0
         && view.stale == 0
+        && view.refuted == 0
         && view.verifiable > 0
         && view.verified_clean == view.verifiable;
     if complete {
@@ -178,9 +175,7 @@ fn statusline(view: &BarView) -> Option<String> {
             view.verified_clean, view.verifiable
         ));
     }
-    if view.stale > 0 {
-        parts.push(format!("⚠ {} stale", view.stale));
-    }
+    parts.extend(view.warnings());
     if view.canon > 0 {
         parts.push(format!("{} canon", view.canon));
     }
@@ -194,14 +189,13 @@ fn statusline(view: &BarView) -> Option<String> {
 
 /// Layer ANSI color onto the plain bar. Decoration only: every glyph/word is
 /// meaningful without it, so `color = false` (or `NO_COLOR`) returns the plain
-/// string unchanged. Amber for recorded staleness, bold for the resume cue.
+/// string unchanged. Amber for proof warnings, bold for the resume cue.
 fn colorize(line: &str, view: &BarView, color: bool) -> String {
     if !color {
         return line.to_string();
     }
     let mut s = line.to_string();
-    if view.stale > 0 {
-        let tok = format!("⚠ {} stale", view.stale);
+    for tok in view.warnings() {
         s = s.replace(&tok, &format!("\x1b[33m{tok}\x1b[0m"));
     }
     if view.session.is_some() {
@@ -230,18 +224,30 @@ fn active_session_view(ws: &Workspace) -> Option<SessionView> {
     })
 }
 
-#[aristo::intent(
-    "The bar's staleness count comes from the proofs-join status, not a \
-     file-mtime heuristic: an intent is stale iff it is recorded broken — \
-     Status::Stale (code drifted from its proof) or Counterexample (refuted). \
-     Unknown/Inconclusive are unverified, not stale. This needs no per-render \
-     source parse and no index mtime, so the bar stays cheap, and it can't \
-     disagree with `aristo status` on what 'stale' means.",
-    verify = "neural",
-    id = "statusline_staleness_is_from_proof_status"
-)]
-fn intent_is_stale(status: Status) -> bool {
-    matches!(status, Status::Stale | Status::Counterexample)
+impl BarView {
+    #[aristo::intent(
+        "The bar counts a cached counterexample as refuted, never stale. \
+         Only a recorded stale proof signals drift; unknown and inconclusive \
+         verdicts count toward the denominator but neither warning.",
+        verify = "neural",
+        id = "statusline_staleness_is_from_proof_status"
+    )]
+    fn count_verifiable(&mut self, status: Status) {
+        self.verifiable += 1;
+        match status {
+            Status::Stale => self.stale += 1,
+            Status::Counterexample => self.refuted += 1,
+            s if s.is_terminal_clean() => self.verified_clean += 1,
+            _ => {}
+        }
+    }
+
+    fn warnings(&self) -> impl Iterator<Item = String> {
+        [(self.stale, "stale"), (self.refuted, "refuted")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, label)| format!("⚠ {count} {label}"))
+    }
 }
 
 /// Extract the session cwd from the statusLine stdin payload, if present.
@@ -391,16 +397,25 @@ mod tests {
     }
 
     #[test]
-    fn stale_logic_is_recorded_broken_only() {
-        // Stale comes from the proofs-join status: recorded broken only.
-        assert!(intent_is_stale(Status::Stale));
-        assert!(intent_is_stale(Status::Counterexample));
-        // Terminal-clean is fresh; the mtime drift heuristic is retired.
-        assert!(!intent_is_stale(Status::Verified));
-        assert!(!intent_is_stale(Status::Tested));
-        assert!(!intent_is_stale(Status::Neural));
-        // Unverified states are not stale.
-        assert!(!intent_is_stale(Status::Unknown));
-        assert!(!intent_is_stale(Status::Inconclusive));
+    fn stale_excludes_current_counterexamples() {
+        let mut v = view();
+        for status in [
+            Status::Stale,
+            Status::Counterexample,
+            Status::Verified,
+            Status::Tested,
+            Status::Neural,
+            Status::Unknown,
+            Status::Inconclusive,
+        ] {
+            v.count_verifiable(status);
+        }
+        let line = statusline(&v).unwrap();
+        assert_eq!(
+            line,
+            "aristo  cached (may be stale): 3/7 verified · ⚠ 1 stale · ⚠ 1 refuted"
+        );
+        assert_eq!(colorize(&line, &v, false), line);
+        assert!(colorize(&line, &v, true).contains("\x1b[33m⚠ 1 refuted\x1b[0m"));
     }
 }
