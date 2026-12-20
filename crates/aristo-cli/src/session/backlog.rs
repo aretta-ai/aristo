@@ -78,11 +78,11 @@ pub fn read(ws: &Workspace, kind: &str) -> CliResult<BacklogFile> {
 
 #[aristo::intent(
     "Backlog writes go through `atomic_write` (temp-file + rename) so a \
-     concurrent reader cannot observe a partially-serialized file. The \
-     backlog is the only durable record of deferred items between \
-     sessions; a partial write that deserialize-fails would look like \
-     'no backlog' to a reader and silently drop user-deferred items — \
-     the exact failure mode the substrate exists to prevent.",
+     concurrent reader cannot observe a partially-serialized file. Every \
+     later read of a kind's deferred items (status counts, appends, \
+     drains) parses this file, and a partial file could make those reads \
+     fail or silently lose user-deferred items — the failure mode the \
+     substrate exists to prevent.",
     verify = "neural",
     id = "backlog_writes_are_atomic_via_tempfile_rename"
 )]
@@ -191,6 +191,37 @@ mod tests {
         let back = read(&ws, "critique-review").unwrap();
         assert_eq!(back.schema_version, 1);
         assert_eq!(back.items, vec![a, b]);
+    }
+
+    #[test]
+    fn concurrent_backlog_writes_publish_only_complete_snapshots() {
+        let tmp = TempDir::new().unwrap();
+        let ws = fresh_workspace(&tmp);
+        let kind = "test-review";
+        let snapshot = |item| BacklogFile {
+            schema_version: 1,
+            items: vec![fixture(item)],
+        };
+        let a = snapshot("a#0");
+        let b = snapshot("b#1");
+        write(&ws, kind, &a).unwrap();
+
+        let start = std::sync::Barrier::new(3);
+        let publish = |backlog: &BacklogFile| {
+            start.wait();
+            for _ in 0..100 {
+                write(&ws, kind, backlog).unwrap();
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| publish(&a));
+            s.spawn(|| publish(&b));
+            start.wait();
+            for _ in 0..100 {
+                let observed = read(&ws, kind).unwrap();
+                assert!(observed == a || observed == b, "{observed:?}");
+            }
+        });
     }
 
     #[test]

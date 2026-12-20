@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::Path;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use aristo_core::id;
 use aristo_core::index::{
@@ -258,22 +260,63 @@ fn parse_verify(raw: &Option<String>, d: &DiscoveredAnnotation) -> CliResult<Ver
 }
 
 #[aristo::intent(
-    "A crash mid-write leaves either the prior file or the new file at \
-     the target — never a partial one. The temp file's suffix is fixed, \
-     not randomized, so two concurrent invocations clash on the temp \
-     file — intentional, since running two indexers against one \
-     workspace is a user error we surface loudly.",
+    "Each writer exclusively creates its own temporary file in the \
+     target directory and renames it over the target only after writing \
+     all bytes. Even if a concurrent writer crashes, readers see only \
+     the prior state or a complete replacement, never a partial file. \
+     Targets ending in `.tmp` (ignoring case and trailing dots or spaces) \
+     are refused. A path that the file system resolves to a staging file \
+     some other way (ignorable characters, streams, links) is out of scope.",
     verify = "neural",
     id = "atomic_write_via_tempfile_rename"
 )]
 pub(crate) fn atomic_write(target: &Path, content: &str) -> CliResult<()> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(CliError::Io)?;
+    if target.file_name().is_some_and(is_staging_name) {
+        return Err(CliError::Other {
+            message: format!(
+                "refusing to write {}: names ending in .tmp are reserved for staging files",
+                target.display()
+            ),
+            exit_code: 1,
+        });
     }
-    let tmp = target.with_extension("toml.tmp");
-    fs::write(&tmp, content).map_err(CliError::Io)?;
-    fs::rename(&tmp, target).map_err(CliError::Io)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let (tmp, mut file) = create_write_temp(target)?;
+    let written = file.write_all(content.as_bytes());
+    drop(file);
+    if let Err(err) = written.and_then(|()| fs::rename(&tmp, target)) {
+        if let Err(cleanup) = fs::remove_file(&tmp) {
+            eprintln!("warning: cannot remove {}: {cleanup}", tmp.display());
+        }
+        return Err(err.into());
+    }
     Ok(())
+}
+
+/// Staging names end in `.tmp`. Case-insensitive file systems, Windows
+/// trailing-dot/space trimming and 8.3 short names all keep that suffix,
+/// so refusing it rules out every alias of a staging file.
+fn is_staging_name(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    let trimmed = name.trim_end_matches(['.', ' ']).as_bytes();
+    trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(b".tmp")
+}
+
+fn create_write_temp(target: &Path) -> io::Result<(PathBuf, fs::File)> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let pid = std::process::id();
+    loop {
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = target.with_file_name(format!(".aristo-{pid}-{seq}.toml.tmp"));
+        match fs::File::create_new(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            // A previous process with the same PID may have crashed mid-write.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 pub(crate) fn now_rfc3339() -> String {
@@ -289,6 +332,49 @@ mod tests {
     use super::*;
 
     use aristo_core::walk::AnnotationForm;
+
+    #[test]
+    fn atomic_write_stages_overlapping_writes_in_distinct_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("test-review.toml");
+        let (a, mut first) = create_write_temp(&target).unwrap();
+        first.write_all(b"first").unwrap();
+        drop(first);
+
+        // Pause B between open and write. Publishing A must not expose B's empty file.
+        let (b, mut second) = create_write_temp(&target).unwrap();
+        fs::rename(&a, &target).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert_ne!(a, b);
+        second.write_all(b"partial").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+    }
+
+    #[test]
+    fn atomic_write_refuses_targets_that_could_alias_a_staging_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            ".aristo-1-0.toml.tmp",
+            "REPORT.TMP",
+            "notes.tmp. ",
+            "x.Tmp..",
+        ] {
+            let target = dir.path().join(name);
+            let err = atomic_write(&target, "new").unwrap_err().to_string();
+            assert!(err.contains("reserved for staging"), "{name}: {err}");
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn atomic_write_cleans_up_after_a_failed_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("index.toml");
+        fs::create_dir(&target).unwrap();
+        assert!(atomic_write(&target, "new").is_err());
+        assert!(target.is_dir());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn parse_verify_handles_all_documented_forms() {
