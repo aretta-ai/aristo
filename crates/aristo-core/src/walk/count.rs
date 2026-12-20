@@ -530,6 +530,63 @@ mod tests {
     }
 
     #[test]
+    fn ts_named_values_survive_type_assertions_and_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "wrapped.ts",
+            r#"
+            type Fn = () => number;
+            const id = (/* pure */ () => 1) as Fn;
+            const get = <Fn>function() { return 2; };
+            const value = (() => 3)();
+        "#,
+        );
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(counts.get(Path::new("wrapped.ts")), Some(&2));
+    }
+
+    #[test]
+    fn ts_counter_skips_declarations_tests_and_excluded_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        for file in [
+            "app.test.ts",
+            "app.spec.jsx",
+            "app.test.unit.js",
+            "src/__tests__/helper.mts",
+            "lib.d.ts",
+            "dist/app.js",
+            "node_modules/lib.js",
+            "example.TS",
+            "src/contest.cjs",
+            "src/views.tsx",
+            "src/handler.cts",
+            "src/util.mjs",
+        ] {
+            write(tmp.path(), file, "const f = () => 1;");
+        }
+        let opts = WalkOptions::from_patterns(&["**/dist/**"]).unwrap();
+        let counts = count_fns_per_module_with(tmp.path(), &opts).unwrap();
+        assert_eq!(counts.len(), 4);
+        for file in [
+            "src/contest.cjs",
+            "src/views.tsx",
+            "src/handler.cts",
+            "src/util.mjs",
+        ] {
+            assert_eq!(counts.get(Path::new(file)), Some(&1), "{file}");
+        }
+    }
+
+    #[test]
+    fn ts_parse_errors_do_not_lose_unrelated_functions() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "broken.js", "function keep() {}\nconst bad = ;");
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(counts.get(Path::new("broken.js")), Some(&1));
+    }
+
+    #[test]
     fn count_fns_per_module_skips_c_files_without_erroring() {
         // Regression: the freshness walk includes `.c`/`.h`, but the Rust
         // fn-counter must skip them — a `.c` file next to Rust source once
