@@ -115,6 +115,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the claim that applying a proof never consumes a requested rerun stays neurally verified, as it was before the rerun fix.
 - aristo: re-verified the seven self claims the TypeScript work made stale: two hold, five carry counterexamples on record (three in claims about concurrent renames and backlog writes that predate this work).
 - cli: `aristo verify --apply-verdicts` now exits non-zero and names any proof backup it cannot remove, without consuming queued reruns.
+- cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
 
 ## [0.8.4] — 2026-10-19
 

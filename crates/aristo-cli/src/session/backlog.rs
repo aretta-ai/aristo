@@ -194,6 +194,37 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_backlog_writes_publish_only_complete_snapshots() {
+        let tmp = TempDir::new().unwrap();
+        let ws = fresh_workspace(&tmp);
+        let kind = "test-review";
+        let snapshot = |item| BacklogFile {
+            schema_version: 1,
+            items: vec![fixture(item)],
+        };
+        let a = snapshot("a#0");
+        let b = snapshot("b#1");
+        write(&ws, kind, &a).unwrap();
+
+        let start = std::sync::Barrier::new(3);
+        let publish = |backlog: &BacklogFile| {
+            start.wait();
+            for _ in 0..100 {
+                write(&ws, kind, backlog).unwrap();
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| publish(&a));
+            s.spawn(|| publish(&b));
+            start.wait();
+            for _ in 0..100 {
+                let observed = read(&ws, kind).unwrap();
+                assert!(observed == a || observed == b, "{observed:?}");
+            }
+        });
+    }
+
+    #[test]
     fn count_matches_item_total() {
         let tmp = TempDir::new().unwrap();
         let ws = fresh_workspace(&tmp);
