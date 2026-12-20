@@ -1,18 +1,11 @@
 //! `aristo lang` — emit a syntax cheat sheet for the detected language.
 //!
-//! Auto-detects by looking for the language's canonical manifest file in
-//! the current directory (`Cargo.toml` for Rust). Phase 1 ships Rust only;
-//! per K5, adding a new language is implementing the cheat-sheet text +
-//! the manifest detector, with no other CLI changes required. The skills
-//! that author annotations are instructed to run `aristo lang` first, so
-//! they always get an authoritative source of syntax instead of guessing.
-//!
-//! `--file <path>` lets skills pick a per-file language (for polyglot
-//! monorepos). Phase 1 errors on any non-Rust file; the Python / Go /
-//! TypeScript cheat sheets land with their respective `LanguageSyntax`
-//! impls in Phase 2+.
+//! Detect projects by their manifests and sources. In polyglot repositories,
+//! `--file <path>` overrides directory detection with the file's extension.
 
 use std::path::{Path, PathBuf};
+
+use aristo_core::walk::{walk_for_freshness, TsDialect};
 
 use crate::{CliError, CliResult};
 
@@ -92,10 +85,63 @@ from its directive by a doc-comment block. Resolves by name anywhere in the file
   line; whitespace in the text is normalized when hashed.
 ";
 
+const TYPESCRIPT_CHEAT_SHEET: &str = r#"# Aristo annotation syntax — TypeScript
+
+## Directive form (a `//` line comment directly above the item)
+  // @aristo intent("A minute is 60 seconds.", verify = "neural", id = "minute_s", parent = "hour_s")
+  export function minute() { return 60; }
+
+## Continuation (keep writing `//` lines until the closing parenthesis)
+  // @aristo intent("An hour is 3600 seconds.",
+  //   verify = "neural", id = "hour_s")
+  const hour = () => 60 * minute();
+
+## Assume (no verify field; states external invariants you rely on)
+  // @aristo assume("The system clock is accurate.")
+  function nowMs() { return Date.now(); }
+
+## Explicit target (site = "name" as the FIRST argument)
+  // @aristo intent(site = "nowSeconds", "Rounds down to whole seconds.", verify = "neural")
+
+  function nowSeconds() { return Math.floor(Date.now() / 1000); }
+Use the name alone or a qualified member name such as "Store.read", without "fn".
+File and module declarations take priority over locals. Ambiguous names are errors.
+
+## Targets (TypeScript and JavaScript)
+  function, arrow or function-valued binding  fn NAME
+  anonymous default function export          fn default
+  method, accessor, constructor              fn CLASS.MEMBER
+  field set to an arrow or function          fn CLASS.MEMBER
+  const object method or arrow property      fn NAME.KEY
+  class, interface, type alias, enum          class / interface / type / enum NAME
+  other class field, enum member             field NAME.MEMBER
+  namespace or module with a body            mod NAME
+  other const, let or var                    const NAME
+  statement inside a function                enclosing function site
+  other top-level statement or export list   stmt
+
+## Parent linkage (singular or list)
+  parent = "balance_no_duplicate_cells"
+  parent = ["a", "b"]
+
+## Verify levels
+  false      | documentation only; no check ever runs
+  "neural"   | AI-reasoned property check
+  "test"     | test-based verification (not yet implemented)
+  "full"     | server formal proof attempt (canon-bound claims only)
+  true       | resolves to project default in aristo.toml [verify] default_method
+
+## Notes
+  No runtime package needed: directives are comments.
+  Use standalone `//` lines, not block comments or JSDoc.
+  Comments and decorators can intervene. A blank line breaks attachment
+  unless `site` names a target elsewhere in the same file.
+"#;
+
 #[aristo::intent(
     "Each language's cheat sheet MUST match what that language's front-end \
-     actually recognizes — the Rust cheat sheet the macros `aristo-macros` \
-     export, the C cheat sheet the C directive extractor accepts. Adding, \
+     actually recognizes — Rust macros, C directives, or TypeScript and \
+     JavaScript directives including continuations. Adding, \
      renaming, or removing a form requires updating the matching cheat sheet \
      in the same change — agents are instructed to trust this output over \
      their training data.",
@@ -115,6 +161,7 @@ pub(crate) fn run(file: Option<PathBuf>) -> CliResult<()> {
 enum Lang {
     Rust { manifest: PathBuf },
     C { detected_via: String },
+    TypeScript { detected_via: String },
 }
 
 /// C build-system manifests, checked in order for deterministic detection.
@@ -134,12 +181,36 @@ fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
             manifest: cargo_toml,
         });
     }
+    if let Some(signal) = detect_ts_dir_signal(cwd) {
+        return Ok(Lang::TypeScript {
+            detected_via: signal.to_string(),
+        });
+    }
     if let Some(signal) = detect_c_dir_signal(cwd) {
         return Ok(Lang::C {
             detected_via: signal,
         });
     }
-    Err(unsupported_error())
+    Err(unsupported_error(None))
+}
+
+fn detect_ts_dir_signal(cwd: &Path) -> Option<&'static str> {
+    if cwd.join("tsconfig.json").is_file() {
+        return Some("tsconfig.json");
+    }
+    // A package manifest alone might just configure tooling. Look for real
+    // sources under the same skip set as stamp (notably not node_modules).
+    if cwd.join("package.json").is_file()
+        && walk_for_freshness(cwd).ok()?.iter().any(|path| {
+            path.extension()
+                .and_then(|s| s.to_str())
+                .and_then(TsDialect::for_extension)
+                .is_some()
+        })
+    {
+        return Some("package.json");
+    }
+    None
 }
 
 /// Detect a C project by a build-system manifest, or — failing that — any C
@@ -175,17 +246,24 @@ fn detect_for_file(path: &Path) -> CliResult<Lang> {
         Some("c") | Some("h") => Ok(Lang::C {
             detected_via: path.display().to_string(),
         }),
-        _ => Err(unsupported_error()),
+        Some(ext) if TsDialect::for_extension(ext).is_some() => Ok(Lang::TypeScript {
+            detected_via: path.display().to_string(),
+        }),
+        _ => Err(unsupported_error(Some(path))),
     }
 }
 
-fn unsupported_error() -> CliError {
-    // Custom error so the user sees the supported / planned list verbatim.
+fn unsupported_error(file: Option<&Path>) -> CliError {
+    let context = match file {
+        Some(path) => format!("for `{}`", path.display()),
+        None => "in this repository".to_owned(),
+    };
     CliError::Other {
-        message: "Cannot detect a supported language in this repository.\n       \
-                  Aristo supports: Rust, C.\n       \
-                  Planned: Python, Go, TypeScript."
-            .to_string(),
+        message: format!(
+            "Cannot detect a supported language {context}.\n       \
+             Aristo supports: Rust, C, TypeScript/JavaScript.\n       \
+             Planned: Python, Go."
+        ),
         exit_code: 2,
     }
 }
@@ -204,6 +282,11 @@ fn emit_cheat_sheet(lang: Lang) {
             println!("Detected language: C (from {detected_via})");
             println!();
             print!("{C_CHEAT_SHEET}");
+        }
+        Lang::TypeScript { detected_via } => {
+            println!("Detected language: TypeScript (from {detected_via})");
+            println!();
+            print!("{TYPESCRIPT_CHEAT_SHEET}");
         }
     }
 }

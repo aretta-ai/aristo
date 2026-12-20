@@ -31,8 +31,20 @@ fn file_flag_with_unsupported_extension_errors_with_planned_list() {
         .failure()
         .code(2)
         .stderr(contains("Cannot detect a supported language"))
-        .stderr(contains("Aristo supports: Rust"))
-        .stderr(contains("Planned: Python, Go, TypeScript"));
+        .stderr(contains("scripts/setup.py"))
+        .stderr(contains("Aristo supports: Rust, C, TypeScript/JavaScript."))
+        .stderr(contains("Planned: Python, Go."));
+}
+
+#[test]
+fn file_without_an_extension_reports_the_requested_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path())
+        .args(["lang", "--file", "scripts/setup"])
+        .assert()
+        .code(2)
+        .stderr(contains("scripts/setup"))
+        .stderr(contains("Aristo supports: Rust, C, TypeScript/JavaScript."));
 }
 
 #[test]
