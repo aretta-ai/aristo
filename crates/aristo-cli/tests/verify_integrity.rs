@@ -223,6 +223,66 @@ fn text_only_drift_is_not_labeled_as_code_drift() {
         .stderr(contains("stale: zero — claim text drifted"));
 }
 
+fn refuted_project() -> Project {
+    let p = Project::new();
+    p.source(&SOURCE.replace("return 0", "return 1"));
+    let task = p.dispatch();
+    let proof = json!({
+        "verdict": {
+            "type": "counterexample", "method": "neural",
+            "produced_at_text_hash": task["text_hash"],
+            "produced_at_body_hash": task["body_hash"],
+            "produced_by": "fixture@1", "attempts": 1, "property_kind": "postcondition"
+        },
+        "counterexample": { "violation": {
+            "description": "The return value is not zero.", "violated_step_path": "0",
+            "trigger_steps": [{
+                "path":"0", "claim":"The return value is nonzero.", "relation_to_parent":"decomposes",
+                "grounds":[{"kind":"code","file":"zero.c","lines":"3-3","reason":"Returns one."}]
+            }]
+        }}
+    });
+    p.run(&[
+        "verify",
+        "--submit-verdict",
+        "--id",
+        "zero",
+        "--json",
+        &proof.to_string(),
+    ])
+    .success();
+    p
+}
+
+#[test]
+fn a_current_counterexample_is_refuted_not_stale() {
+    let p = refuted_project();
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stdout(contains("stale: 0, refuted: 1"))
+        .stderr(contains(
+            "1 freshness problem(s): 1 refuted. Fix the code or the claim.",
+        ));
+    fs::write(p.path().join(".aristo/proofs/ghost.proof"), "").unwrap();
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stderr(contains("2 freshness problem(s): 1 refuted, 1 orphan proof(s). Fix the code or the claim. Remove the orphaned proofs."));
+}
+
+#[test]
+fn statusline_keeps_refutations_distinct_in_the_cached_snapshot() {
+    let p = refuted_project();
+    p.run(&["verify", "--apply-verdicts"]).success();
+    let index = p.path().join(INDEX);
+    let cached = fs::read(&index).unwrap();
+    p.source(SOURCE); // The live proof is now stale; the bar must not revalidate it.
+    p.run(&["statusline"])
+        .success()
+        .stdout(contains("0/1 verified"))
+        .stdout(contains("⚠ 1 refuted"));
+    assert_eq!(fs::read(index).unwrap(), cached);
+}
+
 #[test]
 fn an_unmappable_proof_filename_is_still_an_orphan() {
     let p = Project::new();
@@ -295,8 +355,9 @@ esac
             audit(&p, flag, "zero")
                 .code(1)
                 .stderr(contains("deleted proof: zero"))
-                .stderr(contains("1 deleted proof"))
-                .stderr(contains("1 freshness problem"));
+                .stderr(contains(
+                    "1 freshness problem(s): 1 deleted proof(s). Restore the deleted proofs.",
+                ));
         }
         assert!(!p.path().join(INDEX).exists());
     }
@@ -359,7 +420,9 @@ esac
                 .code(1)
                 .stderr(contains("unverified: zero"))
                 .stderr(contains("aristo verify --filter id=zero"))
-                .stderr(contains("1 unverified"));
+                .stderr(contains(
+                    "1 unverified neural. Verify claims without neural proofs.",
+                ));
         }
         p.source(SOURCE);
         p.submit(&p.dispatch()).success();

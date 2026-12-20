@@ -378,7 +378,7 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
         eprintln!("  • stale: {id} — {reason}; re-verify");
     }
     for id in &refuted {
-        eprintln!("  • refuted: {id} — counterexample on record; fix code or intent");
+        eprintln!("  • refuted: {id} — counterexample on record; fix the code or the claim");
     }
     for id in &orphans {
         eprintln!("  • orphan proof: {id} — .proof on disk has no source annotation");
@@ -394,27 +394,40 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
             exit_code: 1,
         });
     }
-    let problems =
-        stale.len() + refuted.len() + orphans.len() + missing_neural.len() + deleted.len();
+    let categories = [
+        (stale.len(), "stale", "Re-verify the drifted entries."),
+        (refuted.len(), "refuted", "Fix the code or the claim."),
+        (
+            orphans.len(),
+            "orphan proof(s)",
+            "Remove the orphaned proofs.",
+        ),
+        (
+            missing_neural.len(),
+            "unverified neural",
+            "Verify claims without neural proofs.",
+        ),
+        (
+            deleted.len(),
+            "deleted proof(s)",
+            "Restore the deleted proofs.",
+        ),
+    ];
+    let problems: usize = categories.iter().map(|(count, _, _)| count).sum();
     if strict && problems > 0 {
-        let mut missing = String::new();
-        if !missing_neural.is_empty() {
-            missing.push_str(&format!(", {} unverified neural", missing_neural.len()));
+        let mut counts = Vec::new();
+        let mut advice = Vec::new();
+        for (count, label, remedy) in categories {
+            if count > 0 {
+                counts.push(format!("{count} {label}"));
+                advice.push(remedy);
+            }
         }
-        if !deleted.is_empty() {
-            missing.push_str(&format!(", {} deleted proof(s)", deleted.len()));
-        }
-        let advice = if missing.is_empty() {
-            "Re-verify the drifted entries or remove the orphaned proofs."
-        } else {
-            "Restore missing proofs or verify the affected claims."
-        };
         return Err(CliError::Other {
             message: format!(
-                "{problems} freshness problem(s): {} stale, {} refuted, {} orphan proof(s){missing}. {advice}",
-                stale.len(),
-                refuted.len(),
-                orphans.len()
+                "{problems} freshness problem(s): {}. {}",
+                counts.join(", "),
+                advice.join(" ")
             ),
             exit_code: 1,
         });

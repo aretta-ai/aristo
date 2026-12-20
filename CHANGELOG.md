@@ -37,6 +37,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: strict audit no longer warns outside Git. Required evidence still needs history, and a shallow checkout still warns.
 - cli: new audit workflows fetch the full history needed to check for deleted proofs.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
+- cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
 
 ## [0.8.4] — 2026-10-19
 
