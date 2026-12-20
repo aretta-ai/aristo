@@ -127,6 +127,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
 - skills: Pi authoring and review ask for a decision before applying a change.
 - skills: Pi verification and critique distinguish worker tasks from decisions reserved for the owner.
+- skills: the Pi renderer checks section order and translates invocations without changing source paths.
 
 ## [0.8.4] — 2026-10-19
 
