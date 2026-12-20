@@ -730,3 +730,13 @@ fn fallback_gate_needs_a_broken_target_and_the_original_directive() {
         .unwrap();
     assert_eq!(anns.bodies, ["import('pkg').Y<T>"]);
 }
+
+#[test]
+fn forced_binding_sites() {
+    let src = "const obj = {\n// @aristo intent(\"go\")\n['run']: () => 1,\n};";
+    let (_, tree) = parse_source(src, TsDialect::TypeScript).unwrap();
+    let found = oxc_fallback::resolve(tree.root_node(), src, TsDialect::TypeScript)
+        .unwrap()
+        .unwrap();
+    check(&found.rows[0], "fn obj.['run']", Function, "1");
+}

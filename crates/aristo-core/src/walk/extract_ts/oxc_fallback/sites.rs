@@ -2,7 +2,7 @@
 //! a comment before a closing delimiter must not bind outside the block.
 use super::super::names;
 use super::{error, slice, whitespace, ExtractError};
-use crate::index::CoveredRegion::{self, Function, ModuleInlineBody, Type};
+use crate::index::CoveredRegion::{self, Field, Function, ModuleInlineBody, Type};
 use crate::walk::extract::AnnotationForm;
 use oxc_ast::{ast::*, AstKind};
 use oxc_ast_visit::{walk, Visit};
@@ -28,6 +28,14 @@ pub(super) struct Index<'s> {
     owners: HashMap<u32, String>,
     owner: Option<String>,
     blocks: usize,
+}
+
+fn callable(expr: &Expression<'_>) -> Option<Span> {
+    match expr {
+        Expression::ArrowFunctionExpression(a) => Some(a.body.span),
+        Expression::FunctionExpression(f) => Some(f.body.as_ref()?.span),
+        _ => None,
+    }
 }
 
 impl<'s> Index<'s> {
@@ -168,6 +176,19 @@ impl<'s> Index<'s> {
                 Type,
                 t.type_annotation.span(),
             ),
+            (Some(D::TSEnumDeclaration(e)), _) => {
+                let name = self.label(e.id.span);
+                self.item(start, format!("enum {name}"), Type, e.body.span);
+                for m in &e.body.members {
+                    let computed = matches!(
+                        m.id,
+                        TSEnumMemberName::ComputedString(_)
+                            | TSEnumMemberName::ComputedTemplateString(_)
+                    );
+                    let key = self.key(&m.id, computed);
+                    self.item(m.span.start, format!("field {name}.{key}"), Field, m.span);
+                }
+            }
             (Some(D::TSModuleDeclaration(m)), _) if m.kind != TSModuleDeclarationKind::Global => {
                 let mut site = format!("mod {}", self.label(m.id.span()));
                 let mut body = m.body.as_ref();
@@ -180,11 +201,102 @@ impl<'s> Index<'s> {
                     self.item(start, site, ModuleInlineBody, b.span);
                 }
             }
+            (Some(D::VariableDeclaration(v)), _) => {
+                for (i, d) in v.declarations.iter().enumerate() {
+                    let Some(id) = d.id.get_binding_identifier() else {
+                        continue;
+                    };
+                    // Oxc extends a binding identifier's span over its
+                    // type annotation and definite assignment assertion.
+                    let name = self
+                        .label(id.span)
+                        .split([':', '!', '?', '/'])
+                        .next()
+                        .unwrap_or(&id.name)
+                        .trim_end_matches(whitespace);
+                    let anchor = if i == 0 { start } else { d.span.start };
+                    if let Some(body) = d.init.as_ref().and_then(callable) {
+                        self.item(anchor, format!("fn {name}"), Function, body);
+                    } else {
+                        self.item(
+                            anchor,
+                            format!("const {name}"),
+                            CoveredRegion::Statement,
+                            span,
+                        );
+                    }
+                    // Later declarations in a comma group have selectors
+                    // but are not independent adjacent statements.
+                    if i != 0 {
+                        self.adjacent.remove(&anchor);
+                    }
+                    if let Some(Expression::ObjectExpression(o)) = &d.init {
+                        if v.kind == VariableDeclarationKind::Const {
+                            self.object(o, name);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         if self.owner.is_some() || !self.adjacent.contains_key(&start) {
             self.statement(span);
         }
+    }
+
+    fn object(&mut self, o: &ObjectExpression<'_>, name: &str) {
+        for prop in &o.properties {
+            let ObjectPropertyKind::ObjectProperty(p) = prop else {
+                continue;
+            };
+            if p.kind != PropertyKind::Init
+                || !(p.method || matches!(p.value, Expression::ArrowFunctionExpression(_)))
+            {
+                continue;
+            }
+            if let Some(body) = callable(&p.value) {
+                let key = self.key(&p.key, p.computed);
+                self.item(p.span.start, format!("fn {name}.{key}"), Function, body);
+            }
+        }
+    }
+
+    fn code_end(&self, mut end: u32) -> u32 {
+        loop {
+            end = self.source[..end as usize]
+                .trim_end_matches(whitespace)
+                .len() as u32;
+            let i = self.comments.partition_point(|c| c.span.end < end);
+            let Some(c) = self.comments.get(i).filter(|c| c.span.end == end) else {
+                return end;
+            };
+            end = c.span.start;
+        }
+    }
+
+    #[aristo::intent(
+        "A computed key's site includes both brackets and all interior trivia. \
+         A bare string key loses its quotes, but a computed string does not.",
+        verify = "test",
+        id = "ts_oxc_computed_key_keeps_brackets"
+    )]
+    fn key(&self, key: &impl GetSpan, computed: bool) -> String {
+        let mut span = key.span();
+        if computed {
+            // Oxc locates only the expression between the square brackets.
+            span.start = self.code_end(span.start).saturating_sub(1);
+            loop {
+                let rest = &self.source[span.end as usize..];
+                span.end += (rest.len() - rest.trim_start_matches(whitespace).len()) as u32;
+                let i = self.comments.partition_point(|c| c.span.start < span.end);
+                let Some(c) = self.comments.get(i).filter(|c| c.span.start == span.end) else {
+                    break;
+                };
+                span.end = c.span.end;
+            }
+            span.end += 1;
+        }
+        self.label(span).to_owned()
     }
 }
 
