@@ -28,6 +28,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
 - cli: critique and review see current claim text without a stamp, even for work queued before an edit.
 - cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
+- cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
 
 ## [0.8.4] — 2026-10-19
 

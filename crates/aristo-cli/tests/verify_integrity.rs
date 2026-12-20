@@ -173,6 +173,34 @@ fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
 }
 
 #[test]
+fn unverified_is_not_fresh_and_no_history_is_not_a_strict_failure() {
+    let p = Project::new();
+    fs::remove_file(p.path().join(INDEX)).unwrap();
+    for args in [
+        &["verify", "--audit"][..],
+        &["verify", "--audit", "--strict"],
+    ] {
+        let result = p
+            .run(args)
+            .success()
+            .stdout(contains("0 stale, 1 unverified"));
+        let stdout = String::from_utf8_lossy(&result.get_output().stdout);
+        assert!(!stdout.contains("all verification-bearing annotations are fresh"));
+    }
+    assert!(!p.path().join(INDEX).exists());
+}
+
+#[test]
+fn text_only_drift_is_not_labeled_as_code_drift() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    p.source(&SOURCE.replace("Returns zero", "Returns none"));
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stderr(contains("stale: zero — claim text drifted"));
+}
+
+#[test]
 fn an_unmappable_proof_filename_is_still_an_orphan() {
     let p = Project::new();
     p.submit(&p.dispatch()).success();

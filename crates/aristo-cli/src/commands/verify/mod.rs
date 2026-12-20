@@ -281,23 +281,32 @@ type ProofOwners<'a> = std::collections::BTreeMap<std::path::PathBuf, &'a Annota
 )]
 fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
     let index = crate::commands::stamp::regenerate_index(ws)?;
+    let cfg = ws.load_config();
 
     let mut fresh = 0usize;
     let mut unknown = 0usize;
-    let mut stale: Vec<String> = Vec::new();
+    let mut awaiting_test = 0usize;
+    let mut inconclusive = 0;
+    let mut stale = Vec::new();
     let mut refuted: Vec<String> = Vec::new();
     for (id, entry) in &index.entries {
         let IndexEntry::Intent(e) = entry else {
             continue; // assumes are documentation-only; not a verification target
         };
-        if !matches!(e.verify, VerifyLevel::Method(_)) {
-            continue; // verify=true/false carry no proof obligation
-        }
+        let VerifyLevel::Method(method) = resolve_verify_level(entry, &cfg) else {
+            continue; // documentation only
+        };
         match e.status {
-            Status::Stale => stale.push(id.as_str().to_string()),
+            Status::Stale => stale.push((id, e)),
             Status::Counterexample => refuted.push(id.as_str().to_string()),
             s if s.is_terminal_clean() => fresh += 1,
-            _ => unknown += 1,
+            Status::Inconclusive => inconclusive += 1,
+            _ => {
+                unknown += 1;
+                if method == VerifyMethod::Test {
+                    awaiting_test += 1;
+                }
+            }
         }
     }
     // Map ids to paths in the forward direction: a local id may itself
@@ -314,13 +323,32 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
         index.entries.len()
     );
     println!(
-        "  fresh: {fresh}, unknown (unverified): {unknown}, stale: {}, refuted: {}, orphan proofs: {}",
+        "  fresh: {fresh}, unknown (unverified): {}, stale: {}, refuted: {}, orphan proofs: {}",
+        unknown,
         stale.len(),
         refuted.len(),
         orphans.len()
     );
-    for id in &stale {
-        eprintln!("  • stale: {id} — code drifted since verification; re-verify");
+    if inconclusive > 0 {
+        println!("  inconclusive: {inconclusive}");
+    }
+    if awaiting_test > 0 {
+        println!("  {awaiting_test} awaiting a test runner");
+    }
+    for (id, entry) in &stale {
+        let proof = std::fs::read_to_string(pending::proof_path_for(ws, id))
+            .ok()
+            .and_then(|raw| ProofFile::parse(&raw).ok());
+        let reason = match proof {
+            Some(pf) if pf.verdict.produced_at_text_hash != entry.text_hash => {
+                "claim text drifted since verification"
+            }
+            Some(pf) if pf.verdict.produced_at_body_hash != entry.body_hash => {
+                "code drifted since verification"
+            }
+            _ => "proof no longer validates",
+        };
+        eprintln!("  • stale: {id} — {reason}; re-verify");
     }
     for id in &refuted {
         eprintln!("  • refuted: {id} — counterexample on record; fix code or intent");
@@ -343,8 +371,12 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
         });
     }
     if problems == 0 {
-        println!();
-        println!("ok: all verification-bearing annotations are fresh.");
+        if unknown == 0 && inconclusive == 0 && fresh > 0 {
+            println!();
+            println!("ok: all verification-bearing annotations are fresh.");
+        } else {
+            println!("0 stale, {} unverified.", unknown + inconclusive);
+        }
     }
     Ok(())
 }
