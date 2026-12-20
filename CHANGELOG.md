@@ -17,6 +17,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.
 - cli: reads recover from a corrupt or missing index and notice canon changes and deleted files.
 - cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
+- cli: nudge captures the session score and the review window from one inventory so they cannot disagree about new claims.
 
 ## [0.8.4] — 2026-10-19
 

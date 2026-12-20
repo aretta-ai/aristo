@@ -133,6 +133,31 @@ fn init_completes_without_seeding_a_cache_when_source_cannot_be_parsed() {
 }
 
 #[test]
+fn session_start_uses_one_live_inventory_for_metrics_and_review() {
+    let dir = init();
+    let root = dir.path();
+    // Orphan diagnostics expose a second load of the same inventory.
+    fs::write(
+        root.join("clamp.c"),
+        SOURCE.replace("clamp_zero", "aristos:clamp_zero"),
+    )
+    .unwrap();
+    let ok = cli(root)
+        .args(["nudge", "--event", "session-start"])
+        .assert()
+        .success();
+    let stderr = String::from_utf8_lossy(&ok.get_output().stderr);
+    assert_eq!(stderr.matches("binding orphaned").count(), 1, "{stderr}");
+    let state: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join(".aristo/nudge-state.toml")).unwrap())
+            .unwrap();
+    assert_eq!(
+        state["window_intent_ids"][0].as_str(),
+        Some("aristos:clamp_zero")
+    );
+}
+
+#[test]
 fn same_size_body_edit_invalidates_all_readers_without_writing() {
     let dir = verified();
     let root = dir.path();
