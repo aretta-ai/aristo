@@ -111,6 +111,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the README shows how to annotate a TypeScript project, install Pi skills and check a proof locally.
 - docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
 - docs: the getting-started guide shows how to catch drift and choose between strict freshness and required evidence.
+- docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
 
 ## [0.8.4] — 2026-10-19
 
