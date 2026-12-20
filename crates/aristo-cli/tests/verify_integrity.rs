@@ -173,6 +173,27 @@ fn stale_dispatch_preserves_evidence_and_sends_current_hashes() {
 }
 
 #[test]
+fn apply_reports_backup_removal_failure_without_consuming_the_rerun() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    p.run(&["verify", "--rerun"]).success();
+
+    // A directory at the backup path makes unlink fail even as root.
+    let bak = p.path().join(format!("{PROOF}.bak"));
+    fs::create_dir(&bak).unwrap();
+    p.run(&["verify", "--apply-verdicts"])
+        .code(1)
+        .stderr(contains(bak.display().to_string()));
+    p.assert_queue(1, 0);
+
+    fs::remove_dir(&bak).unwrap();
+    fs::copy(p.path().join(PROOF), &bak).unwrap();
+    p.run(&["verify", "--apply-verdicts"]).success();
+    assert!(!bak.exists());
+    p.assert_queue(1, 0);
+}
+
+#[test]
 fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
     let p = Project::new();
     p.submit(&p.dispatch()).success();

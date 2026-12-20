@@ -111,6 +111,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
 - cli: the claim that applying a proof never consumes a requested rerun stays neurally verified, as it was before the rerun fix.
 - core: clarified how forward-slash exclude patterns match across POSIX and Windows, including paths with repeated separators.
+- cli: `aristo verify --apply-verdicts` now exits non-zero and names any proof backup it cannot remove, without consuming queued reruns.
 
 ## [0.8.4] — 2026-10-19
 
