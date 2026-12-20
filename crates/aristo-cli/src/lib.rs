@@ -153,11 +153,12 @@ enum Commands {
         gc: bool,
     },
 
-    /// Look up an annotation by id, fn / mod / struct name, or file:line.
+    /// Look up an annotation by id, item name, or file:line.
     Show {
-        /// Selector: bare id, `fn <name>`, `mod <name>`, `struct <name>`,
-        /// `enum <name>`, `trait <name>`, or `<file>:<line>`.
-        selector: String,
+        /// Bare id, `file:line`, or an item such as `fn answer` (quotes optional).
+        /// Item kinds: fn, mod, struct, enum, trait, impl, type, class, interface, const, field.
+        #[arg(required = true, num_args = 1..)]
+        selector: Vec<String>,
         /// Emit the entry as JSON instead of human-readable text.
         #[arg(long, conflicts_with = "toml_out")]
         json: bool,
@@ -1002,7 +1003,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             selector,
             json,
             toml_out,
-        } => commands::show::run(&selector, output_mode(json, toml_out)),
+        } => commands::show::run(&selector.join(" "), output_mode(json, toml_out)),
         Commands::List { filters, json } => commands::list::run(&filters, json),
         Commands::Status => commands::status::run(),
         Commands::Metrics { json } => commands::metrics::run(json),

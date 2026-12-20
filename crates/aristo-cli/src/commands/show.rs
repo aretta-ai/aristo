@@ -4,7 +4,8 @@
 //! Selectors:
 //! - bare id: `returns_forty_two`, `aristos:foo`, `aret_a1b2c3d4`
 //! - by item name: `fn name`, `mod name`, `struct name`, `enum name`,
-//!   `trait name`
+//!   `trait name`, `impl name`, `type name`, `class name`, `interface name`,
+//!   `const name`, `field name` (including dotted members)
 //! - by source location: `<file>:<line>`
 //!
 //! Output modes (per F3-a in mockup 06): plain text by default, `--json`
@@ -60,6 +61,10 @@ enum ItemKind {
     Trait,
     Impl,
     Type,
+    Class,
+    Interface,
+    Const,
+    Field,
 }
 
 impl ItemKind {
@@ -72,6 +77,10 @@ impl ItemKind {
             ItemKind::Trait => "trait",
             ItemKind::Impl => "impl",
             ItemKind::Type => "type",
+            ItemKind::Class => "class",
+            ItemKind::Interface => "interface",
+            ItemKind::Const => "const",
+            ItemKind::Field => "field",
         }
     }
 }
@@ -87,6 +96,10 @@ fn parse_selector(raw: &str) -> Selector {
             "trait" => Some(ItemKind::Trait),
             "impl" => Some(ItemKind::Impl),
             "type" => Some(ItemKind::Type),
+            "class" => Some(ItemKind::Class),
+            "interface" => Some(ItemKind::Interface),
+            "const" => Some(ItemKind::Const),
+            "field" => Some(ItemKind::Field),
             _ => None,
         };
         if let Some(kind) = kind {
@@ -1140,6 +1153,38 @@ mod tests {
             Selector::Item {
                 kind: ItemKind::Fn,
                 name: "balance".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn ts_selectors_match_indexed_sites_and_directive_lines() {
+        for label in [
+            "fn parse",
+            "fn Store.#read",
+            "class Store",
+            "interface Cache",
+            "type Key",
+            "enum State",
+            "mod API",
+            "const VERSION",
+            "field State.Ready",
+        ] {
+            let Selector::Item { kind, name } = parse_selector(label) else {
+                panic!("not an item: {label}");
+            };
+            assert!(site_matches(&format!("{label} (line 9)"), kind, &name));
+            assert!(!site_matches(
+                &format!("{label}Extra (line 9)"),
+                kind,
+                &name
+            ));
+        }
+        assert_eq!(
+            parse_selector("src/view.tsx:9"),
+            Selector::FileLine {
+                file: "src/view.tsx".into(),
+                line: 9
             }
         );
     }

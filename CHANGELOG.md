@@ -78,6 +78,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the regular suite checks TSX body hashes and links between Rust, C and TypeScript.
 - cli: all three malformed or detached directive cases run on every CLI test pass.
 - cli: regular scenarios check the TypeScript proof lifecycle from submission through whitespace edits and code drift.
+- cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
 
 ## [0.8.4] — 2026-10-19
 
