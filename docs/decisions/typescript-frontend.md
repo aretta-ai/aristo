@@ -89,12 +89,6 @@ Without the substring `@aristo`, extraction returns an empty list without parsin
 - `aristo lang` checks for `Cargo.toml` first, then `tsconfig.json` or `package.json` with TS/JS sources, then C project signals. In a mixed checkout, `aristo lang --file src/view.tsx` selects by extension. Detection chooses help text, not which languages the walker reads.
 - `aristo init` recommends `cargo add aristo` only for a Cargo project missing the dependency. When TS/JS wins detection and the config is new, it reports and seeds `[index] exclude` in `aristo.toml` with `**/dist/**`, `**/build/**`, `**/out/**`, `**/.next/**` and `**/coverage/**`. The built-in skips remain `.git`, `.aristo`, `target` and `node_modules`. With an existing config or a root `Cargo.toml`, add build excludes explicitly.
 
-### Pi integration
-
-From the project root, `aristo install-skills --agent pi` installs project-only skills under `.pi/skills/` and an advisory extension at `.pi/extensions/aristo.ts`. It doesn't grant trust or change global settings. Review the extension before loading it: it runs as the user. In a trusted Pi project it can surface skill updates, review reminders, nudges and the cached statusline. It neither verifies claims nor enforces CI policy. Set `ARISTO_PI_DISABLE=1` to disable its hooks.
-
-The installer and walker share the reserved extension path. Even in nested packages, source walks, freshness checks and coverage skip that file. Neighboring extensions remain ordinary source. Installing files alone does not enable Shipyard desktop integration. Its host must explicitly support trusted project resources and forward status updates.
-
 ## Alternatives considered
 
 - **`tree-sitter-typescript-next` fork.** 240,130/240,442 exact (99.87%). It exports the same native symbols as upstream, so a downstream binary linking both can silently select the wrong grammar. It also depends on a single maintainer.

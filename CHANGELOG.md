@@ -91,6 +91,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: `aristo init` excludes dist, build, out, .next and coverage trees when creating a TypeScript project configuration.
 - cli: CI checks generated configuration and verifies that vendored and built copies do not duplicate authored claims.
 - docs: the TypeScript front-end decision explains attachment, selectors, hash boundaries and the choice of a validated fallback.
+- docs: the TypeScript decision record covers the language front-end only; the Pi agent target is a separate proposal.
 - cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
 - docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
 - cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
