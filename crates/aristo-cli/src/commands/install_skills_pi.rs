@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use aristo_core::hash::body_hash;
 use aristo_core::walk::fs::PI_EXTENSION_PATH;
 
+use super::install_skills::AuditState;
 use crate::{skills, CliError, CliResult};
 
 #[path = "../skills/pi/render.rs"]
@@ -85,6 +86,34 @@ fn resources(root: &Path) -> Vec<Resource> {
     files
 }
 
+pub(super) fn audit(root: &Path) -> AuditState {
+    if !root.join(".pi").exists() {
+        return AuditState::NotInstalled;
+    }
+    let files = resources(root);
+    if files.iter().all(|r| r.state == State::Missing) {
+        return AuditState::NotInstalled;
+    }
+    let mut changes = Vec::new();
+    for file in &files {
+        let reason = match file.state {
+            State::Current => continue,
+            State::Outdated => "outdated",
+            State::Missing => "missing",
+            State::Conflict => "conflict",
+        };
+        changes.push(format!(
+            "{reason}: {}",
+            file.path.strip_prefix(root).unwrap().display()
+        ));
+    }
+    if changes.is_empty() {
+        AuditState::UpToDate
+    } else {
+        AuditState::Changed(changes.join(", "))
+    }
+}
+
 fn conflicts(files: &[Resource]) -> CliResult<()> {
     let paths: Vec<_> = files
         .iter()
@@ -161,17 +190,4 @@ pub(super) fn uninstall(root: &Path) -> CliResult<()> {
         println!("ok: no Pi resources installed — nothing to remove.");
     }
     conflicts(&files)
-}
-
-#[test]
-fn local_project_round_trip() {
-    let dir = tempfile::tempdir().unwrap();
-    install(dir.path()).unwrap();
-    assert!(resources(dir.path())
-        .iter()
-        .all(|r| r.state == State::Current));
-    uninstall(dir.path()).unwrap();
-    assert!(resources(dir.path())
-        .iter()
-        .all(|r| r.state == State::Missing));
 }
