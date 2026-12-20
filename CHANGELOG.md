@@ -97,6 +97,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
 - cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
 - skills: the worker guide explains TypeScript proof boundaries, copied hashes, validation and in-place retries.
+- skills: the authoring guide demonstrates two claims on one TypeScript function and explains when to use a name selector.
 
 ## [0.8.4] — 2026-10-19
 
