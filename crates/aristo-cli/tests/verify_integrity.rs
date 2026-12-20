@@ -324,6 +324,7 @@ case "$1" in
   rev-list)
     if [ "$BASE" = boundary ]; then echo head; else echo 'head parent'; fi ;;
   rev-parse) echo true ;;
+  show) /bin/cat base.proof 2>/dev/null || exit 128 ;;
   ls-tree)
     case "$*" in
       *HEAD*) exit 0 ;;
@@ -374,6 +375,49 @@ esac
                 ));
         }
         assert!(!p.path().join(INDEX).exists());
+    }
+
+    #[test]
+    fn a_verified_proof_retires_when_its_claim_no_longer_requests_the_method() {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        // The base commit tracked this verified neural proof.
+        fs::copy(p.path().join(PROOF), p.path().join("base.proof")).unwrap();
+        let as_test = SOURCE.replace("\"neural\"", "\"test\"");
+        p.source(&as_test);
+        audit(&p, "--strict", "zero").code(1).stderr(contains(
+            "stale: zero — claim no longer requests neural verification; remove the obsolete proof",
+        ));
+        fs::remove_file(p.path().join(PROOF)).unwrap();
+        for flag in ["--strict", "--require-evidence"] {
+            audit(&p, flag, "zero")
+                .success()
+                .stdout(contains("proof retired: zero"));
+        }
+        // Same-method deletions and unreadable proofs are still lost evidence.
+        p.source(SOURCE);
+        audit(&p, "--strict", "zero")
+            .code(1)
+            .stderr(contains("deleted proof: zero"));
+        p.source(&as_test);
+        fs::write(p.path().join("base.proof"), "not a proof").unwrap();
+        audit(&p, "--strict", "zero")
+            .code(1)
+            .stderr(contains("deleted proof: zero"));
+    }
+
+    #[test]
+    fn a_counterexample_does_not_retire_when_the_claim_changes_method() {
+        let p = refuted_project();
+        fs::rename(p.path().join(PROOF), p.path().join("base.proof")).unwrap();
+        p.source(
+            &SOURCE
+                .replace("return 0", "return 1")
+                .replace("\"neural\"", "\"test\""),
+        );
+        audit(&p, "--strict", "zero")
+            .code(1)
+            .stderr(contains("deleted proof: zero"));
     }
 
     #[test]
