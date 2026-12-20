@@ -44,6 +44,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: mixed-extension fixtures distinguish statement claims from directive lookalikes in text.
 - core: a hand-written reference records claim order, arguments and body text instead of parser offsets.
 - core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
+- cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
 
 ## [0.8.4] — 2026-10-19
 
