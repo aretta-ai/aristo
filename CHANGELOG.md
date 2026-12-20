@@ -113,6 +113,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: clarified how forward-slash exclude patterns match across POSIX and Windows, including paths with repeated separators.
 - cli: `aristo verify --apply-verdicts` now exits non-zero and names any proof backup it cannot remove, without consuming queued reruns.
 - docs: the README shows how to annotate a TypeScript project and check a proof locally.
+- docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
 
 ## [0.8.4] — 2026-10-19
 
