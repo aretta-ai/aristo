@@ -1,5 +1,5 @@
-//! Filesystem walker — find every source file (`.rs`, and `.c`/`.h` for the
-//! C front-end) under a project root and extract annotations from each.
+//! Filesystem walker — extract annotations from Rust, C and TypeScript /
+//! JavaScript source files under a project root.
 //!
 //! Built-in ignore set excludes the directories that are never source: build
 //! output (`target/`), version control (`.git/`), Aristo state
@@ -20,6 +20,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use crate::config::IndexConfig;
 use crate::walk::extract::{extract_from_source, ExtractError, ExtractedAnnotation};
 use crate::walk::extract_c::extract_from_c_source;
+use crate::walk::extract_ts::{extract_from_ts_source, TsDialect};
 
 /// One annotation discovered during a filesystem walk. Wraps
 /// [`ExtractedAnnotation`] with the file path (relative to the walk root)
@@ -131,9 +132,10 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modul
 /// extension. Each dispatches to its own front-end but produces the same
 /// [`ExtractedAnnotation`] records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SourceLang {
+pub(super) enum SourceLang {
     Rust,
     C,
+    TypeScript(TsDialect),
 }
 
 impl SourceLang {
@@ -141,29 +143,27 @@ impl SourceLang {
         match self {
             SourceLang::Rust => extract_from_source(source),
             SourceLang::C => extract_from_c_source(source),
+            SourceLang::TypeScript(dialect) => extract_from_ts_source(source, dialect),
         }
     }
 }
 
 #[aristo::intent(
-    "Both the annotation walk and the freshness preflight route their \
-     extension check through this one function, so they can never disagree \
-     on which files count as source. Filtering `.c`/`.h` in here but not in \
-     the freshness walk would silently stop drift detection for C files — \
-     they would be indexed once but never re-checked for staleness. `.h` is \
-     treated as C.",
+    "The annotation walk and freshness preflight recognize exactly the same \
+     source extensions. Headers are C; all TypeScript and JavaScript dialects \
+     participate in drift detection even before their first annotation.",
     verify = "test",
     id = "source_language_extension_set_is_single_authority"
 )]
-fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
-    match ext {
-        Some("rs") => Some(SourceLang::Rust),
-        Some("c") | Some("h") => Some(SourceLang::C),
-        _ => None,
+pub(super) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
+    match ext? {
+        "rs" => Some(SourceLang::Rust),
+        "c" | "h" => Some(SourceLang::C),
+        ext => TsDialect::for_extension(ext).map(SourceLang::TypeScript),
     }
 }
 
-/// Walk `root` recursively, parse every `.rs` file, and collect the
+/// Walk `root` recursively, parse every source file, and collect the
 /// annotations they contain.
 ///
 /// Errors during file IO or parse abort the walk and surface the offending
@@ -255,7 +255,7 @@ pub fn walk_directory_with(
     Ok(out)
 }
 
-/// Lightweight walk: collect every `.rs` file path under `root` honoring
+/// Lightweight walk: collect every source file path under `root` honoring
 /// the same skip set as [`walk_directory`], but WITHOUT reading or
 /// parsing the files. Used by the J5 freshness preflight, where only
 /// filesystem metadata (mtime) matters and parsing every file would be
@@ -351,6 +351,54 @@ mod tests {
         assert_eq!(found[1].file, PathBuf::from("src/b.rs"));
         assert_eq!(found[0].annotation.text, "from a");
         assert_eq!(found[1].annotation.text, "from b");
+    }
+
+    #[test]
+    fn ts_annotation_and_freshness_walks_agree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = "// @aristo intent(\"from ts\")\nexport const f = () => 1;";
+        let mut expected = Vec::new();
+        for ext in ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"] {
+            let file = format!("src/a.{ext}");
+            write(root, &file, source);
+            expected.push(PathBuf::from(file));
+        }
+        write(
+            root,
+            "src/types.d.ts",
+            "// @aristo assume(\"external\")\ndeclare function f(): void;",
+        );
+        expected.push(PathBuf::from("src/types.d.ts"));
+        for file in ["node_modules/a.js", "dist/a.js", "src/b.TS", "src/c.ts.map"] {
+            write(root, file, source);
+        }
+        let opts = WalkOptions::from_patterns(&["**/dist/**"]).unwrap();
+        let fresh = walk_for_freshness_with(root, &opts).unwrap();
+        assert_eq!(
+            fresh,
+            expected.iter().map(|p| root.join(p)).collect::<Vec<_>>()
+        );
+        let found = walk_directory_with(root, &opts).unwrap();
+        assert_eq!(
+            found.into_iter().map(|a| a.file).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
+    fn ts_directive_errors_name_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "src/bad.tsx",
+            "// @aristo intent(\nconst broken = 1;",
+        );
+        assert!(matches!(
+            walk_directory(tmp.path()),
+            Err(FsWalkError::Parse { path, source: ExtractError::TsParse(_) })
+                if path == tmp.path().join("src/bad.tsx")
+        ));
     }
 
     #[test]
