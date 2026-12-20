@@ -128,6 +128,9 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the backlog write claim no longer lists every way a partial file could fail.
 - aristo: re-verified the self claims touched by the fixes above: all hold except two older exclusive-write claims, whose rename-race and `graph --out` counterexamples stay on record.
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
+- docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
+- cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
 
 ## [0.8.4] — 2026-10-19
 
