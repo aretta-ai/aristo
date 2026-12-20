@@ -74,11 +74,6 @@ pub(crate) fn enqueue_pending(
             budget_exhausted.push(id);
             continue;
         }
-        // Single-deep backup: move any existing .proof to .proof.bak so the
-        // user can compare a rejected re-attempt against the prior verdict.
-        // Overwrites any pre-existing .bak — the system tracks only the
-        // most-recent prior attempt, not full history.
-        backup_existing_proof(ws, id);
         let task = VerifyTask {
             id: id.as_str().to_string(),
             text: entry_text(entry).to_string(),
@@ -170,8 +165,7 @@ pub(crate) fn migrate_legacy_pending_if_present(ws: &Workspace) -> CliResult<()>
     id = "pending_carries_prior_attempts_from_existing_proof"
 )]
 fn read_prior_attempts(ws: &Workspace, id: &AnnotationId) -> u32 {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    let path = ws.aristo_dir().join("proofs").join(filename);
+    let path = proof_path_for(ws, id);
     if !path.is_file() {
         return 0;
     }
@@ -195,21 +189,20 @@ pub(crate) fn proof_bak_path_for(ws: &Workspace, id: &AnnotationId) -> std::path
 }
 
 #[aristo::intent(
-    "When `aristo verify` re-enqueues an entry that already has a .proof \
-     on disk, the existing proof is moved to <id>.proof.bak before the \
-     next attempt overwrites it. The backup is single-deep and overwrites \
-     any prior .bak.",
+    "The previous proof remains the active evidence throughout a rerun, \
+     even if the worker fails. Only a validated replacement may supersede \
+     it; making the single-deep backup never removes the active proof.",
     verify = "test",
     id = "pending_backs_up_existing_proof_on_rerun"
 )]
-fn backup_existing_proof(ws: &Workspace, id: &AnnotationId) {
+pub(super) fn backup_existing_proof(ws: &Workspace, id: &AnnotationId) {
     let src = proof_path_for(ws, id);
     if !src.is_file() {
         return;
     }
     let bak = proof_bak_path_for(ws, id);
     // Best-effort: failures here shouldn't abort the verify pipeline.
-    let _ = std::fs::rename(&src, &bak);
+    let _ = std::fs::copy(&src, &bak);
 }
 
 fn warn_budget_exhausted(ids: &[&AnnotationId]) {

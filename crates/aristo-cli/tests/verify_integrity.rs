@@ -124,3 +124,36 @@ fn apply_rechecks_focal_anchors_even_in_ground_migration_mode() {
         }
     }
 }
+
+#[test]
+fn stale_dispatch_preserves_evidence_and_sends_current_hashes() {
+    let p = Project::new();
+    let old = p.dispatch();
+    p.submit(&old).success();
+    p.run(&["verify", "--apply-verdicts"]).success();
+    let prior = fs::read(p.path().join(PROOF)).unwrap();
+    p.source(
+        &SOURCE
+            .replace("Returns zero", "Always returns zero")
+            .replace("return 0", "return 0 + 0"),
+    );
+    p.run(&["verify", "--filter", "status=stale"])
+        .success()
+        .stdout(contains("1 entry pending"));
+    let current = p.pop();
+    assert!(!p.path().join(format!("{PROOF}.bak")).exists());
+    assert_ne!(old["body_hash"], current["body_hash"]);
+    assert_ne!(old["text_hash"], current["text_hash"]);
+    assert_eq!(fs::read(p.path().join(PROOF)).unwrap(), prior);
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stderr(contains("stale: zero"));
+    p.submit(&current).success();
+    assert_eq!(
+        fs::read(p.path().join(format!("{PROOF}.bak"))).unwrap(),
+        prior
+    );
+    p.run(&["verify", "--audit", "--strict"])
+        .success()
+        .stdout(contains("fresh: 1"));
+}

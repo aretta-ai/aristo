@@ -21,14 +21,12 @@
 //! text matches what hit the file (cheap integrity check; the SDK is
 //! the writer so divergence implies subagent cache corruption).
 
-use std::path::PathBuf;
-
 use aristo_core::hash::body_hash;
 use aristo_core::index::{AnnotationId, IndexFile};
 use aristo_core::proof::ProofFile;
 
 use crate::commands::verify::apply::{stamp_ground_hashes, write_proof_atomic};
-use crate::commands::verify::pending::PIPELINE_NAME;
+use crate::commands::verify::pending::{self, PIPELINE_NAME};
 use crate::commands::verify::validator::validate;
 use crate::pipeline::queue::{self, QueueDir};
 use crate::{CliError, CliResult, Workspace};
@@ -103,10 +101,11 @@ pub(crate) fn run_submit_verdict(
     // freshness anchor for the next --apply-verdicts staleness check.
     stamp_ground_hashes(&mut pf, index, &ws.root);
 
-    let path = proof_path_for(ws, &id);
+    let path = pending::proof_path_for(ws, &id);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    pending::backup_existing_proof(ws, &id);
     write_proof_atomic(&path, &pf)?;
 
     let written = std::fs::read_to_string(&path).map_err(|e| CliError::Other {
@@ -121,11 +120,6 @@ pub(crate) fn run_submit_verdict(
     queue::submit_done(&qdir, &id)?;
     println!("accepted: {h}");
     Ok(())
-}
-
-fn proof_path_for(ws: &Workspace, id: &AnnotationId) -> PathBuf {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    ws.aristo_dir().join("proofs").join(filename)
 }
 
 #[cfg(test)]
