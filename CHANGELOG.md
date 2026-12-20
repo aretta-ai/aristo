@@ -78,6 +78,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the regular suite checks TSX body hashes and links between Rust, C and TypeScript.
 - cli: all three malformed or detached directive cases run on every CLI test pass.
 - cli: regular scenarios check the TypeScript proof lifecycle from submission through whitespace edits and code drift.
+- cli: the TypeScript whitespace scenario runs in a sandbox, so a shallow CI checkout no longer adds a Git history warning to its audit output.
 - cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
 - cli: the regular transcript checks every TypeScript item selector against the indexed directive line.
 - core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
