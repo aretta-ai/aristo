@@ -58,6 +58,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a function target keeps its outer declaration separate from the block covered by a proof.
 - core: function claims record the directive line and hash the block without trailing comments.
 - core: type aliases cover their value, classes and modules their block.
+- core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
 
 ## [0.8.4] — 2026-10-19
 

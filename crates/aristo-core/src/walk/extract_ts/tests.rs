@@ -77,6 +77,29 @@ fn malformed_or_targetless_reports_directive_line() {
 }
 
 #[test]
+fn only_line_comments_in_code_are_directives() {
+    let src = r#"const a = '// @aristo intent("string")';
+const b = `
+// @aristo intent("template")
+`;
+const c = /\/\/ @aristo intent("regex")/;
+const d = <div>
+// @aristo intent("jsx text")
+</div>;
+/* // @aristo intent("block") */
+/**
+// @aristo intent("doc")
+*/
+// @aristo inspect(field = "x")
+// @aristo intentional("not the keyword")
+// @aristo intent("real")
+export const App = () => <p>{a}</p>;"#;
+    let anns = extract_from_ts_source(src, TsDialect::Tsx).unwrap();
+    assert_eq!(anns.len(), 1);
+    check(&anns[0], "fn App", Function, "<p>{a}</p>");
+}
+
+#[test]
 fn uses_exact_target_node_bytes() {
     for (code, site, region, body) in [
         ("function f() {  }", "fn f", Function, "{  }"),
@@ -92,6 +115,24 @@ fn uses_exact_target_node_bytes() {
             "fn default",
             Function,
             "{}",
+        ),
+        (
+            "export let f = async (s: string) => ({ s });",
+            "fn f",
+            Function,
+            "({ s })",
+        ),
+        (
+            "var h = function named() { return 0; };",
+            "fn h",
+            Function,
+            "{ return 0; }",
+        ),
+        (
+            "const f = () => { run(); };",
+            "fn f",
+            Function,
+            "{ run(); }",
         ),
         (
             "@d()\n@e\nexport abstract class C { }",
@@ -115,6 +156,20 @@ fn uses_exact_target_node_bytes() {
         ("namespace A.B { }", "mod A.B", ModuleInlineBody, "{ }"),
         ("module M {}", "mod M", ModuleInlineBody, "{}"),
         ("declare module \"x\" { }", "mod x", ModuleInlineBody, "{ }"),
+        (
+            "export const y = 4;",
+            "const y",
+            Statement,
+            "export const y = 4;",
+        ),
+        ("let z: number;", "const z", Statement, "let z: number;"),
+        ("var v;", "const v", Statement, "var v;"),
+        (
+            "const A = class {};",
+            "const A",
+            Statement,
+            "const A = class {};",
+        ),
     ] {
         let anns = extract(&format!(
             "// @aristo intent(\"x\")\n{code} // not part of the body"
@@ -139,4 +194,9 @@ fn adversarial_expression_depth_is_a_diagnostic() {
         ")".repeat(10_000)
     );
     rejects(&source, 1);
+}
+
+#[test]
+fn secondary_binding_needs_a_selector_not_an_adjacent_comment() {
+    rejects("const a = 1,\n// @aristo intent(\"b\")\nb = 2;", 2);
 }

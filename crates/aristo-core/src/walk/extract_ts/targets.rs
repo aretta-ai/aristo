@@ -59,6 +59,40 @@ pub(super) fn unwrap_declaration(mut node: Node) -> Node {
     }
 }
 
+fn callable(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "arrow_function" | "function_expression" | "generator_function"
+    )
+}
+
+pub(super) fn variable<'t>(binding: Node<'t>, outer: Node<'t>, src: &str) -> Option<Target<'t>> {
+    let id = binding.child_by_field_name("name")?;
+    if id.kind() != "identifier" {
+        return None;
+    }
+    let name = text(id, src)?;
+    let (site, region, body) = if let Some(func) = binding
+        .child_by_field_name("value")
+        .filter(|v| callable(*v))
+    {
+        (
+            format!("fn {name}"),
+            Function,
+            func.child_by_field_name("body")?,
+        )
+    } else {
+        (format!("const {name}"), Statement, outer)
+    };
+    Some(Target {
+        site,
+        region,
+        body,
+        declaration: outer,
+        form: AnnotationForm::Attribute,
+    })
+}
+
 pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> {
     let item = unwrap_declaration(outer);
     let declaration = outer;
@@ -88,6 +122,9 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
             item.child_by_field_name("value")?,
         ),
         "internal_module" | "module" => (format!("mod {}", named()?), ModuleInlineBody, body()?),
+        "lexical_declaration" | "variable_declaration" => {
+            return variable(first_child(item)?, outer, src)
+        }
         _ => return None,
     };
     Some(Target {
