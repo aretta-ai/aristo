@@ -95,12 +95,10 @@ impl WalkOptions {
     /// Non-walker code (e.g. `aristo lint --fix`) can apply the same filter
     /// by passing a path relative to the walk root.
     #[aristo::intent(
-        "Path components are joined with forward slashes before glob \
-         matching, so the same aristo.toml exclude list works on POSIX \
-         and Windows. A `rel.to_str()` shortcut would feed `\\`-separated \
-         paths into globset on Windows and silently make patterns like \
-         `**/tests/ui/**` never match — failing open, not closed, which \
-         would index files the user thought were excluded.",
+        "Before glob matching, the walker joins relative path components \
+         with `/`. The same forward-slash exclude list in aristo.toml \
+         matches the same component sequence on POSIX and Windows, even \
+         when separators between components are repeated.",
         verify = "neural",
         id = "walk_excludes_normalize_to_forward_slash"
     )]
@@ -611,6 +609,18 @@ mod tests {
     }
 
     // ─── WalkOptions / exclude globs ─────────────────────────────────────
+
+    #[test]
+    fn exclude_globs_match_native_components_and_repeated_separators() {
+        let opts = WalkOptions::from_index_config(&IndexConfig {
+            exclude: vec!["**/tests/ui/**".into()],
+        })
+        .unwrap();
+        let native = PathBuf::from_iter(["tests", "ui", "fail", "empty_text.rs"]);
+        assert!(opts.excludes_path(&native));
+        assert!(opts.excludes_path(Path::new("tests//ui/fail/empty_text.rs")));
+        assert!(!opts.excludes_path(Path::new("tests/unit/fail/empty_text.rs")));
+    }
 
     #[test]
     fn exclude_glob_skips_matching_files() {
