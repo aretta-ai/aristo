@@ -173,13 +173,13 @@ fn text<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     verify = "test",
     id = "ts_syntax_errors_are_local_to_target"
 )]
-fn covered_bytes<'s>(target: &Target, source: &'s str, _parser: &mut Parser) -> Option<&'s str> {
+fn covered_bytes<'s>(target: &Target, source: &'s str, parser: &mut Parser) -> Option<&'s str> {
     let node = target.declaration;
     if std::iter::successors(Some(node), Node::parent).any(|n| n.is_error()) {
         return None;
     }
     if node.has_error() {
-        return None;
+        targets::validate_after_decorators(target, source, parser)?;
     }
     let start = target.body.start_byte();
     let mut end = code_end(target.body)?;

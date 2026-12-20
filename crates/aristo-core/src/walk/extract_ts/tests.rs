@@ -97,6 +97,15 @@ fn malformed_or_targetless_reports_directive_line() {
 }
 
 #[test]
+fn syntax_errors_are_local_to_target() {
+    rejects("// @aristo intent(\"x\")\nfunction f() { const a = ; }", 1);
+    rejects("// @aristo intent(\"x\")\nfunction f() { return 1;", 1);
+    rejects("// @aristo intent(\"x\")\n???\nfunction f() {}", 1);
+    let anns = extract("const bad = ;\n// @aristo intent(\"ok\")\nfunction ok() {}\nconst x = ;");
+    check(&anns[0], "fn ok", Function, "{}");
+}
+
+#[test]
 fn only_line_comments_in_code_are_directives() {
     let src = r#"const a = '// @aristo intent("string")';
 const b = `
@@ -364,6 +373,44 @@ fn export_list_has_no_named_declaration() {
 }
 
 #[test]
+fn never_panics_on_truncated_or_byte_mangled_sources() {
+    let mut src = String::from("// @aristo intent(\"a typed cache\")\nexport class Cache<T> {\n");
+    for i in 0..12 {
+        src.push_str(&format!(
+            r#"    // @aristo intent("returns the latest 🗝️",
+    //      verify = "test", id = "read_{i}")
+    async read{i}(key: string): Promise<T | null> {{
+        const entry = await this.store.get(key);
+        if (entry) {{
+            // @aristo assume("café")
+            return entry as T;
+        }}
+        return null;
+    }}
+"#
+        ));
+    }
+    src.push('}');
+    assert_eq!(extract(&src).len(), 25);
+    for end in 0..=src.len() {
+        let _ = extract_from_ts_source(
+            &String::from_utf8_lossy(&src.as_bytes()[..end]),
+            TsDialect::TypeScript,
+        );
+    }
+    let mut seed = 0xdead_beef_u32;
+    for _ in 0..128 {
+        let mut bytes = src.as_bytes().to_vec();
+        for _ in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let i = seed as usize % bytes.len();
+            bytes[i] = (seed >> 24) as u8;
+        }
+        let _ = extract_from_ts_source(&String::from_utf8_lossy(&bytes), TsDialect::Tsx);
+    }
+}
+
+#[test]
 fn file_and_module_names_take_precedence_over_locals() {
     let anns = extract(
         r#"function f() {
@@ -477,6 +524,24 @@ fn overload_implementation_does_not_hide_a_broken_signature() {
 }
 
 #[test]
+fn unrelated_errors_do_not_rename_statement_owners_or_hide_explicit_sites() {
+    let anns = extract(
+        r#"const f = () => {
+    const broken = ;
+    // @aristo intent("valid")
+    return 1;
+};
+const missing = ;
+function ok() {}
+// @aristo assume(site = "ok", "still a function")
+"#,
+    );
+    assert_eq!(anns.len(), 2);
+    check(&anns[0], "fn f", Statement, "return 1;");
+    check(&anns[1], "fn ok", Function, "{}");
+}
+
+#[test]
 fn explicit_sites_reject_ambiguity_but_collapsed_overloads_have_one_target() {
     for src in [
         "function f() {} function f() {}",
@@ -505,6 +570,33 @@ const api = { run() { return 2; } };
 // @aristo intent(site = "api.run", "public")"#,
     );
     check(&anns[0], "fn api.run", Function, "{ return 2; }");
+}
+
+#[test]
+fn decorators_do_not_change_the_parse_boundary_of_a_valid_declare_class() {
+    let src = "// @aristo assume(\"native\")\n@host()\n/** docs */\n@sealed\ndeclare class C { f(): string; }";
+    let anns = extract(src);
+    check(&anns[0], "class C", Type, "{ f(): string; }");
+    rejects(&src.replace("f(): string;", "f(): ;"), 1);
+    rejects(&src.replace("declare class", "invalid class"), 1);
+}
+
+#[test]
+fn fallback_handles_default_arrows_and_inline_control_flow() {
+    let src = r#"// @aristo intent("default")
+export default async (x: boolean) => {
+    if (x)
+        // @aristo intent("yes")
+        return true;
+    else
+        // @aristo intent("no")
+        return false;
+};"#;
+    let anns = extract(src);
+    assert_eq!(anns.len(), 3);
+    assert_eq!(anns[0].site, "fn default");
+    check(&anns[1], "fn default", Statement, "return true;");
+    check(&anns[2], "fn default", Statement, "return false;");
 }
 
 #[test]
@@ -548,6 +640,47 @@ fn decorated_member_boundaries_include_only_member_tokens() {
 }
 
 #[test]
+fn function_and_enum_labels_use_original_identifiers() {
+    let anns = extract(
+        r#"// @aristo intent("fn")
+function \u0061() {
+    // @aristo intent("stmt")
+    return 1;
+}
+enum E {
+    // @aristo intent("enum")
+    ["key"] = 1,
+}
+"#,
+    );
+    assert_eq!(anns[0].site, r"fn \u0061");
+    assert_eq!(anns[1].site, r"fn \u0061");
+    assert_eq!(anns[2].site, "field E.[\"key\"]");
+}
+
+#[test]
 fn secondary_binding_needs_a_selector_not_an_adjacent_comment() {
     rejects("const a = 1,\n// @aristo intent(\"b\")\nb = 2;", 2);
+}
+
+#[test]
+fn expression_arrows_have_no_implicit_statement_target() {
+    rejects("const run = () =>\n// @aristo intent(\"no\")\n1;", 2);
+}
+
+#[test]
+fn byte_order_marks_are_whitespace_even_inside_computed_keys() {
+    let anns = extract("// @aristo intent(\"c\")\n\u{feff}class Ω {\n// @aristo intent(\"k\")\n[\u{feff}键\u{feff}] = 1\u{feff};\n}");
+    check(
+        &anns[1],
+        "field Ω.[\u{feff}键\u{feff}]",
+        Field,
+        "[\u{feff}键\u{feff}] = 1",
+    );
+}
+
+#[test]
+fn continuation_line_accepts_javascript_whitespace() {
+    let anns = extract("// @aristo intent(\"x\",\n\u{feff}// verify = \"test\")\nfunction f() {}");
+    check(&anns[0], "fn f", Function, "{}");
 }

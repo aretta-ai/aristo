@@ -274,3 +274,41 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
         form: AnnotationForm::Attribute,
     })
 }
+
+/// The grammar can absorb decorators into the declaration and reject an
+/// otherwise valid modifier (notably "declare"). Check the actual target,
+/// from its first non-decorator token, with the same dialect and no edits.
+#[aristo::intent(
+    "A decorated declaration rejected in context can be covered only if \
+     the declaration after its decorators parses cleanly with the same \
+     site, region and exact body range.",
+    verify = "test",
+    id = "ts_decorator_retry_preserves_proof_boundary"
+)]
+pub(super) fn validate_after_decorators(
+    target: &Target,
+    source: &str,
+    parser: &mut tree_sitter::Parser,
+) -> Option<()> {
+    let node = target.declaration;
+    if target.body.has_error() || node.child(0)?.kind() != "decorator" {
+        return None;
+    }
+    let mut cursor = node.walk();
+    let first = node
+        .children(&mut cursor)
+        .find(|n| n.has_error() || !matches!(n.kind(), "decorator" | "comment"))?;
+    let start = first.start_byte();
+    let fragment = source.get(start..node.end_byte())?;
+    let tree = parser.parse(fragment, None)?;
+    let root = tree.root_node();
+    if root.has_error() || root.named_child_count() != 1 {
+        return None;
+    }
+    let checked = declaration(root.named_child(0)?, fragment)?;
+    (checked.site == target.site
+        && checked.region == target.region
+        && checked.body.start_byte() + start == target.body.start_byte()
+        && checked.body.end_byte() + start == target.body.end_byte())
+    .then_some(())
+}
