@@ -9,9 +9,8 @@
 //! Flags follow J2 (mockup 11): `--filter` reuses the unified J2
 //! grammar from `aristo list` / `graph` / `review`; `--rerun` is the
 //! orthogonal force-flag that re-processes entries already in a clean
-//! verified state; `--strict` is
-//! reserved for warn-severity outcomes (no warnings yet — slice 22 has
-//! only skip / not-implemented arms).
+//! verified state. In audit mode `--strict` checks freshness, while
+//! `--require-evidence` also gates unverified neural claims and missing history.
 
 use aristo_core::config::ConfigFile;
 use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Status, VerifyLevel, VerifyMethod};
@@ -43,6 +42,7 @@ pub(crate) fn run(
     rerun: bool,
     strict: bool,
     audit: bool,
+    require_evidence: bool,
     apply_verdicts: bool,
     rewrite_hashes: bool,
     submit_verdict: bool,
@@ -80,7 +80,7 @@ pub(crate) fn run(
     // report fresh / stale / refuted / orphan, exiting non-zero under --strict.
     // Read-only, no dispatch, no network. Replaces `aristo stamp --check`.
     if audit {
-        return run_audit(&ws, strict);
+        return run_audit(&ws, strict || require_evidence, require_evidence);
     }
 
     // Queue-only operations need neither a source walk nor an active-session guard.
@@ -272,20 +272,20 @@ fn preflight_methods(
 type ProofOwners<'a> = std::collections::BTreeMap<std::path::PathBuf, &'a AnnotationId>;
 
 #[aristo::intent(
-    "`aristo verify --audit` regenerates the index from source and \
-     `.aristo/proofs/` rather than trusting the committed cache. Under \
-     `--strict` it exits non-zero on any STALE, COUNTEREXAMPLE, or ORPHAN \
-     proof, but never on an `unknown` entry — never-verified is a legitimate \
-     starting state, not a regression.",
-    verify = "neural",
-    id = "verify_audit_reds_on_stale_refuted_or_orphan_not_unknown"
+    "Strict audit fails on stale, refuted or orphan proofs and tracked \
+     proof loss on live claims, not on never-verified claims. Requiring \
+     evidence also rejects unknown neural claims and missing history, \
+     but not claims awaiting a test runner.",
+    verify = "test",
+    id = "strict_audit_distinguishes_lost_evidence_from_unverified_claims"
 )]
-fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
+fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<()> {
     let index = crate::commands::stamp::regenerate_index(ws)?;
     let cfg = ws.load_config();
 
     let mut fresh = 0usize;
     let mut unknown = 0usize;
+    let mut missing_neural = Vec::new();
     let mut awaiting_test = 0usize;
     let mut inconclusive = 0;
     let mut stale = Vec::new();
@@ -304,8 +304,10 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
             Status::Inconclusive => inconclusive += 1,
             _ => {
                 unknown += 1;
-                if method == VerifyMethod::Test {
-                    awaiting_test += 1;
+                match method {
+                    VerifyMethod::Neural if require_evidence => missing_neural.push(id),
+                    VerifyMethod::Test => awaiting_test += 1,
+                    _ => {}
                 }
             }
         }
@@ -336,6 +338,7 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
     if awaiting_test > 0 {
         println!("  {awaiting_test} awaiting a test runner");
     }
+    let mut history_error = None;
     let mut deleted = std::collections::BTreeSet::new();
     if strict {
         match deletions::deleted_proof_ids(ws, &owners) {
@@ -344,9 +347,20 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
                 let why = format!(
                     "proof deletion check skipped ({err}); use a Git checkout with full history (in CI, fetch-depth: 0)"
                 );
-                eprintln!("warning: {why}");
+                if require_evidence {
+                    history_error = Some(why);
+                } else {
+                    eprintln!("warning: {why}");
+                }
             }
         }
+    }
+    // A deleted neural proof is one regression, not also a new obligation.
+    missing_neural.retain(|id| !deleted.contains(*id));
+    for id in &missing_neural {
+        eprintln!(
+            "  • unverified: {id} — restore the proof or run `aristo verify --filter id={id}`"
+        );
     }
     for (id, entry) in &stale {
         let proof = std::fs::read_to_string(pending::proof_path_for(ws, id))
@@ -374,9 +388,19 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
         eprintln!("  • deleted proof: {id} — restore its .proof file and re-verify it");
     }
 
-    let problems = stale.len() + refuted.len() + orphans.len() + deleted.len();
+    if let Some(message) = history_error {
+        return Err(CliError::Other {
+            message,
+            exit_code: 1,
+        });
+    }
+    let problems =
+        stale.len() + refuted.len() + orphans.len() + missing_neural.len() + deleted.len();
     if strict && problems > 0 {
         let mut missing = String::new();
+        if !missing_neural.is_empty() {
+            missing.push_str(&format!(", {} unverified neural", missing_neural.len()));
+        }
         if !deleted.is_empty() {
             missing.push_str(&format!(", {} deleted proof(s)", deleted.len()));
         }

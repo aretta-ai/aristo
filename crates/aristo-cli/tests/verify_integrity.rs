@@ -191,6 +191,37 @@ fn unverified_is_not_fresh_and_no_history_is_not_a_strict_failure() {
 }
 
 #[test]
+fn deletion_check_requires_git_only_when_evidence_is_required() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    let strict = p
+        .run(&["verify", "--audit", "--strict"])
+        .success()
+        .stdout(contains("fresh: 1"))
+        .stderr(contains("warning: proof deletion check skipped"))
+        .stderr(contains("fetch-depth: 0"));
+    assert_eq!(
+        String::from_utf8_lossy(&strict.get_output().stderr)
+            .lines()
+            .count(),
+        1
+    );
+    p.run(&["verify", "--audit", "--require-evidence"])
+        .code(1)
+        .stderr(contains("proof deletion check"))
+        .stderr(contains("fetch-depth: 0"));
+}
+
+#[test]
+fn require_evidence_only_works_with_audit() {
+    let p = Project::new();
+    p.run(&["verify", "--require-evidence"])
+        .code(2)
+        .stderr(contains("--audit"));
+    p.assert_queue(0, 0);
+}
+
+#[test]
 fn text_only_drift_is_not_labeled_as_code_drift() {
     let p = Project::new();
     p.submit(&p.dispatch()).success();
@@ -258,12 +289,62 @@ esac
     }
 
     #[test]
+    fn deleted_proof_for_a_live_claim_fails_strict_even_without_a_cache() {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        audit(&p, "--strict", "zero").success();
+        p.source(&SOURCE.replace("return 0", "return 1"));
+        audit(&p, "--strict", "zero")
+            .code(1)
+            .stderr(contains("stale: zero"));
+        fs::remove_file(p.path().join(PROOF)).unwrap();
+        fs::remove_file(p.path().join(INDEX)).unwrap();
+        for flag in ["--strict", "--require-evidence"] {
+            audit(&p, flag, "zero")
+                .code(1)
+                .stderr(contains("deleted proof: zero"))
+                .stderr(contains("1 deleted proof"))
+                .stderr(contains("1 freshness problem"));
+        }
+        assert!(!p.path().join(INDEX).exists());
+    }
+
+    #[test]
     fn a_local_id_with_double_underscores_is_not_a_removed_claim() {
         let p = Project::new();
         p.source(&SOURCE.replace("id = \"zero\"", "id = \"zero__value\""));
         audit(&p, "--strict", "local")
             .code(1)
             .stderr(contains("deleted proof: zero__value"));
+    }
+
+    #[test]
+    fn removing_the_claim_and_proof_together_is_informational() {
+        let p = Project::new();
+        p.source("");
+        for flag in ["--strict", "--require-evidence"] {
+            audit(&p, flag, "gone")
+                .success()
+                .stdout(contains("removed with claim: kanon:removed"));
+        }
+    }
+
+    #[test]
+    fn shallow_history_warns_once_or_fails_closed() {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        for base in ["shallow", "boundary"] {
+            let result = audit(&p, "--strict", base)
+                .success()
+                .stderr(contains("warning: proof deletion check skipped"))
+                .stderr(contains("fetch-depth: 0"));
+            assert_eq!(
+                String::from_utf8_lossy(&result.get_output().stderr)
+                    .lines()
+                    .count(),
+                1
+            );
+        }
     }
 }
 

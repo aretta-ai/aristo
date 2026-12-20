@@ -30,6 +30,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
 - cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
 - cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
+- cli: `verify --audit --require-evidence` implies strict mode and fails on unverified neural claims or unavailable history. Unverified test claims await a runner.
 
 ## [0.8.4] — 2026-10-19
 
