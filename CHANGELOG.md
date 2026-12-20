@@ -135,6 +135,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: `install-skills --list-agents` lists Pi’s project-only paths. Help explains the restrictions on user scope and forced removal.
 - cli: neural dispatch shows the project’s Pi or Claude Code verification command and gives neutral advice when neither is installed.
 - cli: Pi checks detect partial installs and stale payloads without rewriting current files or changing their timestamps.
+- cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
 
 ## [0.8.4] — 2026-10-19
 

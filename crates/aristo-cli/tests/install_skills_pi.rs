@@ -150,3 +150,85 @@ fn partial_or_old_is_stale_and_repairable() {
     cli(&d, INSTALL).arg("--update").assert().success();
     assert_eq!(fs::read_to_string(path).unwrap(), current);
 }
+
+#[test]
+fn foreign_or_edited_files_survive_install_update_and_uninstall() {
+    let d = TempDir::new().unwrap();
+    let ext = d.path().join(EXT);
+    fs::create_dir_all(ext.parent().unwrap()).unwrap();
+    fs::write(&ext, "custom").unwrap();
+    cli(&d, INSTALL)
+        .assert()
+        .code(1)
+        .stderr(contains("conflict"))
+        .stderr(contains("aristo.ts"));
+    assert!(!d.path().join(".pi/skills").exists());
+    assert_eq!(fs::read_to_string(&ext).unwrap(), "custom");
+    fs::remove_file(&ext).unwrap();
+    cli(&d, INSTALL).assert().success();
+    let help = d.path().join(HELP);
+    let edited = fs::read_to_string(&help).unwrap() + "custom";
+    fs::write(&help, &edited).unwrap();
+    fs::remove_file(&ext).unwrap();
+    cli(&d, INSTALL)
+        .arg("--check")
+        .assert()
+        .code(1)
+        .stdout(contains("conflict"));
+    for args in [INSTALL, &["install-skills"]] {
+        cli(&d, args)
+            .arg("--update")
+            .assert()
+            .code(1)
+            .stderr(contains("aristo-help"));
+        assert!(!ext.exists());
+    }
+    cli(&d, REMOVE)
+        .arg("--force")
+        .assert()
+        .code(1)
+        .stderr(contains("aristo-help"));
+    assert_eq!(fs::read_to_string(help).unwrap(), edited);
+    assert!(!d.path().join(".pi/skills/aristo-verify").exists());
+}
+
+#[test]
+fn scoped_repair_ignores_other_agents_and_preserves_crlf() {
+    let d = TempDir::new().unwrap();
+    let cursor = d.path().join(".cursor/rules/aristo-verify.mdc");
+    fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+    fs::write(&cursor, "local").unwrap();
+    cli(&d, INSTALL).assert().success();
+    for relative in [EXT, HELP] {
+        let path = d.path().join(relative);
+        let crlf = fs::read_to_string(&path).unwrap().replace('\n', "\r\n");
+        fs::write(&path, &crlf).unwrap();
+        cli(&d, INSTALL).arg("--check").assert().success();
+        cli(&d, INSTALL)
+            .arg("--hook-format")
+            .assert()
+            .success()
+            .stdout("");
+        cli(&d, INSTALL).arg("--update").assert().success();
+        assert_eq!(fs::read_to_string(path).unwrap(), crlf);
+    }
+    cli(&d, REMOVE).assert().success();
+    assert_eq!(fs::read_to_string(cursor).unwrap(), "local");
+}
+
+#[test]
+fn uninstall_retains_neighbors_and_is_repeatable() {
+    let d = TempDir::new().unwrap();
+    cli(&d, INSTALL).assert().success();
+    let other = d.path().join(HELP).with_file_name("notes.txt");
+    fs::write(&other, "mine").unwrap();
+    for message in [
+        "Removed 9 Pi skills and 1 local extension.",
+        "nothing to remove",
+    ] {
+        cli(&d, REMOVE).assert().success().stdout(contains(message));
+        assert!(!d.path().join(EXT).exists());
+        assert!(!d.path().join(HELP).exists());
+        assert_eq!(fs::read_to_string(&other).unwrap(), "mine");
+    }
+}
