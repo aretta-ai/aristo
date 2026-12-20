@@ -45,6 +45,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a hand-written reference records claim order, arguments and body text instead of parser offsets.
 - core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
 - cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
+- cli: malformed, detached and unclosed directives must identify their source line.
 
 ## [0.8.4] — 2026-10-19
 
