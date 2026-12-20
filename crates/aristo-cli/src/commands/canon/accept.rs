@@ -54,7 +54,9 @@ use aristo_core::canon::{
     cache::{AcceptedMatch, CacheEntry, CanonMatchesFile, Disposition, PendingMatch},
     rewrite::{compute_rewrite, AcceptRewriteRequest, AttributeRewrite, RewriteError},
 };
-use aristo_core::index::{AnnotationId, ArtaId, BindingState, IndexEntry};
+use aristo_core::index::{
+    AnnotationId, ArtaId, BindingState, IndexEntry, Status, VerifyLevel, VerifyMethod,
+};
 use aristo_core::walk::extract_from_source;
 
 use crate::commands::index::workspace_or_error;
@@ -146,9 +148,13 @@ pub(crate) fn apply_acceptance(
     let linked_str = linked.as_str().to_string();
 
     // 4. Compute the prefixed id + check it isn't already taken.
-    let prefixed_str = match pending.prefix_tier {
-        aristo_core::canon::PrefixTier::Aristos => format!("aristos:{canon_id}"),
-        aristo_core::canon::PrefixTier::Kanon => format!("kanon:{canon_id}"),
+    let (prefixed_str, method) = match pending.prefix_tier {
+        aristo_core::canon::PrefixTier::Aristos => {
+            (format!("aristos:{canon_id}"), VerifyMethod::Full)
+        }
+        aristo_core::canon::PrefixTier::Kanon => {
+            (format!("kanon:{canon_id}"), VerifyMethod::Neural)
+        }
     };
     let prefixed_id = AnnotationId::parse(&prefixed_str).map_err(|e| CliError::Other {
         message: format!("internal: failed to build prefixed annotation id `{prefixed_str}`: {e}"),
@@ -230,6 +236,10 @@ pub(crate) fn apply_acceptance(
     // 7. Rewrite the index entry.
     let mut new_intent = intent.clone();
     new_intent.text = pending.canonical_text.clone();
+    new_intent.text_hash = aristo_core::hash::text_hash(&new_intent.text);
+    new_intent.verify = VerifyLevel::Method(method);
+    // A verdict for the old local claim cannot certify the new binding.
+    new_intent.status = Status::Unknown;
     new_intent.binding = BindingState::Bound { linked };
     // last_critiqued_at_text_hash + last_critique_finding_count are tied
     // to the old text; the canon binding has a new text, so clear them
