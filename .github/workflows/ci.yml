@@ -141,3 +141,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.88
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace
+
+  # The TypeScript differential oracle (scripts/ts-oracle/) compares
+  # TypeScript/JavaScript extraction with the TypeScript compiler on real
+  # corpora. The corpora are too large for CI, so this job checks the
+  # harness itself: its unit tests, and its compiler targets against the
+  # golden fixtures in crates/aristo-core/tests/fixtures/ts_corpus/.
+  ts-oracle:
+    name: TypeScript oracle self-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix scripts/ts-oracle
+      - run: node --test scripts/ts-oracle/oracle.test.mjs
+      - run: node scripts/ts-oracle/golden.mjs
