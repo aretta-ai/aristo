@@ -59,11 +59,85 @@ pub(super) fn unwrap_declaration(mut node: Node) -> Node {
     }
 }
 
+fn owner<'s>(node: Node, src: &'s str) -> Option<&'s str> {
+    let container = node.parent()?;
+    let item = match container.kind() {
+        "class_body" | "enum_body" => container.parent()?,
+        "object" => {
+            // Only const-bound method definitions and arrow properties
+            // have object sites. Accessors are not method declarations.
+            let binding = container.parent()?;
+            if binding.kind() != "variable_declarator"
+                || binding.parent()?.child_by_field_name("kind")?.kind() != "const"
+                || matches!(node.child(0)?.kind(), "get" | "set")
+            {
+                return None;
+            }
+            return name(binding, src);
+        }
+        _ => return None,
+    };
+    match item.parent()?.kind() {
+        "variable_declarator" => name(item.parent()?, src),
+        "export_statement" => Some(name(item, src).unwrap_or("default")),
+        _ => name(item, src),
+    }
+}
+
+fn member(node: Node, src: &str) -> Option<String> {
+    let key = node
+        .child_by_field_name("name")
+        .or_else(|| node.child_by_field_name("key"))
+        .unwrap_or(node);
+    Some(format!("{}.{}", owner(node, src)?, label(key, src)?))
+}
+
 fn callable(node: Node) -> bool {
     matches!(
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
     )
+}
+
+/// Recovery after an unfinished initializer can consume the next named
+/// function as the initializer's value. Only an error *before* the value
+/// separates them; a broken statement within a function never renames it.
+pub(super) fn recovered_function(binding: Node) -> Option<Node> {
+    if !binding.has_error() {
+        return None;
+    }
+    let value = binding.child_by_field_name("value")?;
+    if !matches!(value.kind(), "function_expression" | "generator_function") {
+        return None;
+    }
+    value.child_by_field_name("name")?;
+    let mut cursor = binding.walk();
+    let separated = binding
+        .children(&mut cursor)
+        .take_while(|child| *child != value)
+        .any(|child| child.is_error());
+    separated.then_some(value)
+}
+
+/// A named expression's local recursion name is not the binding exposed
+/// to callers. Use the binding for its statements as well as the item.
+pub(super) fn function_name(node: Node, src: &str) -> Option<String> {
+    if node.kind() == "method_definition" {
+        return member(node, src);
+    }
+    if callable(node) {
+        let parent = node.parent()?;
+        match parent.kind() {
+            "variable_declarator" if recovered_function(parent).is_none() => {
+                return name(parent, src).map(str::to_owned)
+            }
+            "public_field_definition" => return member(parent, src),
+            "pair" if node.kind() == "arrow_function" => return member(parent, src),
+            "export_statement" => return Some("default".into()),
+            _ => {}
+        }
+    }
+    name(node, src).map(str::to_owned)
 }
 
 pub(super) fn variable<'t>(binding: Node<'t>, outer: Node<'t>, src: &str) -> Option<Target<'t>> {
@@ -98,14 +172,16 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
     let declaration = outer;
     let body = || item.child_by_field_name("body");
     let named = || name(item, src);
+    let value = |n: Node<'t>| n.child_by_field_name("value").filter(|v| callable(*v));
     let (site, region, body) = match item.kind() {
         "function_declaration"
         | "generator_function_declaration"
         | "function_signature"
+        | "method_definition"
         | "function_expression"
         | "generator_function"
         | "arrow_function" => (
-            format!("fn {}", name(item, src).unwrap_or("default")),
+            format!("fn {}", function_name(item, src)?),
             Function,
             body().unwrap_or(outer),
         ),
@@ -124,6 +200,33 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
         "internal_module" | "module" => (format!("mod {}", named()?), ModuleInlineBody, body()?),
         "lexical_declaration" | "variable_declaration" => {
             return variable(first_child(item)?, outer, src)
+        }
+        "abstract_method_signature" | "method_signature" => {
+            (format!("fn {}", member(item, src)?), Function, item)
+        }
+        "pair" if item.child_by_field_name("value")?.kind() != "arrow_function" => return None,
+        "public_field_definition" | "pair" => {
+            let name = member(item, src)?;
+            if let Some(func) = value(item) {
+                (
+                    format!("fn {name}"),
+                    Function,
+                    func.child_by_field_name("body")?,
+                )
+            } else if item.kind() == "public_field_definition" {
+                (format!("field {name}"), Field, item)
+            } else {
+                return None;
+            }
+        }
+        "enum_assignment"
+        | "property_identifier"
+        | "string"
+        | "number"
+        | "computed_property_name"
+            if item.parent()?.kind() == "enum_body" =>
+        {
+            (format!("field {}", member(item, src)?), Field, item)
         }
         _ => return None,
     };

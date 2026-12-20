@@ -180,6 +180,72 @@ fn uses_exact_target_node_bytes() {
 }
 
 #[test]
+fn members_are_qualified_and_exclude_sibling_delimiters() {
+    for (class, code, site, region, body) in [
+        (
+            "abstract class A",
+            "abstract foo(): T;",
+            "fn A.foo",
+            Function,
+            "abstract foo(): T",
+        ),
+        (
+            "declare class A",
+            "run(): void;",
+            "fn A.run",
+            Function,
+            "run(): void",
+        ),
+        (
+            "class A",
+            "constructor() {}",
+            "fn A.constructor",
+            Function,
+            "{}",
+        ),
+        (
+            "class A",
+            "get x() {return 1;}",
+            "fn A.x",
+            Function,
+            "{return 1;}",
+        ),
+        ("class A", "set x(n: number) {}", "fn A.x", Function, "{}"),
+        (
+            "class A",
+            "@log\nstatic #f() { }",
+            "fn A.#f",
+            Function,
+            "{ }",
+        ),
+        ("class A", "static x = () => 1;", "fn A.x", Function, "1"),
+        (
+            "class A",
+            "x = function() {f()};",
+            "fn A.x",
+            Function,
+            "{f()}",
+        ),
+        (
+            "class A",
+            "#n: number = 1;",
+            "field A.#n",
+            Field,
+            "#n: number = 1",
+        ),
+        ("const A = class", "go() {}", "fn A.go", Function, "{}"),
+        ("const A =", "go() {},", "fn A.go", Function, "{}"),
+        ("const A =", "go: () => 3,", "fn A.go", Function, "3"),
+        ("enum A", "X,", "field A.X", Field, "X"),
+        ("enum A", "Y = 2,", "field A.Y", Field, "Y = 2"),
+    ] {
+        let anns = extract(&format!("{class} {{\n// @aristo intent(\"x\")\n{code}\n}}"));
+        assert_eq!(anns.len(), 1, "{code}");
+        check(&anns[0], site, region, body);
+    }
+}
+
+#[test]
 fn internal_comments_are_significant_but_trailing_extras_are_not() {
     let anns =
         extract("// @aristo intent(\"x\")\nfunction f() { /* keep */ } /* skip */ // also skip\n");
@@ -194,6 +260,20 @@ fn adversarial_expression_depth_is_a_diagnostic() {
         ")".repeat(10_000)
     );
     rejects(&source, 1);
+}
+
+#[test]
+fn fallback_preserves_escaped_labels_and_computed_keys() {
+    let anns = extract(
+        r#"class Box {
+    // @aristo intent("key")
+    "a\u0062" = 3;
+    // @aristo intent("computed")
+    [ /* 🦀 */ "鍵" /* tail */ ] = 4;
+}"#,
+    );
+    assert_eq!(anns[0].site, r"field Box.a\u0062");
+    assert_eq!(anns[1].site, "field Box.[ /* 🦀 */ \"鍵\" /* tail */ ]");
 }
 
 #[test]

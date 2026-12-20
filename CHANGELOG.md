@@ -59,6 +59,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: function claims record the directive line and hash the block without trailing comments.
 - core: type aliases cover their value, classes and modules their block.
 - core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
+- core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
 
 ## [0.8.4] — 2026-10-19
 
