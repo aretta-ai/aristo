@@ -50,6 +50,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: a TypeScript claim must survive the queue, submission and offline audit.
 - cli: the inventory scenario pins both item selectors and directive line lookups.
 - cli: the project cheat sheet includes parent linkage, verification levels and notes.
+- cli: the same syntax guide must work for TSX and JavaScript inside a Rust project.
 
 ## [0.8.4] — 2026-10-19
 
