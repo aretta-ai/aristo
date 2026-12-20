@@ -46,6 +46,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
 - cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
 - cli: malformed, detached and unclosed directives must identify their source line.
+- cli: the audit scenarios distinguish claim whitespace from a changed function body.
 
 ## [0.8.4] — 2026-10-19
 
