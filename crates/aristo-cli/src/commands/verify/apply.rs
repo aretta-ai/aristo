@@ -85,7 +85,7 @@ pub(crate) fn run_apply_verdicts(
             "Applying a valid proof retires its backup but never consumes a \
              pending or claimed rerun. The proof may predate that task; only \
              successful submission completes it.",
-            verify = "test",
+            verify = "neural",
             id = "apply_sweeps_queue_stragglers_after_accept"
         );
         for (id, _) in &updates {
