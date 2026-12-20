@@ -113,26 +113,23 @@ impl Scanner<'_> {
             Some(b) => b,
             None => return,
         };
-        // The outer span includes the quotes; strip the leading `"` and
-        // trailing `"`. Raw strings (r"...", r#"..."#) and byte strings
-        // are not part of the Aristo argument grammar — annotation args
-        // are always plain `"..."` literals — so a one-byte trim on each
-        // side is exact.
-        if outer_end <= outer_start + 2 {
+        // syn has parsed a single string literal. Its first and last quotes
+        // enclose the contents even for raw strings with hash delimiters.
+        let Some(literal) = self.source.get(outer_start..outer_end) else {
             return;
-        }
-        let bytes = self.source.as_bytes();
-        if bytes[outer_start] != b'"' || bytes[outer_end - 1] != b'"' {
-            // Defensive: literal didn't start/end with a plain quote.
-            // Skip rather than corrupt source on rewrite.
+        };
+        let (Some(open), Some(close)) = (literal.find('"'), literal.rfind('"')) else {
+            return;
+        };
+        if close <= open + 1 {
             return;
         }
         self.found.push(IdOccurrence {
             kind,
             value: lit.value(),
             line: start.line,
-            byte_start: outer_start + 1,
-            byte_end: outer_end - 1,
+            byte_start: outer_start + open + 1,
+            byte_end: outer_start + close,
             host_kind,
         });
     }
@@ -400,6 +397,25 @@ mod tests {
         assert_eq!(occs[0].value, "my_intent");
         // Round-trip: substring at the recorded span equals the value.
         assert_eq!(&src[occs[0].byte_start..occs[0].byte_end], "my_intent");
+    }
+
+    #[test]
+    fn raw_string_ids_and_parents_keep_their_delimiters_on_rename() {
+        let src = r###"
+            #[aristo::intent("root", id = r#"root"#)]
+            fn root() {}
+            #[aristo::intent("child", parent = [r"root", r##"other"##])]
+            fn child() {}
+        "###;
+        let occs = scan(src);
+        assert_eq!(occs.len(), 3);
+        let mut rewritten = src.to_owned();
+        for occ in occs.iter().rev() {
+            assert_eq!(&src[occ.byte_start..occ.byte_end], occ.value);
+            rewritten.replace_range(occ.byte_start..occ.byte_end, "updated");
+        }
+        assert!(rewritten.contains(r##"id = r#"updated"#"##));
+        assert!(rewritten.contains(r###"parent = [r"updated", r##"updated"##]"###));
     }
 
     #[test]
