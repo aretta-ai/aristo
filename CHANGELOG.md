@@ -121,6 +121,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: a local claim id such as  no longer shares a verification queue file with , so submitting one cannot complete or drop the other's queued task.
 - cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
+- cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
 
 ## [0.8.4] — 2026-10-19
 
