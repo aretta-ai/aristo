@@ -124,6 +124,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
 - cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
+- cli: the backlog write claim no longer lists every way a partial file could fail.
 
 ## [0.8.4] — 2026-10-19
 
