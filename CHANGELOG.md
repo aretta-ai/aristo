@@ -83,6 +83,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
 - core: coverage counts named functions, methods and bound arrows, not overload signatures or callback expressions.
 - core: coverage tests distinguish asserted function values from calls and skip declarations, tests and generated files.
+- cli: TypeScript regression tests cover files added after a stamp and project exclusions on all four score surfaces.
 
 ## [0.8.4] — 2026-10-19
 
