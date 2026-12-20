@@ -263,11 +263,23 @@ fn parse_verify(raw: &Option<String>, d: &DiscoveredAnnotation) -> CliResult<Ver
     "Each writer exclusively creates its own temporary file in the \
      target directory and renames it over the target only after writing \
      all bytes. Even if a concurrent writer crashes, readers see only \
-     the prior state or a complete replacement, never a partial file.",
+     the prior state or a complete replacement, never a partial file. \
+     A target whose name ends in `.tmp`, ignoring case and trailing dots \
+     or spaces, is refused before anything is created, so no target can \
+     alias a staging file on a case-insensitive or Windows file system.",
     verify = "neural",
     id = "atomic_write_via_tempfile_rename"
 )]
 pub(crate) fn atomic_write(target: &Path, content: &str) -> CliResult<()> {
+    if target.file_name().is_some_and(is_staging_name) {
+        return Err(CliError::Other {
+            message: format!(
+                "refusing to write {}: names ending in .tmp are reserved for staging files",
+                target.display()
+            ),
+            exit_code: 1,
+        });
+    }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -283,15 +295,21 @@ pub(crate) fn atomic_write(target: &Path, content: &str) -> CliResult<()> {
     Ok(())
 }
 
+/// Staging names end in `.tmp`. Case-insensitive file systems, Windows
+/// trailing-dot/space trimming and 8.3 short names all keep that suffix,
+/// so refusing it rules out every alias of a staging file.
+fn is_staging_name(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    let trimmed = name.trim_end_matches(['.', ' ']).as_bytes();
+    trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(b".tmp")
+}
+
 fn create_write_temp(target: &Path) -> io::Result<(PathBuf, fs::File)> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let pid = std::process::id();
     loop {
         let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let tmp = target.with_file_name(format!(".aristo-{pid}-{seq}.toml.tmp"));
-        if tmp == target {
-            continue;
-        }
         match fs::File::create_new(&tmp) {
             Ok(file) => return Ok((tmp, file)),
             // A previous process with the same PID may have crashed mid-write.
@@ -330,6 +348,22 @@ mod tests {
         assert_ne!(a, b);
         second.write_all(b"partial").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"first");
+    }
+
+    #[test]
+    fn atomic_write_refuses_targets_that_could_alias_a_staging_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            ".aristo-1-0.toml.tmp",
+            "REPORT.TMP",
+            "notes.tmp. ",
+            "x.Tmp..",
+        ] {
+            let target = dir.path().join(name);
+            let err = atomic_write(&target, "new").unwrap_err().to_string();
+            assert!(err.contains("reserved for staging"), "{name}: {err}");
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
