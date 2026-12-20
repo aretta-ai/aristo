@@ -128,6 +128,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: Pi authoring and review ask for a decision before applying a change.
 - skills: Pi verification and critique distinguish worker tasks from decisions reserved for the owner.
 - skills: the Pi renderer checks section order and translates invocations without changing source paths.
+- skills: Pi can show advisory nudges and cached counts without sending prompt text or tool inputs to the CLI. Set `ARISTO_PI_DISABLE=1` to opt out.
 
 ## [0.8.4] — 2026-10-19
 
