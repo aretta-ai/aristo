@@ -344,7 +344,63 @@ esac
                     .count(),
                 1
             );
+            audit(&p, "--require-evidence", base)
+                .code(1)
+                .stderr(contains("fetch-depth: 0"));
         }
+    }
+
+    #[test]
+    fn evidence_policy_resolves_neural_obligations_and_implies_strict() {
+        let p = Project::new();
+        fs::write(
+            p.path().join("aristo.toml"),
+            "[verify]\ndefault_method = \"neural\"\n",
+        )
+        .unwrap();
+        for mode in ["\"neural\"", "true"] {
+            p.source(&SOURCE.replace("\"neural\"", mode));
+            audit(&p, "--strict", "empty")
+                .success()
+                .stdout(contains("0 stale, 1 unverified"));
+            audit(&p, "--require-evidence", "empty")
+                .code(1)
+                .stderr(contains("unverified: zero"))
+                .stderr(contains("aristo verify --filter id=zero"))
+                .stderr(contains("1 unverified"));
+        }
+        p.source(SOURCE);
+        p.submit(&p.dispatch()).success();
+        audit(&p, "--require-evidence", "empty").success();
+        p.source(&SOURCE.replace("return 0", "return 1"));
+        audit(&p, "--require-evidence", "empty")
+            .code(1)
+            .stderr(contains("stale: zero"));
+    }
+
+    #[test]
+    fn evidence_policy_does_not_require_unavailable_runners_or_opt_outs() {
+        let p = Project::new();
+        fs::write(
+            p.path().join("aristo.toml"),
+            "[verify]\ndefault_method = \"test\"\n",
+        )
+        .unwrap();
+        for mode in ["\"test\"", "true"] {
+            p.source(&SOURCE.replace("\"neural\"", mode));
+            audit(&p, "--require-evidence", "empty")
+                .success()
+                .stdout(contains("1 awaiting a test runner"))
+                .stdout(contains("0 stale, 1 unverified"));
+        }
+        p.source(&SOURCE.replace("\"neural\"", "\"full\""));
+        audit(&p, "--require-evidence", "empty")
+            .success()
+            .stdout(contains("0 stale, 1 unverified"));
+        p.source(&SOURCE.replace("\"neural\"", "false"));
+        audit(&p, "--require-evidence", "empty")
+            .success()
+            .stdout(contains("unknown (unverified): 0"));
     }
 }
 
