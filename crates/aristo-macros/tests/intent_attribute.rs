@@ -55,6 +55,20 @@ fn text_only() -> i32 {
 }
 
 #[test]
+fn kanon_binding_from_canon_accept_compiles() {
+    #[intent(
+        "checkout total is non-negative",
+        id = "kanon:checkout_total_non_negative",
+        verify = "neural"
+    )]
+    fn checkout_total() -> u32 {
+        42
+    }
+
+    assert_eq!(checkout_total(), 42);
+}
+
+#[test]
 fn intent_attribute_is_pass_through() {
     assert_eq!(add_one(3), 4);
     assert_eq!(with_verify_string(), 42);
