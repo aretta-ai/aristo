@@ -118,6 +118,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
 - core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
+- core: the TypeScript oracle injects claims and directive decoys into real code and checks that the injection changes no target.
 
 ## [0.8.4] — 2026-10-19
 
