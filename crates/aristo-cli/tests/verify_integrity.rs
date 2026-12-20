@@ -197,6 +197,32 @@ int one(void) {{ return 1; }}
 }
 
 #[test]
+fn concurrent_redispatch_and_pop_leave_one_worker_per_id() {
+    let p = Project::new();
+    p.run(&["verify"]).success();
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            scope.spawn(|| p.run(&["verify"]).success());
+            workers.push(scope.spawn(|| {
+                !p.run(&["verify", "--pop-next"])
+                    .success()
+                    .get_output()
+                    .stdout
+                    .is_empty()
+            }));
+        }
+        let claims = workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .filter(|claimed| *claimed)
+            .count();
+        assert_eq!(claims, 1);
+    });
+    p.assert_queue(0, 1);
+}
+
+#[test]
 fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue() {
     for submit in [true, false] {
         let p = Project::new();

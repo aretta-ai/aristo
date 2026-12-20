@@ -189,12 +189,9 @@ pub(crate) fn run(
 
     preflight_methods(&pending_test, &other_full)?;
 
-    pending::migrate_legacy_pending_if_present(&ws)?;
-    let pending_count = if pending_neural.is_empty() {
-        0
-    } else {
-        pending::enqueue_pending(&ws, &index, &pending_neural)?
-    };
+    // Only a deliberate single-id rerun may reclaim a current worker's task.
+    let reclaim = rerun && matches!(filters.as_slice(), [Filter::Id(ids)] if ids.len() == 1);
+    let pending_count = pending::dispatch(&ws, &index, &pending_neural, reclaim)?;
     emit_summary(&stats, pending_count);
 
     // §14 canon-verify dispatch. Auth required (user-confirmed in
