@@ -126,6 +126,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
 - core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
 - skills: Pi authoring and review ask for a decision before applying a change.
+- skills: Pi verification and critique distinguish worker tasks from decisions reserved for the owner.
 
 ## [0.8.4] — 2026-10-19
 
