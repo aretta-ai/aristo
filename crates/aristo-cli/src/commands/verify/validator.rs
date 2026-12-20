@@ -170,6 +170,13 @@ fn check_attempts_budget(r: &mut ValidatorReport, pf: &ProofFile) {
     }
 }
 
+#[aristo::intent(
+    "Both submit and apply compare the worker's original text and body hashes \
+     with the current source before stamping any grounds. A citation can still \
+     resolve after the claim or its implementation has changed.",
+    verify = "test",
+    id = "verdict_focal_anchors_must_match_before_stamping_grounds"
+)]
 fn check_focal_entry_hashes(
     r: &mut ValidatorReport,
     focal_id: &AnnotationId,
@@ -184,17 +191,17 @@ fn check_focal_entry_hashes(
         return;
     };
     let (text_h, body_h) = entry_hashes(entry);
+    let drift = |part: &str| {
+        format!(
+            "{focal_id}: {part} drifted since verification; check the copied hashes. \
+             If source changed since task was popped, re-run `aristo verify --filter id={focal_id}`"
+        )
+    };
     if pf.verdict.produced_at_text_hash != text_h {
-        r.push(
-            "verdict.produced_at_text_hash".into(),
-            "differs from current index text_hash; entry text drifted since verification".into(),
-        );
+        r.push("verdict.produced_at_text_hash".into(), drift("text"));
     }
     if pf.verdict.produced_at_body_hash != body_h {
-        r.push(
-            "verdict.produced_at_body_hash".into(),
-            "differs from current index body_hash; entry code drifted since verification".into(),
-        );
+        r.push("verdict.produced_at_body_hash".into(), drift("code"));
     }
 }
 

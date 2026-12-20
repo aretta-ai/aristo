@@ -1,0 +1,126 @@
+//! End-to-end worker protocol: change source without refreshing the local cache.
+use assert_cmd::{assert::Assert, Command};
+use predicates::str::contains;
+use serde_json::json;
+use std::{fs, path::Path};
+use tempfile::TempDir;
+
+const SOURCE: &str = r#"// @aristo intent("Returns zero.", verify = "neural", id = "zero")
+int zero(void) {
+    return 0;
+}
+"#;
+const PROOF: &str = ".aristo/proofs/zero.proof";
+const INDEX: &str = ".aristo/index.toml";
+
+struct Project(TempDir);
+
+impl Project {
+    fn new() -> Self {
+        let p = Self(tempfile::tempdir().unwrap());
+        p.run(&["init"]).success();
+        p.source(SOURCE);
+        p.run(&["stamp", "--skip-canon"]).success();
+        p
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn source(&self, contents: &str) {
+        fs::write(self.path().join("zero.c"), contents).unwrap();
+    }
+
+    fn run(&self, args: &[&str]) -> Assert {
+        Command::cargo_bin("aristo")
+            .unwrap()
+            .current_dir(self.path())
+            .env("HOME", self.path())
+            .env("XDG_CONFIG_HOME", self.path())
+            .env("ARISTO_NO_UPDATE_NOTIFIER", "1")
+            .args(args)
+            .assert()
+    }
+
+    fn assert_queue(&self, pending: u32, claimed: u32) {
+        self.run(&["verify", "--queue-status"])
+            .success()
+            .stdout(format!("pending: {pending}\nclaimed: {claimed}\n"));
+    }
+
+    fn pop(&self) -> toml::Value {
+        let result = self.run(&["verify", "--pop-next"]).success();
+        toml::from_str(std::str::from_utf8(&result.get_output().stdout).unwrap()).unwrap()
+    }
+
+    fn dispatch(&self) -> toml::Value {
+        self.run(&["verify"]).success();
+        self.pop()
+    }
+
+    fn submit(&self, task: &toml::Value) -> Assert {
+        let proof = json!({
+            "verdict": {
+                "type": "verified", "method": "neural",
+                "produced_at_text_hash": task["text_hash"],
+                "produced_at_body_hash": task["body_hash"],
+                "produced_by": "fixture@1", "attempts": 1, "property_kind": "postcondition"
+            },
+            "verified": { "proof": { "conclusion": "Returns zero.", "steps": [{
+                "path":"0", "claim":"The only return is zero.", "relation_to_parent":"decomposes",
+                "grounds":[{"kind":"code","file":"zero.c","lines":"3-3","reason":"Returns zero."}]
+            }] } }
+        });
+        self.run(&[
+            "verify",
+            "--submit-verdict",
+            "--id",
+            "zero",
+            "--json",
+            &proof.to_string(),
+        ])
+    }
+}
+
+#[test]
+fn submit_rejects_edits_after_pop_without_stamping_the_new_ground() {
+    for (from, to, field) in [
+        ("return 0", "return 1", "produced_at_body_hash"),
+        ("Returns zero", "Returns none", "produced_at_text_hash"),
+    ] {
+        let p = Project::new();
+        let task = p.dispatch();
+        p.source(&SOURCE.replace(from, to));
+        p.submit(&task)
+            .code(1)
+            .stderr(contains(field))
+            .stderr(contains("source changed since task was popped"))
+            .stderr(contains("aristo verify --filter id=zero"));
+        assert!(!p.path().join(PROOF).exists());
+    }
+}
+
+#[test]
+fn apply_rechecks_focal_anchors_even_in_ground_migration_mode() {
+    for (from, to) in [("return 0", "return 1"), ("Returns zero", "Returns none")] {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        p.assert_queue(0, 0);
+        let proof = fs::read(p.path().join(PROOF)).unwrap();
+        let index = fs::read(p.path().join(INDEX)).unwrap();
+        p.source(&SOURCE.replace(from, to));
+        for rewrite in [false, true] {
+            let mut args = vec!["verify", "--apply-verdicts"];
+            if rewrite {
+                args.push("--rewrite-hashes");
+            }
+            p.run(&args)
+                .code(1)
+                .stdout(contains("applied: 0/1"))
+                .stderr(contains("aristo verify --filter id=zero"));
+            assert_eq!(proof, fs::read(p.path().join(PROOF)).unwrap());
+            assert_eq!(index, fs::read(p.path().join(INDEX)).unwrap());
+        }
+    }
+}

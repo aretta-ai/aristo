@@ -19,6 +19,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
 - cli: nudge captures the session score and the review window from one inventory so they cannot disagree about new claims.
 - cli: statusline labels cached counts as potentially stale instead of showing a green verification signal.
+- cli: submit and apply identify which original claim or code hash changed and show how to fetch a new task.
 
 ## [0.8.4] — 2026-10-19
 
