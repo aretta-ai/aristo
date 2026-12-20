@@ -69,10 +69,16 @@ impl QueueDir {
         Ok(())
     }
 
+    #[aristo::intent(
+        "Distinct ids get distinct task files. `:` is illegal in filenames \
+         on some hosts, so it is written as `%3A`; ids never contain `%`, \
+         so the mapping is reversible. A local id such as `kanon__zero` \
+         cannot touch the task for `kanon:zero`.",
+        verify = "test",
+        id = "queue_task_files_are_one_per_id"
+    )]
     fn task_filename(id: &AnnotationId) -> String {
-        // Same convention as `.aristo/proofs/<id>.proof`: `:` is illegal
-        // in filenames on some hosts, so we use `__`.
-        format!("{}.toml", id.as_str().replace(':', "__"))
+        format!("{}.toml", id.as_str().replace(':', "%3A"))
     }
 
     pub(crate) fn pending_path(&self, id: &AnnotationId) -> PathBuf {
@@ -321,7 +327,7 @@ fn count_files(dir: &PathBuf) -> CliResult<usize> {
 
 fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
     let stem = fname.strip_suffix(".toml").unwrap_or(fname);
-    let id_str = stem.replace("__", ":");
+    let id_str = stem.replace("%3A", ":");
     AnnotationId::parse(&id_str).map_err(|e| CliError::Other {
         message: format!("queue file {fname:?} is not a valid annotation id: {e}"),
         exit_code: 1,
@@ -389,6 +395,18 @@ mod tests {
         submit_done(&qdir, &task.id).unwrap();
         assert!(!qdir.claimed_path(&task.id).is_file());
         assert_eq!(queue_status(&qdir).unwrap().claimed, 0);
+    }
+
+    #[test]
+    fn namespaced_and_local_ids_get_distinct_task_files() {
+        let (_tmp, qdir) = fresh_qdir();
+        let (kanon, local) = (id("kanon:zero"), id("kanon__zero"));
+        assert_ne!(qdir.pending_path(&kanon), qdir.pending_path(&local));
+        enqueue(&qdir, &kanon, "x").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.id, kanon);
+        submit_done(&qdir, &local).unwrap();
+        assert!(qdir.claimed_path(&kanon).is_file());
     }
 
     #[test]
