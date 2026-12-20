@@ -338,6 +338,45 @@ fn accept_with_unknown_annotation_id_errors() {
 }
 
 #[test]
+fn accept_rejects_a_pending_match_for_older_indexed_text() {
+    let ws = setup_workspace(ARISTOS_SOURCE);
+    let fixture = ws.path().join("fixtures/canon");
+    write_aristos_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+
+    // An offline stamp refreshes the index but cannot refresh the pending match.
+    let source = ws.path().join("src/lib.rs");
+    let index = ws.path().join(".aristo/index.toml");
+    let cache = ws.path().join(".aristo/canon-matches.toml");
+    let pending = std::fs::read_to_string(&cache).unwrap();
+    let edited = ARISTOS_SOURCE.replace("exactly once", "at most twice");
+    std::fs::write(&source, &edited).unwrap();
+    assert!(aristo_in(ws.path())
+        .args(["stamp", "--skip-canon"])
+        .status()
+        .unwrap()
+        .success());
+    let current = std::fs::read_to_string(&index).unwrap();
+    assert!(current.contains("at most twice"));
+    assert_eq!(std::fs::read_to_string(&cache).unwrap(), pending);
+
+    let out = aristo_in(ws.path())
+        .args([
+            "canon",
+            "accept",
+            "edit_page_cell_write_invariant",
+            "cell_written_exactly_once_per_page_edit",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(source).unwrap(), edited);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("aristo stamp --refresh-canon"));
+    assert_eq!(std::fs::read_to_string(index).unwrap(), current);
+    assert_eq!(std::fs::read_to_string(cache).unwrap(), pending);
+}
+
+#[test]
 fn accept_with_unknown_canon_id_errors() {
     let ws = setup_workspace(ARISTOS_SOURCE);
     let fixture = ws.path().join("fixtures/canon");

@@ -124,6 +124,20 @@ pub(crate) fn apply_acceptance(
             exit_code: 1,
         });
     }
+    // An offline stamp can update the index without refreshing the match.
+    if cache
+        .entries
+        .get(&ann_id)
+        .is_some_and(|cached| cached.last_match_text_hash != intent.text_hash.as_str())
+    {
+        return Err(CliError::Other {
+            message: format!(
+                "the pending match for `{annotation_id_raw}` is for an older claim. \
+                 Run `aristo stamp --refresh-canon` and review the new matches."
+            ),
+            exit_code: 1,
+        });
+    }
     // Resolve the ArtaId for the binding. Phase 1 carve-out: the dev /
     // prod proxy may omit `linked` from /canon/match (see
     // canon::types::CanonMatch::linked rationale). When that happens
