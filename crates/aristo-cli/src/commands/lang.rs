@@ -290,3 +290,54 @@ fn emit_cheat_sheet(lang: Lang) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn ts_file_detection_covers_both_dialects() {
+        for ext in ["ts", "d.ts", "mts", "cts", "tsx", "js", "jsx", "mjs", "cjs"] {
+            assert!(
+                matches!(
+                    detect_for_file(Path::new(&format!("src/a.{ext}"))),
+                    Ok(Lang::TypeScript { .. })
+                ),
+                "{ext}"
+            );
+        }
+        for ext in ["TS", "JS", "map", "json"] {
+            assert!(
+                detect_for_file(Path::new(&format!("src/a.{ext}"))).is_err(),
+                "{ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn ts_directory_detection_requires_manifest_and_ignores_vendored_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("index.js"), "").unwrap();
+        assert!(detect_for_dir(root).is_err());
+        fs::remove_file(root.join("index.js")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::create_dir(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/lib.js"), "").unwrap();
+        assert!(detect_for_dir(root).is_err());
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("src/view.jsx"), "").unwrap();
+        assert!(
+            matches!(detect_for_dir(root), Ok(Lang::TypeScript { detected_via }) if detected_via == "package.json")
+        );
+        fs::remove_file(root.join("package.json")).unwrap();
+        fs::remove_file(root.join("src/view.jsx")).unwrap();
+        fs::write(root.join("tsconfig.json"), "{}").unwrap();
+        assert!(
+            matches!(detect_for_dir(root), Ok(Lang::TypeScript { detected_via }) if detected_via == "tsconfig.json")
+        );
+        fs::write(root.join("Cargo.toml"), "").unwrap();
+        assert!(matches!(detect_for_dir(root), Ok(Lang::Rust { .. })));
+    }
+}

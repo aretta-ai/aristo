@@ -79,8 +79,8 @@ enum Commands {
 
     /// Print a syntax cheat sheet for the detected language.
     Lang {
-        /// Detect language for a specific file. Currently only Rust
-        /// (`.rs`) is supported; other extensions error out.
+        /// Detect by file extension: Rust (.rs), C (.c, .h), or
+        /// TypeScript/JavaScript (.ts, .mts, .cts, .tsx, .js, .jsx, .mjs, .cjs).
         #[arg(long)]
         file: Option<PathBuf>,
     },

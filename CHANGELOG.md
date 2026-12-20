@@ -86,6 +86,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: TypeScript regression tests cover files added after a stamp and project exclusions on all four score surfaces.
 - cli: `aristo lang` detects TypeScript and JavaScript and lists them as supported, not planned. Unsupported-file errors name the requested path.
 - cli: project and per-file guides now run as byte-for-byte CLI scenarios.
+- cli: `lang --help` lists the supported extensions and the TypeScript examples can be copied into one source file.
 
 ## [0.8.4] — 2026-10-19
 
