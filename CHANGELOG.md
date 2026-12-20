@@ -139,6 +139,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
 - docs: the README, setup guide and roadmap explain the project-only Pi target, and a new decision record explains its design.
 - docs: CLAUDE.md section 12 records the maintainer sign-off for the Pi row in the agent list and for agent-neutral verification advice.
+- ci: CI runs the Pi extension's Node tests.
 
 ## [0.8.4] — 2026-10-19
 
