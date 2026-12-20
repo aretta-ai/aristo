@@ -52,6 +52,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the project cheat sheet includes parent linkage, verification levels and notes.
 - cli: the same syntax guide must work for TSX and JavaScript inside a Rust project.
 - cli: the init scenario expects build excludes and no Rust setup advice.
+- cli: the package fixture separates authored code from dependencies and nested build output.
 
 ## [0.8.4] — 2026-10-19
 
