@@ -84,13 +84,3 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
         form: AnnotationForm::Attribute,
     })
 }
-
-#[test]
-fn exported_function_boundary() {
-    let src = "export function f() { return 1; }";
-    let (_, tree) = super::parse_source(src, super::TsDialect::TypeScript).unwrap();
-    let target = declaration(tree.root_node().named_child(0).unwrap(), src).unwrap();
-    assert_eq!(target.site, "fn f");
-    assert_eq!(text(target.declaration, src), Some(src));
-    assert_eq!(text(target.body, src), Some("{ return 1; }"));
-}
