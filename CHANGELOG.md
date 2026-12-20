@@ -13,6 +13,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
 - cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
 - cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
+- cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
 
 ## [0.8.4] — 2026-10-19
 

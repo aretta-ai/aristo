@@ -66,6 +66,12 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
     // Snapshot the previous index BEFORE writing — needed for status drift.
     let prev_index = read_existing_index(&ws.index_path())?;
 
+    // Only a stable source inventory is reusable by in-memory readers.
+    let before = if check {
+        None
+    } else {
+        super::show::source_key(&ws)
+    };
     println!("→ Walking source from {} …", ws.root.display());
     let walk_opts = walk_options_from_workspace(&ws)?;
     let discovered = walk_directory_with(&ws.root, &walk_opts).map_err(|e| CliError::Other {
@@ -132,6 +138,7 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
         });
     }
 
+    let toml_text = super::show::tag_cache(&ws, before, toml_text);
     atomic_write(&ws.index_path(), &toml_text)?;
 
     // ── The committed doc artifacts follow the index, so a stamped
@@ -872,7 +879,7 @@ fn entry_facets(
     }
 }
 
-fn set_status(entry: &mut IndexEntry, status: Status) {
+pub(super) fn set_status(entry: &mut IndexEntry, status: Status) {
     match entry {
         IndexEntry::Intent(e) => e.status = status,
         IndexEntry::Assume(e) => e.status = status,
