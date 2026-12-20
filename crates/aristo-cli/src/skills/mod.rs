@@ -665,6 +665,28 @@ mod tests {
     }
 
     #[test]
+    fn authoring_skill_typescript_example_attaches_both_directives() {
+        use aristo_core::index::AnnotationKind;
+        use aristo_core::walk::{extract_from_ts_source, TsDialect};
+
+        let body = AUTHORING.resolved_content();
+        assert!(body.contains("aristo lang --file <path>"));
+        let (example, _) = body
+            .split_once("```ts\n")
+            .expect("missing TypeScript example")
+            .1
+            .split_once("```")
+            .unwrap();
+        let annotations = extract_from_ts_source(example, TsDialect::TypeScript).unwrap();
+        assert_eq!(annotations.len(), 2);
+        assert!(annotations.iter().all(|a| a.site == "fn retryDelay"));
+        assert_eq!(annotations[0].kind, AnnotationKind::Assume);
+        assert_eq!(annotations[0].verify, None);
+        assert_eq!(annotations[1].kind, AnnotationKind::Intent);
+        assert_eq!(annotations[1].verify.as_deref(), Some("\"neural\""));
+    }
+
+    #[test]
     fn authoring_skill_teaches_diff_mode() {
         // #5: the deliberate retro pass over uncommitted changes — the one
         // sanctioned exception to "never batch", guarded by in-context + hard
