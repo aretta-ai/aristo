@@ -13,6 +13,8 @@
 #[cfg(test)]
 mod directive;
 use crate::walk::extract::{ExtractError, ExtractedAnnotation};
+#[cfg(test)]
+use tree_sitter::Node;
 use tree_sitter::Parser;
 
 /// Which tree-sitter grammar parses a file. TypeScript files use the
@@ -92,4 +94,36 @@ fn dialect_selects_the_grammar() {
 #[cfg(test)]
 fn error(line: usize, reason: impl std::fmt::Display) -> ExtractError {
     ExtractError::TsParse(format!("line {line}: {reason}"))
+}
+
+#[cfg(test)]
+fn text<'s>(node: Node, source: &'s str) -> Option<&'s str> {
+    source.get(node.byte_range())
+}
+
+#[cfg(test)]
+/// Open descent through statement and expression contexts without recursion
+/// on the Rust stack. Even interpolation inside a template is out of scope.
+fn nodes(root: Node) -> impl Iterator<Item = Node> {
+    let mut cursor = root.walk();
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let node = cursor.node();
+        if matches!(
+            node.kind(),
+            "template_string" | "string" | "regex" | "jsx_text"
+        ) || !cursor.goto_first_child()
+        {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    done = true;
+                    break;
+                }
+            }
+        }
+        Some(node)
+    })
 }

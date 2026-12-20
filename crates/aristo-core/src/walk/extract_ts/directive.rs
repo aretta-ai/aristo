@@ -2,11 +2,13 @@
 //! Keep C's argument parser, including the leading site selector, but
 //! surface its errors: there is no TS macro expansion to diagnose them.
 
-use super::error;
+use proc_macro2::{TokenStream, TokenTree};
+use tree_sitter::Node;
+
+use super::{error, text};
 use crate::index::AnnotationKind;
 use crate::walk::extract::{AnnotationArgs, ExtractError};
 use crate::walk::extract_c::{strip_keyword, CArgs};
-use proc_macro2::{TokenStream, TokenTree};
 
 pub(super) struct Directive<N> {
     pub kind: AnnotationKind,
@@ -14,6 +16,31 @@ pub(super) struct Directive<N> {
     pub args: AnnotationArgs,
     pub line: usize,
     pub last: N,
+}
+
+// A trailing line comment may be inside the preceding statement. Climb
+// only past nodes that end here; a closing brace is a sibling, not trivia.
+fn following(node: Node) -> Option<Node> {
+    std::iter::successors(Some(node), Node::parent).find_map(|n| n.next_sibling())
+}
+
+fn comment<'s>(node: Node, source: &'s str) -> Option<&'s str> {
+    (node.kind() == "comment").then_some(())?;
+    Some(text(node, source)?.strip_prefix("//")?.trim_start())
+}
+
+pub(super) fn parse<'t>(
+    first: Node<'t>,
+    source: &str,
+) -> Result<Option<Directive<Node<'t>>>, ExtractError> {
+    let Some(text) = comment(first, source) else {
+        return Ok(None);
+    };
+    parse_with(first, first.start_position().row + 1, text, |last| {
+        let next =
+            following(last).filter(|n| n.start_position().row == last.end_position().row + 1)?;
+        Some((next, comment(next, source)?))
+    })
 }
 
 #[aristo::intent(
@@ -99,6 +126,59 @@ fn too_complex(tokens: TokenStream) -> bool {
     false
 }
 
+impl<'t> Directive<Node<'t>> {
+    #[aristo::intent(
+        "Comments and decorators preserve adjacency, but a blank line \
+         anywhere between a directive and the declaration detaches it, \
+         including after a decorator.",
+        verify = "test",
+        id = "ts_blank_lines_detach_across_decorators"
+    )]
+    pub fn adjacent(&self) -> Result<Node<'t>, ExtractError> {
+        let blank = || {
+            let kind = match self.kind {
+                AnnotationKind::Intent => "intent",
+                AnnotationKind::Assume => "assume",
+            };
+            error(
+                self.line,
+                format!("detached @aristo {kind} directive (blank line before target)"),
+            )
+        };
+        let mut prev = self.last;
+        while let Some(next) = following(prev) {
+            if next.start_position().row > prev.end_position().row + 1 {
+                return Err(blank());
+            }
+            if matches!(next.kind(), "comment" | "decorator") {
+                prev = next;
+                continue;
+            }
+            if next.is_missing() || next.is_error() {
+                // A recovered node can only be resolved by the validated fallback.
+                return Ok(next);
+            }
+            if !next.is_named() {
+                break;
+            }
+            // Decorators are siblings of methods, but *children* of class
+            // declarations, decorated exports and public fields.
+            let mut cursor = next.walk();
+            for child in next.children(&mut cursor) {
+                if child.start_position().row > prev.end_position().row + 1 {
+                    return Err(blank());
+                }
+                if !matches!(child.kind(), "comment" | "decorator") {
+                    break;
+                }
+                prev = child;
+            }
+            return Ok(next);
+        }
+        Err(error(self.line, "no adjacent @aristo target"))
+    }
+}
+
 #[test]
 fn multiline_selector() {
     let d = parse_with(0, 9, r#"@aristo intent(site = "f","#, |_| {
@@ -110,4 +190,17 @@ fn multiline_selector() {
     assert_eq!(d.kind, AnnotationKind::Intent);
     assert_eq!((d.line, d.last), (9, 1));
     let _: AnnotationArgs = d.args;
+}
+
+#[test]
+fn decorator_attachment() {
+    for gap in ["", "\n"] {
+        let source = format!("// @aristo assume(\"a\")\n@d\n{gap}class C {{}}");
+        let (_, tree) = super::parse_source(&source, super::TsDialect::TypeScript).unwrap();
+        let comment = super::nodes(tree.root_node())
+            .find(|n| n.kind() == "comment")
+            .unwrap();
+        let directive = parse(comment, &source).unwrap().unwrap();
+        assert_eq!(directive.adjacent().is_ok(), gap.is_empty());
+    }
 }

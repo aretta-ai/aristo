@@ -54,6 +54,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the init scenario expects build excludes and no Rust setup advice.
 - cli: the package fixture separates authored code from dependencies and nested build output.
 - core: TypeScript accepts the same leading site selector as C, even when the claim spans comment lines.
+- core: only line comments in code start claims. A blank line before the target detaches a claim, even after a decorator.
 
 ## [0.8.4] — 2026-10-19
 
