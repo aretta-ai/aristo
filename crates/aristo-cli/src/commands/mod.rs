@@ -11,7 +11,6 @@ pub(crate) mod index;
 pub(crate) mod init;
 pub(crate) mod install_skills;
 pub(crate) mod install_skills_hook;
-#[cfg(test)]
 mod install_skills_pi;
 pub(crate) mod instrument;
 pub(crate) mod lang;

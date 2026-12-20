@@ -1,12 +1,12 @@
 //! `aristo install-skills` and `aristo uninstall-skills`.
 //!
-//! Per K4, each agent has its own install path layout. The two install
-//! backends (`file_copy_install`, `agents_md_install`) live in
-//! `crate::skills::install`; this module is the per-agent dispatch + the
-//! user-facing output.
+//! Per K4, each agent has its own install path layout. Pi manages a
+//! project extension alongside the skills; other agents use file copy
+//! or an AGENTS.md block from `crate::skills::install`.
 
 use std::path::{Path, PathBuf};
 
+use super::install_skills_pi as pi;
 use crate::skills::install::{
     agents_md_install, agents_md_state, agents_md_uninstall, file_copy_install, file_copy_state,
     file_copy_uninstall, InstallOutcome, SkillState,
@@ -17,12 +17,13 @@ use crate::{CliError, CliResult};
 /// Every agent we know how to install for. Drives the staleness audit
 /// (`--check`, the post-command notice, `aristo status`) and the
 /// no-`--agent` `--update` heal.
-const ALL_AGENTS: [Agent; 5] = [
+const ALL_AGENTS: [Agent; 6] = [
     Agent::ClaudeCode,
     Agent::Cursor,
     Agent::Codex,
     Agent::OpenCode,
     Agent::Antigravity,
+    Agent::Pi,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +33,7 @@ enum Agent {
     Codex,
     OpenCode,
     Antigravity,
+    Pi,
 }
 
 impl Agent {
@@ -42,10 +44,11 @@ impl Agent {
             "codex" => Ok(Agent::Codex),
             "opencode" => Ok(Agent::OpenCode),
             "antigravity" => Ok(Agent::Antigravity),
+            "pi" => Ok(Agent::Pi),
             other => Err(CliError::Other {
                 message: format!(
                     "unknown agent `{other}`; supported: claude-code, cursor, \
-                     codex, opencode, antigravity (try --list-agents)"
+                     codex, opencode, antigravity, pi (try --list-agents)"
                 ),
                 exit_code: 2,
             }),
@@ -59,6 +62,7 @@ impl Agent {
             Agent::Codex => "codex",
             Agent::OpenCode => "opencode",
             Agent::Antigravity => "antigravity",
+            Agent::Pi => "pi",
         }
     }
 
@@ -69,13 +73,15 @@ impl Agent {
             Agent::Codex => "Codex",
             Agent::OpenCode => "OpenCode",
             Agent::Antigravity => "Antigravity",
+            Agent::Pi => "Pi",
         }
     }
 }
 
 #[aristo::intent(
-    "The per-skill install progression and the `ok: N skill(s) installed \
-     for <slug>.` success line are identical at project scope and user \
+    "For agents supporting both scopes, the per-skill install progression \
+     and the `ok: N skill(s) installed for <slug>.` success line are \
+     identical at project scope and user \
      scope, modulo the on-disk target path. The post-success scope-tip \
      line legitimately differs: project scope prints a hint pointing \
      at `--user`; user scope prints nothing (the user already chose \
@@ -98,8 +104,9 @@ pub(crate) fn install(
     if hook_format {
         // SessionStart hook entry point: emit a staleness `additionalContext`
         // block (or nothing) and exit 0. Must never error out of a hook.
-        return run_session_start_hook();
+        return run_session_start_hook(agent.as_deref() == Some("pi"));
     }
+    validate_scope(agent.as_deref(), user)?;
     if list_agents {
         emit_agent_list();
         return Ok(());
@@ -139,6 +146,7 @@ pub(crate) fn install(
         Agent::Codex | Agent::OpenCode => {
             install_agents_md_agent(agent, &root)?;
         }
+        Agent::Pi => return pi::install(&root),
     }
 
     let count = skills::bundled().len();
@@ -164,8 +172,8 @@ pub(crate) fn install(
     id = "uninstall_skills_reverses_install"
 )]
 pub(crate) fn uninstall(agent: String, user: bool, force: bool) -> CliResult<()> {
-    let _ = force; // --force overrides the "skip locally-modified" check in
-                   // slice 19+; for slice 13 we always remove cleanly.
+    let _ = force; // Pi always preserves local edits, including under --force.
+    validate_scope(Some(&agent), user)?;
     let agent = Agent::parse(&agent)?;
     let root = scope_root(user)?;
     let scope_label = if user { "user-level" } else { "project-level" };
@@ -182,6 +190,7 @@ pub(crate) fn uninstall(agent: String, user: bool, force: bool) -> CliResult<()>
             uninstall_file_copy_agent(agent, &root)?
         }
         Agent::Codex | Agent::OpenCode => uninstall_agents_md_agent(agent, &root)?,
+        Agent::Pi => return pi::uninstall(&root),
     };
 
     println!();
@@ -196,6 +205,23 @@ pub(crate) fn uninstall(agent: String, user: bool, force: bool) -> CliResult<()>
             "ok: nothing to do (no Aristo skills installed for {}).",
             agent.slug()
         );
+    }
+    Ok(())
+}
+
+fn agents_for_scope(user: bool) -> impl Iterator<Item = Agent> {
+    ALL_AGENTS
+        .into_iter()
+        .filter(move |a| !user || *a != Agent::Pi)
+}
+
+fn validate_scope(agent: Option<&str>, user: bool) -> CliResult<()> {
+    if user && agent == Some("pi") {
+        return Err(CliError::Other {
+            message: "Pi is project-only; omit --user and run from the intended project root."
+                .into(),
+            exit_code: 2,
+        });
     }
     Ok(())
 }
@@ -319,7 +345,7 @@ fn file_copy_target(agent: Agent, root: &std::path::Path, skill: &Skill) -> Path
             .join(".antigravity")
             .join("skills")
             .join(format!("{}.md", skill.name)),
-        Agent::Codex | Agent::OpenCode => unreachable!("AGENTS.md agents take a different path"),
+        Agent::Codex | Agent::OpenCode | Agent::Pi => unreachable!("not a file-copy agent"),
     }
 }
 
@@ -349,7 +375,7 @@ fn print_install_tip(agent: Agent, user: bool) {
     let (dir, user_dir) = match agent {
         Agent::ClaudeCode => (".claude/", "~/.claude/skills/"),
         Agent::Cursor => (".cursor/", "~/.cursor/rules/"),
-        Agent::Codex | Agent::OpenCode => return,
+        Agent::Codex | Agent::OpenCode | Agent::Pi => return,
         Agent::Antigravity => (".antigravity/", "~/.antigravity/skills/"),
     };
     println!();
@@ -365,13 +391,15 @@ fn print_install_tip(agent: Agent, user: bool) {
 // post-command notice (`stale_skills_notice`), and `aristo status`.
 
 /// Per-(agent, scope) staleness summary.
-enum AuditState {
+pub(super) enum AuditState {
     /// No Aristo skills installed for this agent at this scope.
     NotInstalled,
     /// Installed and matching the running binary.
     UpToDate,
     /// At least one installed skill differs from the running binary.
     Stale { installed_version: Option<String> },
+    /// A managed set with file-specific issues, not necessarily a version change.
+    Changed(String),
 }
 
 /// A render-ready audit line for one installed (agent, scope). `NotInstalled`
@@ -387,6 +415,7 @@ pub(crate) struct AuditRow {
 /// Classify one agent's installed skills under `root`.
 fn audit_agent(agent: Agent, root: &Path) -> AuditState {
     let states: Vec<SkillState> = match agent {
+        Agent::Pi => return pi::audit(root),
         Agent::ClaudeCode | Agent::Cursor | Agent::Antigravity => skills::bundled()
             .iter()
             .map(|s| file_copy_state(&file_copy_target(agent, root, s), s))
@@ -426,9 +455,15 @@ pub(crate) fn audit_rows(project_root: Option<&Path>, user_root: Option<&Path>) 
     let mut rows = Vec::new();
     for (scope, maybe_root) in [("project", project_root), ("user", user_root)] {
         let Some(root) = maybe_root else { continue };
-        for agent in ALL_AGENTS {
+        for agent in agents_for_scope(scope == "user") {
             match audit_agent(agent, root) {
                 AuditState::NotInstalled => {}
+                AuditState::Changed(summary) => rows.push(AuditRow {
+                    agent_pretty: agent.pretty(),
+                    scope,
+                    summary,
+                    stale: true,
+                }),
                 AuditState::UpToDate => rows.push(AuditRow {
                     agent_pretty: agent.pretty(),
                     scope,
@@ -460,7 +495,14 @@ fn standard_audit() -> Vec<AuditRow> {
 /// One-line nudge for the post-command update notice. `None` when nothing
 /// installed is stale. Best-effort — any resolution failure just yields `None`.
 pub(crate) fn stale_skills_notice() -> Option<String> {
-    standard_audit().iter().any(|r| r.stale).then(|| {
+    let rows = standard_audit();
+    if rows
+        .iter()
+        .any(|r| r.stale && r.agent_pretty == Agent::Pi.pretty())
+    {
+        return Some("\nInstalled Aristo resources differ from this CLI. Run `aristo install-skills --check` for details.".into());
+    }
+    rows.iter().any(|r| r.stale).then(|| {
         "\nSome installed aristo skills were generated by an older aristo.\n\
          Refresh them with: aristo install-skills --update   \
          (run `aristo install-skills --check` for details)."
@@ -472,8 +514,18 @@ pub(crate) fn stale_skills_notice() -> Option<String> {
 /// Emits a SessionStart `additionalContext` JSON block telling the agent to
 /// offer a skill refresh when installed skills are stale; prints nothing
 /// when current. Always succeeds — a SessionStart hook must never error.
-fn run_session_start_hook() -> CliResult<()> {
-    if let Some(context) = stale_skills_hook_context() {
+fn run_session_start_hook(pi_only: bool) -> CliResult<()> {
+    let context = if pi_only {
+        std::env::current_dir()
+            .ok()
+            .and_then(|root| match pi::audit(&root) {
+                AuditState::Changed(detail) => Some(pi_hook_context(&detail)),
+                _ => None,
+            })
+    } else {
+        stale_skills_hook_context()
+    };
+    if let Some(context) = context {
         let json = serde_json::json!({
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
@@ -483,6 +535,14 @@ fn run_session_start_hook() -> CliResult<()> {
         println!("{json}");
     }
     Ok(())
+}
+
+fn pi_hook_context(detail: &str) -> String {
+    format!(
+        "Pi resources differ from this Aristo CLI ({detail}). Offer to refresh with \
+         `aristo install-skills --agent pi --update` after resolving conflicts. \
+         Review files before /reload. Nothing has been changed."
+    )
 }
 
 /// The agent-facing `additionalContext` message when installed skills are
@@ -497,6 +557,11 @@ fn stale_skills_hook_context() -> Option<String> {
 /// acts" design — instructs the agent to surface it to the user and offer to
 /// run the refresh, rather than rewriting anything itself.
 fn build_hook_context(stale: &[AuditRow]) -> String {
+    if let [row] = stale {
+        if row.agent_pretty == Agent::Pi.pretty() {
+            return pi_hook_context(&row.summary);
+        }
+    }
     let current = env!("CARGO_PKG_VERSION");
     let mut list = String::new();
     for r in stale {
@@ -566,7 +631,11 @@ fn run_check(agent: Option<String>, user: bool) -> CliResult<()> {
     } else {
         let plural = if stale == 1 { "" } else { "s" };
         println!("{stale} installed skill set{plural} out of date. Re-pin with:");
-        println!("  aristo install-skills --update");
+        if agent.as_deref() == Some(Agent::Pi.slug()) {
+            println!("  aristo install-skills --agent pi --update");
+        } else {
+            println!("  aristo install-skills --update");
+        }
         Err(CliError::Silent { exit_code: 1 })
     }
 }
@@ -588,6 +657,7 @@ fn repin_agent(agent: &str, user: bool) -> CliResult<()> {
             install_file_copy_agent(agent, &root)?
         }
         Agent::Codex | Agent::OpenCode => install_agents_md_agent(agent, &root)?,
+        Agent::Pi => return pi::install(&root),
     }
     println!();
     println!(
@@ -641,7 +711,7 @@ fn update_all_installed(user_only: bool) -> CliResult<()> {
 fn update_scopes(scopes: &[(bool, PathBuf)]) -> CliResult<usize> {
     let mut healed = 0usize;
     for (user, root) in scopes {
-        for agent in ALL_AGENTS {
+        for agent in agents_for_scope(*user) {
             if matches!(audit_agent(agent, root), AuditState::NotInstalled) {
                 continue;
             }
@@ -653,6 +723,7 @@ fn update_scopes(scopes: &[(bool, PathBuf)]) -> CliResult<usize> {
                     install_file_copy_agent(agent, root)?
                 }
                 Agent::Codex | Agent::OpenCode => install_agents_md_agent(agent, root)?,
+                Agent::Pi => pi::install(root)?,
             }
         }
     }
