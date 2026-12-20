@@ -25,6 +25,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: a mixed selection with an unavailable runner fails before migration, enqueue or server dispatch.
 - cli: a waiting submit or apply sees intervening edits. Queue status and pop do not require an index walk.
 - cli: concurrent dispatch and pop leave one worker per id. A broad rerun does not take a current task away from its worker.
+- cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
 
 ## [0.8.4] — 2026-10-19
 

@@ -223,6 +223,99 @@ fn concurrent_redispatch_and_pop_leave_one_worker_per_id() {
 }
 
 #[test]
+fn rejected_submission_recovers_without_duplicate_claims() {
+    let p = Project::new();
+    let task = p.dispatch();
+    p.run(&["verify", "--filter", "id=zero"]).success();
+    p.assert_queue(0, 1);
+    // The skill retries in place, so a rejection must not silently offer
+    // the task to a second worker. Only an explicit single-id rerun reclaims.
+    for invalid in ["{", "{}"] {
+        p.run(&[
+            "verify",
+            "--submit-verdict",
+            "--id",
+            "zero",
+            "--json",
+            invalid,
+        ])
+        .code(2)
+        .stderr(contains("aristo verify --rerun --filter id=zero"));
+        p.run(&["verify", "--rerun"]).success();
+        p.assert_queue(0, 1);
+        p.run(&["verify", "--rerun", "--filter", "id=zero"])
+            .success()
+            .stderr(contains("reclaimed"));
+        p.assert_queue(1, 0);
+        assert_eq!(p.pop(), task);
+    }
+    let mut bad = task.clone();
+    bad["body_hash"] = bad["text_hash"].clone();
+    p.submit(&bad)
+        .code(1)
+        .stderr(contains("aristo verify --rerun --filter id=zero"));
+    p.assert_queue(0, 1);
+    p.run(&["verify", "--rerun", "--filter", "id=zero"])
+        .success();
+    p.assert_queue(1, 0);
+    p.run(&["verify"]).success();
+    p.submit(&p.pop()).success();
+    p.assert_queue(0, 0);
+}
+
+#[test]
+fn stale_worker_cannot_displace_a_newer_claim() {
+    let p = Project::new();
+    let old = p.dispatch();
+    p.source(&SOURCE.replace("Returns zero", "Always returns zero"));
+    p.submit(&old).code(1);
+    let current = p.dispatch();
+    assert_ne!(current["text_hash"], old["text_hash"]);
+    p.submit(&old).code(1);
+    p.assert_queue(0, 1);
+    p.submit(&current).success();
+}
+
+#[test]
+fn out_of_band_submission_completes_a_pending_task() {
+    let p = Project::new();
+    let task = p.dispatch();
+    p.submit(&task).success();
+    p.run(&["verify", "--rerun"]).success();
+    p.submit(&task).success();
+    p.assert_queue(0, 0);
+}
+
+#[test]
+fn deleted_claim_rejects_submission_and_retires_the_obsolete_task() {
+    let p = Project::new();
+    let task = p.dispatch();
+    fs::remove_file(p.path().join("zero.c")).unwrap();
+    p.submit(&task)
+        .code(2)
+        .stderr(contains("zero"))
+        .stderr(contains("no such annotation"));
+    assert!(!p.path().join(PROOF).exists());
+    p.assert_queue(0, 0);
+}
+
+#[test]
+fn copying_new_hashes_into_an_old_claim_cannot_bypass_revalidation() {
+    let p = Project::new();
+    let _old = p.dispatch();
+    let edited = SOURCE.replace("Returns zero", "Always returns zero");
+    p.source(&edited);
+    let reference = Project::new();
+    reference.source(&edited);
+    let new_hashes = reference.dispatch();
+    p.submit(&new_hashes)
+        .code(1)
+        .stderr(contains("source changed since task was popped"))
+        .stderr(contains("aristo verify --filter id=zero"));
+    assert!(!p.path().join(PROOF).exists());
+}
+
+#[test]
 fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue() {
     for submit in [true, false] {
         let p = Project::new();

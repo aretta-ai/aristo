@@ -77,23 +77,48 @@ pub(crate) fn run_submit_verdict(
         message: format!("--id {id_str:?}: {e}"),
         exit_code: 2,
     })?;
+    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
     if !index.entries.contains_key(&id) {
+        queue::submit_done(&qdir, &id)?;
         return Err(CliError::Other {
             message: format!(
-                "--id {id_str}: no such annotation in current index (run `aristo stamp` if you just added it)"
+                "--id {id_str}: no such annotation in current source; check the id with `aristo list`"
             ),
             exit_code: 2,
         });
     }
     let mut pf: ProofFile = serde_json::from_str(json_str).map_err(|e| CliError::Other {
-        message: format!("--json: parse error: {e}"),
+        message: format!(
+            "{id}: --json: parse error: {e}; {}",
+            pending::reclaim_hint(&id)
+        ),
         exit_code: 2,
     })?;
 
     let report = validate(&id, &pf, index, &ws.root);
     if !report.is_empty() {
-        eprintln!("error: {}", report.render());
+        eprintln!("error: {id}: {}", report.render());
+        if qdir.claimed_path(&id).is_file() {
+            eprintln!("  • {id}: {}", pending::reclaim_hint(&id));
+        }
         return Err(CliError::Silent { exit_code: 1 });
+    }
+
+    // A worker cannot patch up an obsolete claim by copying newer hashes.
+    if qdir.claimed_path(&id).is_file()
+        && !pending::claim_matches(
+            &qdir,
+            &id,
+            &pf.verdict.produced_at_text_hash,
+            &pf.verdict.produced_at_body_hash,
+        )?
+    {
+        return Err(CliError::Other {
+            message: format!(
+                "{id}: source changed since task was popped; re-run `aristo verify --filter id={id}`"
+            ),
+            exit_code: 1,
+        });
     }
 
     // Validator passed → stamp computed ground hashes (intent/assume id
@@ -113,11 +138,12 @@ pub(crate) fn run_submit_verdict(
         exit_code: 1,
     })?;
     let h = body_hash(&written);
-    // Clear the queue entry now that the artifact has landed. Idempotent —
-    // submit-done is a no-op if the entry isn't in claimed/ (e.g., submitted
-    // out-of-band by --apply-verdicts replay, or never popped from the queue).
-    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
+    // An out-of-band submission can complete a task that was never popped.
     queue::submit_done(&qdir, &id)?;
+    let pending_path = qdir.pending_path(&id);
+    if pending_path.is_file() {
+        std::fs::remove_file(pending_path)?;
+    }
     println!("accepted: {h}");
     Ok(())
 }
