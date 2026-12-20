@@ -363,6 +363,7 @@ fn emit_agent_list() {
     println!("  • codex         — AGENTS.md section injection");
     println!("  • opencode      — AGENTS.md section injection (shares block with codex)");
     println!("  • antigravity   — file copy to .antigravity/skills/<skill>.md (format TBD)");
+    println!("  • pi            — project-only skills in .pi/skills/ + .pi/extensions/aristo.ts");
     println!();
     println!("Default install scope: project-level. Pass --user to install at user level");
     println!("(skills available across all projects on this machine).");

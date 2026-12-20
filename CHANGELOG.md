@@ -132,6 +132,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: extension tests cover cancellation, missing binaries and keeping diagnostic output out of agent context.
 - cli: Pi upgrades check ownership and payload hashes before touching files. Edits survive upgrades and uninstall.
 - cli: `aristo install-skills --agent pi` installs nine project skills and one extension. Check, update and uninstall stay in the project.
+- cli: `install-skills --list-agents` lists Pi’s project-only paths. Help explains the restrictions on user scope and forced removal.
 
 ## [0.8.4] — 2026-10-19
 
