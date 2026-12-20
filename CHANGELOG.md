@@ -23,6 +23,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: reruns leave the previous proof available to audit. A successful submission backs it up before replacement.
 - cli: applying an existing proof no longer consumes pending or claimed work for the same id.
 - cli: a mixed selection with an unavailable runner fails before migration, enqueue or server dispatch.
+- cli: a waiting submit or apply sees intervening edits. Queue status and pop do not require an index walk.
 
 ## [0.8.4] — 2026-10-19
 

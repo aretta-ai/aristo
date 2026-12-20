@@ -195,3 +195,38 @@ int one(void) {{ return 1; }}
         assert_eq!(fs::read(p.path().join(PROOF)).unwrap(), prior);
     }
 }
+
+#[test]
+fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue() {
+    for submit in [true, false] {
+        let p = Project::new();
+        let task = p.dispatch();
+        if !submit {
+            p.submit(&task).success();
+        }
+        let lock = p.path().join(".aristo/verify-queue/queue.lock");
+        fs::write(&lock, "").unwrap();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                if submit {
+                    p.submit(&task)
+                } else {
+                    p.run(&["verify", "--apply-verdicts"])
+                }
+            });
+            // Simulate contention. Even a writer that starts late must reject
+            // the changed source; the edit happens before the lock is free.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            p.source(&SOURCE.replace("Returns zero", "Always returns zero"));
+            fs::remove_file(lock).unwrap();
+            writer
+                .join()
+                .unwrap()
+                .code(1)
+                .stderr(contains("produced_at_text_hash"));
+        });
+        if submit {
+            assert!(!p.path().join(PROOF).exists());
+        }
+    }
+}

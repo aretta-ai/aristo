@@ -84,6 +84,38 @@ pub(crate) fn run(
         return run_audit(&ws, strict);
     }
 
+    // Queue-only operations need neither a source walk nor an active-session guard.
+    if queue_status {
+        return run_queue_status(&ws);
+    }
+    if pop_next {
+        return run_pop_next(&ws);
+    }
+
+    aristo::intent_stmt!(
+        "Proof writers take their source snapshot only after acquiring the \
+         queue lock. A waiting submit or apply must see intervening edits.",
+        verify = "test",
+        id = "proof_writers_read_source_after_waiting"
+    );
+    if submit_verdict || apply_verdicts {
+        let command = if submit_verdict {
+            "aristo verify --submit-verdict"
+        } else {
+            "aristo verify --apply-verdicts"
+        };
+        crate::session::guard::ensure_no_active_session(&ws, command)?;
+        let qdir = pipeline::queue::QueueDir::for_pipeline(&ws, pending::PIPELINE_NAME);
+        let _lock = pending::QueueLock::acquire(&qdir)?;
+        let index = load_index(&ws)?;
+        if apply_verdicts {
+            return apply::run_apply_verdicts(&ws, &index, rewrite_hashes);
+        }
+        let id_str = id.expect("--id is required with --submit-verdict (enforced by clap)");
+        let json_str = json.expect("--json is required with --submit-verdict (enforced by clap)");
+        return submit::run_submit_verdict(&ws, &index, &id_str, &json_str);
+    }
+
     let index = load_index(&ws)?;
 
     // Phase 16 (c): `--accept <canon-id> --because <reason>` records a
@@ -95,31 +127,6 @@ pub(crate) fn run(
         let reason =
             because.expect("--because is required with --accept (enforced by clap `requires`)");
         return waiver::run_accept(&ws, &index, &canon_id, &reason, tracking.as_deref());
-    }
-
-    // Reads (pop_next, queue_status) bypass the session guard;
-    // workers must keep functioning so an open critique-review
-    // doesn't strand an in-flight verify dispatch. Writes block.
-    if pop_next {
-        return run_pop_next(&ws);
-    }
-    if queue_status {
-        return run_queue_status(&ws);
-    }
-
-    if submit_verdict {
-        crate::session::guard::ensure_no_active_session(&ws, "aristo verify --submit-verdict")?;
-        // clap's `requires = ...` ensures id/json are Some here; the
-        // .expect() documents the invariant rather than introducing a
-        // user-facing error mode that can't actually trigger.
-        let id_str = id.expect("--id is required with --submit-verdict (enforced by clap)");
-        let json_str = json.expect("--json is required with --submit-verdict (enforced by clap)");
-        return submit::run_submit_verdict(&ws, &index, &id_str, &json_str);
-    }
-
-    if apply_verdicts {
-        crate::session::guard::ensure_no_active_session(&ws, "aristo verify --apply-verdicts")?;
-        return apply::run_apply_verdicts(&ws, &index, rewrite_hashes);
     }
 
     // The dispatch path (enqueuing new work for workers) is also a
@@ -381,6 +388,10 @@ fn orphan_proof_ids(ws: &Workspace, index: &IndexFile) -> Vec<String> {
 
 fn run_pop_next(ws: &Workspace) -> CliResult<()> {
     let qdir = pipeline::queue::QueueDir::for_pipeline(ws, pending::PIPELINE_NAME);
+    if !qdir.pending_dir().is_dir() {
+        return Ok(());
+    }
+    let _lock = pending::QueueLock::acquire(&qdir)?;
     match pipeline::queue::pop_next(&qdir)? {
         Some(task) => {
             // stdout: the task body verbatim. Workers parse this as TOML
