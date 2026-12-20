@@ -582,6 +582,90 @@ fn decorators_do_not_change_the_parse_boundary_of_a_valid_declare_class() {
 }
 
 #[test]
+fn modern_type_syntax_preserves_proof_boundaries() {
+    let src = concat!(
+        "// @aristo intent(\"loader\")\r\n",
+        "export type Ω<T> = import(\"bun\").Y<T>; // unrelated\r\n",
+        "// @aristo assume(\"interface\")\r\n",
+        "interface Co<out T> { get(): T }\r\n",
+        "function f() {\r\n",
+        "    // @aristo intent(\"statement\")\r\n",
+        "    type X = import(\"a\").Y<number>; // trailing\r\n",
+        "}\r\n",
+        "// @aristo assume(site = \"Ω\", \"explicit\")\r\n",
+    );
+    let anns = extract(src);
+    assert_eq!(anns.len(), 4);
+    check(&anns[0], "type Ω", Type, "import(\"bun\").Y<T>");
+    check(&anns[1], "interface Co", Type, "{ get(): T }");
+    check(
+        &anns[2],
+        "fn f",
+        Statement,
+        "type X = import(\"a\").Y<number>;",
+    );
+    check(&anns[3], "type Ω", Type, "import(\"bun\").Y<T>");
+    assert_eq!(anns[3].line, 9);
+}
+
+#[test]
+fn modern_syntax_cannot_hide_a_real_syntax_error() {
+    rejects(
+        "// @aristo intent(\"bad\")\ntype X = import(\"bun\").Y<T> | ;",
+        1,
+    );
+}
+
+#[test]
+fn computed_keys_keep_brackets_and_internal_trivia_in_resolved_sites() {
+    let anns = extract(
+        r#"// @aristo intent("import")
+type X = import("bun").Y<string>;
+class Example {
+    // @aristo intent("field")
+    [key] = 42 /* outside */ ;
+    // @aristo intent("method")
+    static [ /* keep */ Symbol.iterator ]() {
+        // @aristo intent("statement")
+        return this;
+    }
+}
+const api = {
+    // @aristo intent("arrow")
+    ["string"]: () => 1,
+};
+"#,
+    );
+    check(&anns[1], "field Example.[key]", Field, "[key] = 42");
+    assert_eq!(anns[2].site, "fn Example.[ /* keep */ Symbol.iterator ]");
+    check(&anns[3], &anns[2].site, Statement, "return this;");
+    check(&anns[4], "fn api.[\"string\"]", Function, "1");
+}
+
+#[test]
+fn class_expressions_and_auto_accessors_retain_the_owner_in_modern_typescript() {
+    let anns = extract(
+        r#"// @aristo intent("import")
+type X = import("bun").Y<string>;
+function factory() {
+    return class Cache {
+        // @aristo intent("auto")
+        accessor entry: X;
+        // @aristo intent("method")
+        clear() {
+            // @aristo intent("body")
+            return this.entry;
+        }
+    }
+}
+"#,
+    );
+    check(&anns[1], "field Cache.entry", Field, "accessor entry: X");
+    assert_eq!(anns[2].site, "fn Cache.clear");
+    check(&anns[3], "fn Cache.clear", Statement, "return this.entry;");
+}
+
+#[test]
 fn fallback_refuses_excessive_syntax_nesting_before_recursive_parse() {
     let source = format!(
         "// @aristo intent(\"x\")\ntype X = import(\"bun\").Y<T>;\nconst n = {}1{};",
@@ -699,6 +783,7 @@ fn byte_order_marks_are_whitespace_even_inside_computed_keys() {
         "[\u{feff}键\u{feff}] = 1",
     );
 }
+
 #[test]
 fn malformed_flat_type_arguments_cannot_exhaust_the_fallback_stack() {
     let src = format!("// @aristo intent(\"x\")\ntype X = {}T;", "A<".repeat(256));
@@ -707,9 +792,35 @@ fn malformed_flat_type_arguments_cannot_exhaust_the_fallback_stack() {
 }
 
 #[test]
-fn continuation_line_accepts_javascript_whitespace() {
-    let anns = extract("// @aristo intent(\"x\",\n\u{feff}// verify = \"test\")\nfunction f() {}");
-    check(&anns[0], "fn f", Function, "{}");
+fn forced_retry_skips_nested_template_decoys_and_preserves_the_prefix() {
+    let src = concat!(
+        "// @aristo intent(\"first\")\r\n",
+        "function π() { return '🦀'; }\r\n",
+        "const value = `${(() => {\r\n// @aristo intent(\"fake\")\r\nreturn 1; })()}`;\r\n",
+        "// @aristo intent(\"second\",\r\n// verify = \"test\")\r\n",
+        "type Résultat = import(\"mod\").Y<π>;\r\n",
+    );
+    let anns = extract(src);
+    assert_eq!(anns.len(), 2);
+    check(&anns[0], "fn π", Function, "{ return '🦀'; }");
+    check(&anns[1], "type Résultat", Type, "import(\"mod\").Y<π>");
+    assert_eq!(anns[1].line, 6);
+}
+
+#[test]
+fn forced_retry_fails_closed_on_detached_or_malformed_later_directives() {
+    for tail in [
+        "// @aristo intent(\"missing\")\n\nfunction f() {}",
+        "// @aristo intent(\"missing\")\n@dec\n\nclass C {}",
+        "// @aristo intent(\"bad\", nope = 1)\nfunction f() {}",
+        "// @aristo intent(site = \"bad\", \"unknown\")",
+        "// @aristo intent(\"unclosed\"\n// )oops",
+    ] {
+        rejects(
+            &format!("// @aristo intent(\"a\")\ntype X = import('x').Y<T>;\n{tail}"),
+            3,
+        );
+    }
 }
 
 #[test]
@@ -731,59 +842,29 @@ fn fallback_gate_needs_a_broken_target_and_the_original_directive() {
     assert_eq!(anns.bodies, ["import('pkg').Y<T>"]);
 }
 
-fn forced(source: &str) -> Vec<ExtractedAnnotation> {
-    let (_, tree) = parse_source(source, TsDialect::TypeScript).unwrap();
-    oxc_fallback::resolve(tree.root_node(), source, TsDialect::TypeScript)
-        .unwrap()
-        .unwrap()
-        .rows
+#[test]
+fn validated_tsx_retry_does_not_promote_jsx_text_to_a_directive() {
+    let src = concat!(
+        "// @aristo intent(\"element\")\n",
+        "const View = () => <h1>A & B\n",
+        "// @aristo intent(\"fake\")\n",
+        "</h1>;\n",
+        "// @aristo intent(\"genuine\")\n",
+        "type X = import('pkg').Y<number>;",
+    );
+    let anns = extract_from_ts_source(src, TsDialect::Tsx).unwrap();
+    assert_eq!(anns.len(), 2);
+    check(
+        &anns[0],
+        "fn View",
+        Function,
+        "<h1>A & B\n// @aristo intent(\"fake\")\n</h1>",
+    );
+    assert_eq!(anns[1].line, 5);
 }
 
 #[test]
-fn computed_keys_keep_brackets_and_internal_trivia_in_resolved_sites() {
-    let anns = forced(
-        r#"// @aristo intent("import")
-type X = import("bun").Y<string>;
-class Example {
-    // @aristo intent("field")
-    [key] = 42 /* outside */ ;
-    // @aristo intent("method")
-    static [ /* keep */ Symbol.iterator ]() {
-        // @aristo intent("statement")
-        return this;
-    }
-}
-const api = {
-    // @aristo intent("arrow")
-    ["string"]: () => 1,
-};
-"#,
-    );
-    check(&anns[1], "field Example.[key]", Field, "[key] = 42");
-    assert_eq!(anns[2].site, "fn Example.[ /* keep */ Symbol.iterator ]");
-    check(&anns[3], &anns[2].site, Statement, "return this;");
-    check(&anns[4], "fn api.[\"string\"]", Function, "1");
-}
-
-#[test]
-fn class_expressions_and_auto_accessors_retain_the_owner_in_modern_typescript() {
-    let anns = forced(
-        r#"// @aristo intent("import")
-type X = import("bun").Y<string>;
-function factory() {
-    return class Cache {
-        // @aristo intent("auto")
-        accessor entry: X;
-        // @aristo intent("method")
-        clear() {
-            // @aristo intent("body")
-            return this.entry;
-        }
-    }
-}
-"#,
-    );
-    check(&anns[1], "field Cache.entry", Field, "accessor entry: X");
-    assert_eq!(anns[2].site, "fn Cache.clear");
-    check(&anns[3], "fn Cache.clear", Statement, "return this.entry;");
+fn continuation_line_accepts_javascript_whitespace() {
+    let anns = extract("// @aristo intent(\"x\",\n\u{feff}// verify = \"test\")\nfunction f() {}");
+    check(&anns[0], "fn f", Function, "{}");
 }

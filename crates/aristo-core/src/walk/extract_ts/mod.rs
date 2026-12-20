@@ -11,11 +11,12 @@
 //!
 //! The parse tree supplies both the comment stream and exact target byte
 //! ranges. Ordinary attachment needs only the comment's immediate context;
-//! the primary path indexes names only for explicit selectors.
+//! the primary path indexes names only for explicit selectors. For a
+//! rejected target overlapping a syntax error, an independent Oxc parse
+//! may supply the entire result, but only if it reports no diagnostics.
 
 mod directive;
 mod names;
-#[cfg(test)]
 mod oxc_fallback;
 mod statements;
 mod targets;
@@ -70,7 +71,10 @@ pub fn extract_from_ts_source(
     }
     let (mut parser, tree) = parse_source(source, dialect)?;
     let root = tree.root_node();
-    primary(root, source, &mut parser, |_, _| None).map(|found| found.rows)
+    primary(root, source, &mut parser, |failed, line| {
+        oxc_fallback::extract(root, failed, source, dialect, line)
+    })
+    .map(|found| found.rows)
 }
 
 fn parse_source(
