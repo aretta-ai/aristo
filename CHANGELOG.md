@@ -13,6 +13,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
 - cli: Aristo refuses to atomically write a file whose name ends in `.tmp`, so a target can never alias one of its staging files on case-insensitive or Windows file systems.
 - cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
+- cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
 
 ## [0.8.4] — 2026-10-19
