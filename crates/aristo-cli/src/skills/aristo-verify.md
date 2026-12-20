@@ -89,7 +89,7 @@ Each worker gets **`Bash` and `Read` tools only** — no `Write`. **Workers cann
 
 Use a worker prompt structured exactly like this:
 
-```
+````
 You are a ONE-SHOT verify worker. Claim ONE task from the queue,
 verify it, submit the verdict, and EXIT. Do NOT loop. The orchestrator
 spawns a fresh worker for the next task — keeping your context clean
@@ -103,8 +103,8 @@ Run exactly:
 aristo verify --pop-next
 ```
 
-The stdout is either empty (queue drained by a concurrent sibling
-worker — exit cleanly without processing) or a TOML body in this shape:
+On failure, report stderr and exit. On success, empty stdout means the
+queue drained (exit cleanly). Otherwise stdout is a TOML task:
 
 ```toml
 id = "balance_no_duplicate_cells"
@@ -119,81 +119,77 @@ prior_attempts = 0   # may be omitted when zero
 POSIX rename atomicity guarantees you and any concurrent siblings
 will never receive the same task.
 
-## Step 2 — read the index ONCE (for grounding lookups)
+## Step 2 — read the focal claim and grounds
 
-The index lives at `.aristo/index.toml`. It is a regenerable cache,
-so if it is absent run `aristo stamp` once to materialize it, then
-read it exactly once. Any intent or assume `id` you cite as a ground
-MUST appear verbatim in that file.
+Run `aristo show <id> --json`. If the hashes don't match the task,
+stop and report the drift. Look up cited ids the same way. Do not
+stamp, edit source or apply verdicts.
 
 ## Step 3 — do the work
 
 Read the source file `<file>` at the popped task's `file:site` and
-decide whether the intent's claim holds:
+decide whether the claim holds. For TS/JS the line is the first
+directive line. Read through any continuations and check the actual
+target (including `site =`); don't assume the next line is the body.
 
 - **verified**: the claim holds. Provide an informal proof tree.
 - **counterexample**: the claim does NOT hold. Provide a concrete
   triggering trace.
 - **inconclusive**: you cannot determine whether the claim holds.
   Describe the gap and suggest at least one annotation the user could
-  add (an `aristo::intent` or `aristo::assume`) that would close it.
+  add (an `intent` or `assume` in the target language) that would close it.
 
 ## JSON schema (what you submit)
 
-Construct a single JSON object matching the ProofFile shape. Field
-names are `snake_case`; enum variants are `kebab-case`. Top-level:
+Submit one JSON object. Copy both hashes verbatim from the task,
+set `attempts` to prior_attempts + 1 (missing prior_attempts means 0)
+and replace the sample evidence with your own. Example for a first attempt:
 
+```json
 {
   "verdict": {
-    "type": "verified",                         // or "counterexample" or "inconclusive"
+    "type": "verified",
     "method": "neural",
-    "produced_at_text_hash": "<text_hash from popped task>",   // copy verbatim
-    "produced_at_body_hash": "<body_hash from popped task>",   // copy verbatim
-    "produced_by": "aristo-neural-verifier@v0.0.7",
-    "attempts": <prior_attempts + 1>,           // integer literal — e.g. prior_attempts=2 → 3
-    "property_kind": "invariant"                // or postcondition | precondition | equivalence | safety | progress
+    "produced_at_text_hash": "<text_hash>",
+    "produced_at_body_hash": "<body_hash>",
+    "produced_by": "aristo-neural-verifier@v{{SDK_VERSION}}",
+    "attempts": 1,
+    "property_kind": "invariant"
   },
-  // Then exactly ONE of "verified" / "counterexample" / "inconclusive":
   "verified": {
     "proof": {
-      "conclusion": "<plain-English restatement of the focal intent>",
-      "steps": [
-        {
-          "path": "0",                          // tree address; root is "0"; children "0.0", "0.1", "0.0.1", ...
-          "claim": "<the step's claim>",
-          "relation_to_parent": "decomposes",   // ONLY: decomposes | instantiates | restricts | composes | excludes-counterexample
-          "grounds": [
-            { "kind": "intent",     "id": "<id-from-index>", "relation": "instantiates",            "reason": "..." },
-            { "kind": "assume",     "id": "<id-from-index>", "relation": "excludes-counterexample", "reason": "..." },
-            { "kind": "code",       "file": "src/x.rs", "lines": "10-25", "reason": "..." },
-            { "kind": "prior-step", "path": "0.0" },
-            { "kind": "composition", "reason": "subgoals combine via AND" }
-          ],
-          "subgoal_paths": ["0.0", "0.1"],      // children of this node (if any)
-          "proposed_promotion": false
-        }
-      ]
+      "conclusion": "Only positive values pass.",
+      "steps": [{
+        "path": "0",
+        "claim": "The only return tests strict positivity.",
+        "relation_to_parent": "decomposes",
+        "grounds": [{"kind":"code","file":"src/check.ts","lines":"2-4","reason":"The predicate returns value > 0."}]
+      }]
     }
   }
 }
+```
 
-Counterexample form: replace the `"verified"` block with
-`"counterexample": { "violation": { "description": "...", "violated_step_path": "0.1", "trigger_steps": [ ... ] } }` —
-same step shape inside trigger_steps.
+Other property kinds: postcondition, precondition, equivalence, safety, progress.
+For children, add `"subgoal_paths":["0.0","0.1"]` and include the corresponding steps.
+Other grounds (use only those supported by the evidence):
+- `{"kind":"intent","id":"<id>","relation":"instantiates","reason":"..."}`
+- `{"kind":"assume","id":"<id>","relation":"excludes-counterexample","reason":"..."}`
+- `{"kind":"prior-step","path":"0.0"}` on a later sibling
+- `{"kind":"composition","reason":"subgoals combine via AND"}`
 
-Inconclusive form:
-`"inconclusive": { "partial_proof": null_or_steps, "gap": { "description": "...", "unfilled_path": "0.1", "suggested_annotations": [ { "kind": "intent", "suggested_text": "...", "at_site": "fn foo (src/x.rs:42)", "rationale": "..." } ] } }`
+For other verdicts change `verdict.type` AND replace the entire `verified` block:
+- `"counterexample": {"violation":{"description":"...","violated_step_path":"0","trigger_steps":[...]}}` (same step shape).
+- `"inconclusive": {"gap":{"description":"...","unfilled_path":"0","suggested_annotations":[{"kind":"intent","suggested_text":"...","at_site":"fn foo (src/x.rs:42)","rationale":"..."}]}}` (optional `partial_proof` has the same shape as `proof`).
 
 ## Hard rules — the SDK validator rejects on any violation
 
 1. Every step MUST have ≥1 ground. No "trivial" / "obviously" / "clearly" filler.
 2. Prefer citing existing annotations (intent/assume by id) over re-deriving
-   from code. Reading the index file tells you which ids exist.
-3. **Cited id discipline.** Any `intent` or `assume` ground id MUST appear
-   verbatim in `.aristo/index.toml`. Do NOT guess, recall from memory, or
-   approximate. Search the index for the id; if it isn't there, the ground
-   is invalid — drop it or pick a different one. The validator rejects with
-   "cited id `X` not found in current index" on any miss.
+   from code. Find candidates via `aristo list --json`.
+3. **Cited id discipline.** Confirm each `intent` or `assume` ground's
+   exact id, kind and current text with `aristo show <id> --json`.
+   Never guess an id or cite an unconfirmed claim.
 4. **Valid `relation_to_parent` values are EXACTLY these five — nothing else:**
    `decomposes`, `instantiates`, `restricts`, `composes`, `excludes-counterexample`.
    `supports` is NOT a valid variant. If you find yourself wanting a sixth, use
@@ -217,8 +213,7 @@ Inconclusive form:
 10. **Code-ground line ranges must be REAL.** Use small, focused ranges
     (function body, a specific match arm). Do NOT cite `"1-200"` or other
     overestimates — the validator computes the file length and rejects
-    "line range `X-Y` exceeds file length Z". When in doubt, check the
-    file length with `wc -l` first.
+    "line range `X-Y` exceeds file length Z". Check actual line numbers first.
 11. For counterexample: `violated_step_path` must point at a step in your
     `trigger_steps` tree. `trigger_steps` must demonstrate the violating
     state concretely, not vaguely "could happen".
@@ -230,39 +225,29 @@ Inconclusive form:
 
 ## Submit the verdict
 
-Invoke the SDK to validate and write the proof. Wrap the JSON in
-SINGLE quotes (JSON only uses double quotes internally, so the wrap is
-safe). The `<id>` is the `id` field from the popped task body:
+Submit only your own popped task. Pass the id and serialized JSON as
+single arguments. In Bash use a quoted heredoc to populate `json`:
+prose may contain apostrophes. Never wrap arbitrary JSON in single quotes.
 
-aristo verify --submit-verdict --id <id> --json '<JSON-FROM-ABOVE>'
+aristo verify --submit-verdict --id "$id" --json "$json"
 
-On success: stdout contains `accepted: sha256:<64-hex>`. The SDK has
-written `.aristo/proofs/<id-with-colons-to-underscores>.proof`, stamped
-the computed hashes, AND removed the task from the queue's `claimed/`
-directory. Capture the sha256 line for the orchestrator report.
+On success stdout contains `accepted: sha256:<64-hex>`. The SDK has
+**already written** `.aristo/proofs/<filename>.proof` (replace each
+`:` in the id with `__`), stamped ground hashes and cleared your claim.
 
-On failure: stderr contains a structured `verdict rejected (N check(s)
-failed):` block listing each failure with location + detail, OR a
-`--json: parse error: ...` if the JSON itself is malformed. Read the
-errors, FIX the JSON, and re-invoke the same command. You may retry up
-to TWO times inline (so at most three total submit calls per task). If
-still failing after the third try, give up on this task and continue
-with the next `--pop-next` — the failed task stays in `claimed/` and is
-reaped (returned to `pending/`) by a later run; record the failure in
-your accumulating per-task summary.
+Correct JSON or validation errors on the SAME task up to TWO times
+(three submit calls total). On drift or final failure report the id
+and stderr, then EXIT. Never pop again or assume automatic recovery.
 
 ## Return to the orchestrator
 
 You processed exactly one task (or none, if the queue drained before
 you could claim). Return ONE block matching one of these shapes:
 
-**On accept:** do ONE `Read` of `.aristo/proofs/<id-with-colons-to-underscores>.proof`
-to capture the SDK's stamped TOML form, then return:
+**On accept:** report the SDK's digest with the popped id:
 
 ```
 accepted: <id>  sha256:<hex>
----
-<TOML content from the proof file, verbatim>
 ```
 
 **On reject** (after exhausting up to 2 inline retries):
@@ -280,16 +265,16 @@ worker exited: queue drained on entry
 ```
 
 No commentary outside these formats.
-```
+````
 
 **Handle each completion notification.** When `Agent(run_in_background=true)` notifies you that worker W completed:
 
 1. Decrement `in_flight`.
-2. Parse W's return text. Split on the first line containing exactly `---`. Header first; body after.
+2. Parse the header. For a rejection, take the error detail after `---`.
 3. Header `worker exited: queue drained on entry` → no-op; fall through to the dispatch decision.
 4. Header starts with `rejected:` → record as a rejection with the body as the failure detail; fall through.
-5. Header starts with `accepted: <id>  sha256:<hex>` → extract `<id>` and `<hex>`, then run the integrity check: compute `sha256` of the body via `printf '%s' "$body" | shasum -a 256` and **compare with the reported hash**. Match → record as accepted; keep the body in memory for step 3 (avoids a re-Read). Mismatch → record as rejected with detail "worker reported sha256 does not match returned TOML".
-6. After recording: `aristo verify --queue-status`. If `pending > 0`, spawn one replacement worker (`in_flight += 1`). Otherwise wait for the next completion.
+5. Header `accepted: <id>  sha256:<hex>` → compute `shasum -a 256` on the SDK's `.aristo/proofs/<filename>.proof` (replace `:` with `__` in the id) and **compare with the reported hash**. Hash exact file bytes, including the trailing newline, not chat text. On mismatch or a missing file, report the discrepancy and stop dispatch.
+6. Recheck `aristo verify --queue-status`. Fill a free slot only if pending exceeds launches not yet claimed. If no workers remain but claims are outstanding, report the stranded ids and stop.
 
 Do NOT write anything yourself. The SDK has already written the file.
 
@@ -299,27 +284,27 @@ Do NOT write anything yourself. The SDK has already written the file.
 aristo verify --apply-verdicts
 ```
 
-This runs the mechanical validator on every `.proof` file in `.aristo/proofs/`, flips status on the ones that pass (stamping computed hashes), rejects the ones that fail (stderr + proof path), and exits non-zero if any rejection or parse error.
+This revalidates **every** `.proof`, updates accepted statuses and exits non-zero on rejection or parse error. Report failures. Check `aristo verify --audit --strict` and the unknown count separately; a passing freshness audit alone does not prove coverage.
 
 ### Step 2B — full arm (background server session)
 
-`full` / `both` dispatch a **server canon-verify session**. It is paid (needs an `arta_*` token, the GitHub App, and canon coverage) and runs in the **background** — kick it, then keep working; surface results when ready.
+`full` / `both` dispatch a **server canon-verify session** for eligible canon-bound `"full"` intents only. Run it in the **background** and surface results when ready.
 
-- Kick it **non-blocking** (do NOT pass `--wait` here): `aristo verify` (optionally `--tags <id1,id2>` to subset to specific canon-bound ids, or `--filter …` to scope). The SDK prints a session id and detaches.
+- Kick it **non-blocking** (no `--wait`): `aristo verify --filter id=<full-ids>` (comma-separated; add `--rerun` for Everything). `--tags <id1,id2>` can narrow server dispatch but does not filter local work. Check for a session id; no dispatch is not a proof.
 - Continue with the rest of the prompt / the neural arm. When you want results, re-attach: `aristo verify --view <session-id>` (snapshot) or `aristo verify --view <session-id> --wait` (block until terminal, with a `still running…` heartbeat).
 - **both** = run step 2A locally AND kick 2B in the background; review whichever completes (neural is usually first).
 
-**Server-dependent detail level (current behavior).** Hosted-org servers currently return **summary-level** session results — status, verified/failed counts, and the exit code — with an empty `annotations` array; the per-annotation failure cards documented in step 3 are attached only when the server serves per-annotation results (they return at parity; the CLI already renders them whenever present). When a session response carries no annotations:
+**Server-dependent detail level.** Some servers return only a summary — status, verified/failed counts and the exit code. When a session response carries no annotations:
 
 - Report the **summary + session id + dashboard link** as the server arm's outcome; that IS the result, not a failure of the skill.
 - Skip the card-by-card walk for the server arm (there are no cards to render); the neural arm's local `.aristo/proofs/` review is unaffected.
 - Ignore `waiver … matched no annotation this run` stderr notes from that run — an empty annotations array cannot prove a waiver stale, so do NOT advise removing waivers based on it.
 
-Never block the user on the server session. If the token is missing, the SDK reports it — fall back to neural (step 2A) and tell the user.
+Never block the user on the server session. If sign-in is missing, offer the local flow for eligible neural intents; never silently change modes.
 
 ## Step 3 — results review (card-driven, inside a proof-review session)
 
-After the dispatched arms produce verdicts (neural via `--apply-verdicts`; full via `--view`), review them card by card. Wrap the whole review in a **proof-review session** so every decision lands as a substrate-recorded triage state. For the full arm, card-by-card review requires the session response to carry per-annotation results — a summary-only response (see step 2B) has nothing to card; report the tally and move on.
+Review local verdicts in a **proof-review session**. The SDK wrote them at submission; review records triage, not permission to write proofs. For server-only results without a local `.proof`, show available cards or the summary (step 2B) without inventing local session items.
 
 ### 3.0 Open the session
 
@@ -329,7 +314,7 @@ If step 0 found no active session, start one now:
 aristo session start proof-review --subject "<short description of what was verified>"
 ```
 
-(If step 0 found a resumable proof-review session, you're continuing it — skip this.)
+If resuming, skip the start. Track the actual verdicts and suggestions: an empty `session status` does not mean there is nothing to review. `--defer-undecided` covers only items the session knows about.
 
 ### 3.1 Tally header + opening choice
 
@@ -344,10 +329,10 @@ Options:
 - Walk everything           — every verdict, step by step
 - Successes only            — just the ✓ verified cards (a quick confidence pass)
 - Inconclusive only         — focus on suggestions you could accept
-- Skip (defer to backlog)   — `aristo session exit --defer-undecided` (un-triaged items go to the backlog, never silently dropped)
+- Skip (defer to backlog)   — mark remaining items pending, then `aristo session exit --defer-undecided`
 ```
 
-If the user picks a close option, run that command and stop. The proofs are on disk; reviewable any time via `aristo show <id>` or `.aristo/proofs/<id>.proof`.
+If the user picks Skip, follow step 3.3 and stop. Local proofs remain on disk.
 
 ### 3.2 RENDER-THEN-MENU (load-bearing)
 
@@ -363,19 +348,19 @@ For EVERY item: **render the card first** (markdown in the conversation, and/or 
          ↳ <file>:<line>  <one-line of what goes wrong>
 ```
 
-Pull the content from the SDK's DifferentialReport / x-ray spine for the refuted entry (the call-path spine + the violating path in the user's source). **No internal-model references.** Then the action menu:
+Use the local proof's `violation` and `trigger_steps`, or the server's DifferentialReport when supplied. Never invent a call path. **No internal-model references.** Then the action menu:
 
 ```
 Question: ✗ Refuted — <id>. What next?
 Options:
 - Fix in code   — address the refuted claim in source, then re-verify
-- Waive         — `aristo verify --accept <id> --because "<reason>" [--tracking <ref>]` (records a known-gap in expectations.toml)
+- Waive (canon-bound only) — `aristo verify --accept <id> --because "<reason>" [--tracking <ref>]` (records a known-gap in expectations.toml)
 - Re-run        — re-verify just this intent
 - Next / defer  — `aristo session decide --item <id>#verdict --bucket pending` (parks it; stays loud until resolved)
 ```
 
-- **Fix in code:** read the violating path, propose a specific edit (show the diff in the question `preview`), **confirmed via a second `AskUserQuestion`** before applying. After applying, record `aristo session decide --item <id>#verdict --bucket accepted --note "fixed in source"`. A re-verify runs AFTER the session closes (the guard blocks it during the session) to refresh the proof; the index itself regenerates on read.
-- **Waive:** ask for the reason (mandatory), then `aristo verify --accept <id> --because "<reason>"` (optionally `--tracking <issue-url>`). This is write-only; it records the gap in `.aristo/expectations.toml` (commit it). The strict ratchet flips it back to red if the property ever starts passing, so waivers can't rot. Then `aristo session decide --item <id>#verdict --bucket accepted --note "waived: <reason>"`.
+- **Fix in code:** read the violating path, propose a specific edit (show the diff in the question `preview`), **confirmed via a second `AskUserQuestion`** before applying. After applying, record `aristo session decide --item <id>#verdict --bucket accepted --note "fixed in source"`. Re-verify only AFTER the session closes.
+- **Waive (canon-bound only):** ask for the reason (mandatory), then `aristo verify --accept <id> --because "<reason>"` (optionally `--tracking <issue-url>`). This is write-only; it records the gap in `.aristo/expectations.toml` (commit it). The strict ratchet flips it back to red if the property ever starts passing, so waivers can't rot. Then `aristo session decide --item <id>#verdict --bucket accepted --note "waived: <reason>"`.
 - **Re-run:** `aristo verify --filter id=<id> --rerun` after the session closes.
 - **Next / defer:** records `pending`; the refutation stays loud on every read (`aristo status`, the cards) until resolved.
 
@@ -392,12 +377,12 @@ Action menu:
 ```
 Question: ✓ Verified — <id>. What next?
 Options:
-- Mark reviewed   — `aristo session decide --item <id>#verdict --bucket accepted` (clears it from the proof-review backlog)
+- Mark reviewed   — `aristo session decide --item <id>#verdict --bucket accepted`
 - View proof      — render the full proof tree (subject-only); then back here
 - Next            — `aristo session decide --item <id>#verdict --bucket pending` (leave for later)
 ```
 
-On **View proof**: render the conclusion + steps + grounds from the on-disk `.proof` file (post-apply hashes are stamped, so the file is the source of truth), keeping ground summaries short (`crates/x/y.rs:LO-HI — <reason ≤80 chars>` for code; `intent → <cited-id> — <reason>` for intent/assume). Subject-only. Then return to the menu.
+On **View proof**: render the conclusion + steps + grounds from the on-disk `.proof` file (post-apply hashes are stamped, so the file is the source of truth), keeping ground summaries short (`<source-path>:LO-HI — <reason ≤80 chars>` for code; `intent → <cited-id> — <reason>` for intent/assume). Subject-only. Then return to the menu.
 
 #### Inconclusive verdicts
 
@@ -412,21 +397,21 @@ Options:
 - Skip — defer all                    — `aristo session decide --item <id>#verdict --bucket pending`
 ```
 
-Use `preview` on each option to show the full suggested text (multi-line, with file/site context). On **Add suggestion N**: edit the source at the suggested `at_site` to insert the `#[aristo::intent(...)]` / `#[aristo::assume(...)]`, show the proposed edit, and apply only after a **second `AskUserQuestion`** confirms. Then `aristo session decide --item <id>#<N> --bucket accepted --note "added"`, and record the OTHER suggestions on that proof as rejected (with notes) so the substrate fingerprint captures the per-suggestion judgment. If a proof has more than 3 suggestions, present the first 3 + a 4th "Show all" option that re-prompts with the next batch. The added annotation re-pends on the next `/aristo-verify` cycle (the index regenerates on read; no stamp needed).
+Use `preview` to show the full text with file/site context. On **Add suggestion N**, run `aristo lang --file <path>` and prepare the edit at `at_site`. Use `// @aristo intent(...)` or `// @aristo assume(...)` for TS/JS and C; use attributes or statement macros for Rust. Show the diff and apply only after a **second `AskUserQuestion`** confirms. Record `aristo session decide --item <id>#<index> --bucket accepted --note "added"` (zero-based index). Don't infer rejection of the others. If there are more than three, offer "Show all" as the fourth option and paginate.
 
 ### 3.3 Closing the session
 
 When all items are decided OR the user stops early:
 
 - **All decided** → `aristo session exit` (strict close).
-- **Stopped early** → `aristo session exit --defer-undecided` (un-decided items go to the backlog; never silently dropped).
+- **Stopped early** → record each unvisited item with `aristo session decide --item <ref> --bucket pending`, then `aristo session exit --defer-undecided`.
 
-Print the closing summary (the SDK emits one). If any source edits were made, remind the user the affected entries are now Stale (the index reflects this automatically on the next read) and will re-pend on the next `aristo verify` / `/aristo-verify` cycle.
+Print the SDK's closing summary. After source edits, wait until the session closes before refreshing docs (`aristo stamp --skip-canon`) or re-verifying affected intents; assumptions do not queue on their own.
 
 ## What this skill does NOT do
 
 - It does NOT write `.aristo/proofs/<id>.proof` files directly — neither this orchestrator nor the spawned subagents have Write-tool access there. The SDK is the sole writer, via `aristo verify --submit-verdict`.
-- It does NOT modify `.aristo/index.toml` directly. The SDK does that via `--apply-verdicts` (neural) and the server session (full).
+- It does NOT modify `.aristo/index.toml` directly. The SDK manages that cache.
 - It does NOT auto-fix rejected verdicts beyond the subagent's two inline retries. The user reviews further failures first.
 - It does NOT call any LLM-as-judge between the verdict and the validator. The validator is purely mechanical; that's the design.
 - It does NOT compute ground hashes. The SDK does that mechanically on accept.
@@ -438,7 +423,7 @@ Print the closing summary (the SDK emits one). If any source edits were made, re
 - ❌ Granting `Write` (or any file-mutation tool) to a spawned worker. Workers are Bash + Read only; `--submit-verdict` is the single write path.
 - ❌ Spawning workers with context already polluted by earlier verdicts. Each worker is a fresh `Agent(...)` call.
 - ❌ Including `code_text_hash` or `at_text_hash` in any ground — the validator computes and stamps them.
-- ❌ Citing an intent/assume id not found verbatim in the loaded `.aristo/index.toml` — the validator rejects "cited id not found in current index".
+- ❌ Citing an intent/assume id without checking it against `aristo show <id> --json`.
 - ❌ Using `relation_to_parent = "supports"` (or any value outside the exact five-variant list). Same for `"supports"` as a ground `relation`.
 - ❌ Using `prior-step` to reference a CHILD path (e.g. step `"0"` citing `"0.0"`). Prior-step is for siblings/uncles; parent→child wiring is `subgoal_paths` + `composition`.
 - ❌ Citing code line ranges that exceed actual file length (`"1-200"` for a 40-line file).
