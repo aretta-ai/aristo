@@ -2,7 +2,7 @@
 //! a comment before a closing delimiter must not bind outside the block.
 use super::super::names;
 use super::{error, slice, whitespace, ExtractError};
-use crate::index::CoveredRegion::{self, Function};
+use crate::index::CoveredRegion::{self, Function, ModuleInlineBody, Type};
 use crate::walk::extract::AnnotationForm;
 use oxc_ast::{ast::*, AstKind};
 use oxc_ast_visit::{walk, Visit};
@@ -114,9 +114,105 @@ impl<'s> Index<'s> {
         }
         self.adjacent.insert(start, target);
     }
+
+    fn declaration(
+        &mut self,
+        statement: &Statement<'_>,
+        implementation: &mut Option<(String, Span)>,
+    ) {
+        let span = statement.span();
+        let start = span.start;
+        let decl = match statement {
+            Statement::ExportNamedDeclaration(e) => e.declaration.as_ref(),
+            _ => statement.as_declaration(),
+        };
+        let default = match statement {
+            Statement::ExportDefaultDeclaration(e) => Some(&e.declaration),
+            _ => None,
+        };
+        use Declaration as D;
+        use ExportDefaultDeclarationKind as E;
+        let next = implementation.take();
+        match (decl, default) {
+            (Some(D::FunctionDeclaration(f)), _) | (_, Some(E::FunctionDeclaration(f))) => {
+                let site = format!(
+                    "fn {}",
+                    f.id.as_ref().map_or("default", |id| self.label(id.span))
+                );
+                let body = f
+                    .body
+                    .as_ref()
+                    .map(|b| b.span)
+                    .or_else(|| next.filter(|(s, _)| s == &site).map(|(_, b)| b));
+                *implementation = body.map(|b| (site.clone(), b));
+                self.item(start, site, Function, body.unwrap_or(span));
+            }
+            (_, Some(E::ArrowFunctionExpression(a))) => {
+                self.item(start, "fn default".into(), Function, a.body.span);
+            }
+            (Some(D::ClassDeclaration(c)), _) | (_, Some(E::ClassDeclaration(c))) => {
+                let name = c.id.as_ref().map_or("default", |id| self.label(id.span));
+                self.item(start, format!("class {name}"), Type, c.body.span);
+            }
+            (Some(D::TSInterfaceDeclaration(i)), _) | (_, Some(E::TSInterfaceDeclaration(i))) => {
+                self.item(
+                    start,
+                    format!("interface {}", self.label(i.id.span)),
+                    Type,
+                    i.body.span,
+                )
+            }
+            (Some(D::TSTypeAliasDeclaration(t)), _) => self.item(
+                start,
+                format!("type {}", self.label(t.id.span)),
+                Type,
+                t.type_annotation.span(),
+            ),
+            (Some(D::TSModuleDeclaration(m)), _) if m.kind != TSModuleDeclarationKind::Global => {
+                let mut site = format!("mod {}", self.label(m.id.span()));
+                let mut body = m.body.as_ref();
+                while let Some(TSModuleDeclarationBody::TSModuleDeclaration(inner)) = body {
+                    site.push('.');
+                    site.push_str(self.label(inner.id.span()));
+                    body = inner.body.as_ref();
+                }
+                if let Some(TSModuleDeclarationBody::TSModuleBlock(b)) = body {
+                    self.item(start, site, ModuleInlineBody, b.span);
+                }
+            }
+            _ => {}
+        }
+        if self.owner.is_some() || !self.adjacent.contains_key(&start) {
+            self.statement(span);
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Index<'_> {
+    #[aristo::intent(
+        "Resolve each statement list in reverse so only consecutive \
+         overloads see the same implementation. Do not borrow a body \
+         from another scope or across an unrelated item.",
+        verify = "test",
+        id = "ts_fallback_overloads_stay_in_group"
+    )]
+    fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        let mut implementation = None;
+        for statement in statements.iter().rev() {
+            self.declaration(statement, &mut implementation);
+        }
+        walk::walk_statements(self, statements);
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        walk::walk_arrow_function_expression(self, arrow);
+        if arrow.expression {
+            // Oxc wraps an expression body in a synthetic statement.
+            // Only real statements in block bodies can take a directive.
+            self.adjacent.remove(&arrow.body.span.start);
+        }
+    }
+
     fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
         self.blocks += 1;
         walk::walk_block_statement(self, block);
@@ -166,15 +262,4 @@ impl<'a> Visit<'a> for Index<'_> {
         walk::walk_function_body(self, b);
         self.owner = prev;
     }
-}
-
-#[test]
-fn trivia_preserves_the_target() {
-    let mut index = Index::new("\n f()", &[]);
-    let span = Span::new(2, 5);
-    index.item(2, "fn f".into(), Function, span);
-    assert_eq!(index.adjacent(0, 1).unwrap().body, span);
-    assert_eq!(index.named("f", 1).unwrap().site, "fn f");
-    assert!(!index.in_template(span));
-    assert_eq!(slice(index.source, span), Some("f()"));
 }

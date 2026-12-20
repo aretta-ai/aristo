@@ -711,3 +711,22 @@ fn continuation_line_accepts_javascript_whitespace() {
     let anns = extract("// @aristo intent(\"x\",\n\u{feff}// verify = \"test\")\nfunction f() {}");
     check(&anns[0], "fn f", Function, "{}");
 }
+
+#[test]
+fn fallback_gate_needs_a_broken_target_and_the_original_directive() {
+    let src = "// @aristo intent(\"x\")\ntype X = import('pkg').Y<T>;\nfunction ok() {}";
+    let dialect = TsDialect::TypeScript;
+    let (_, tree) = parse_source(src, dialect).unwrap();
+    let root = tree.root_node();
+    let ok = nodes(root)
+        .find(|n| n.kind() == "function_declaration")
+        .unwrap();
+    assert!(!ok.has_error());
+    assert!(root.has_error());
+    assert!(oxc_fallback::extract(root, ok, src, dialect, 1).is_none());
+    assert!(oxc_fallback::extract(root, root, src, dialect, 2).is_none());
+    let anns = oxc_fallback::extract(root, root, src, dialect, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(anns.bodies, ["import('pkg').Y<T>"]);
+}

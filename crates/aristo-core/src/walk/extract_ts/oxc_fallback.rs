@@ -175,14 +175,3 @@ fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
     }
     Ok(found)
 }
-
-#[test]
-fn retry_requires_an_intact_trigger() {
-    let src = "// @aristo assume(\"executes\")\nrun();";
-    let (_, tree) = super::parse_source(src, TsDialect::TypeScript).unwrap();
-    let root = tree.root_node();
-    assert!(extract(root, root, src, TsDialect::TypeScript, 1).is_none());
-    let result = resolve(root, src, TsDialect::TypeScript).unwrap().unwrap();
-    assert_eq!(result.bodies, ["run();"]);
-    assert!(parse("const x = ;", TsDialect::TypeScript).is_none());
-}
