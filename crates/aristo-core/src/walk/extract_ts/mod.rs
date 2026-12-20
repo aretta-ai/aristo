@@ -12,6 +12,8 @@
 
 #[cfg(test)]
 mod directive;
+#[cfg(test)]
+mod targets;
 use crate::walk::extract::{ExtractError, ExtractedAnnotation};
 #[cfg(test)]
 use tree_sitter::Node;

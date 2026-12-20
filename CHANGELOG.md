@@ -55,6 +55,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the package fixture separates authored code from dependencies and nested build output.
 - core: TypeScript accepts the same leading site selector as C, even when the claim spans comment lines.
 - core: only line comments in code start claims. A blank line before the target detaches a claim, even after a decorator.
+- core: a function target keeps its outer declaration separate from the block covered by a proof.
 
 ## [0.8.4] — 2026-10-19
 
