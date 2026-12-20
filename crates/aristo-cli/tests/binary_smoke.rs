@@ -50,6 +50,20 @@ fn help_flag_lists_offline_subcommands() {
 }
 
 #[test]
+fn rename_help_explains_partial_writes_and_artifact_scope() {
+    Command::cargo_bin("aristo")
+        .unwrap()
+        .args(["rename", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("Either every change lands or none do").not())
+        .stdout(contains("partial changes"))
+        .stdout(contains("proof"))
+        .stdout(contains("critique"))
+        .stdout(contains("aristo stamp"));
+}
+
+#[test]
 fn unknown_subcommand_argument_rejected_with_exit_2() {
     // After slice 32 shipped, every defined subcommand has a real
     // implementation — there are no more `not_yet(...)` stubs in

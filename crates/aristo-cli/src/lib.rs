@@ -575,15 +575,17 @@ enum Commands {
         metric: String,
     },
 
-    /// Rename an annotation id everywhere it appears — source files,
-    /// index, and doc artifacts. Either every change lands or none do.
+    /// Rename an annotation ID and its parent references in Rust source.
     ///
-    /// Supported renames: bare → bare, and stamp-assigned opaque
-    /// (`aret_*`) → bare. Canon-bound prefixes (`aristos:` / `kanon:`)
-    /// are rejected in either direction — those prefixes are applied
-    /// by `aristo canon accept` and removed by `aristo canon unbind`.
-    /// The new id cannot itself be an opaque `aret_*` id (those are
-    /// stamp-assigned only).
+    /// Use `--dry-run` to preview the edits. The command edits source,
+    /// moves proof and critique files, then writes the index. A failure
+    /// can leave partial changes. Run `aristo stamp` after a successful
+    /// rename to generate documentation for the new ID.
+    ///
+    /// The old ID must appear in source as an explicit `id` argument,
+    /// even for an `aret_*` ID. Choose a bare local ID as the new name.
+    /// Use `aristo canon accept` and `aristo canon unbind` to add or
+    /// remove `aristos:` and `kanon:` prefixes.
     Rename {
         /// Annotation id to rename FROM. Must exist in the current
         /// `.aristo/index.toml`.
