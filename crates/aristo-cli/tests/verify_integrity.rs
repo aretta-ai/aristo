@@ -210,6 +210,63 @@ fn an_unmappable_proof_filename_is_still_an_orphan() {
         .stderr(contains("orphan proof: not an id"));
 }
 
+#[cfg(unix)]
+mod tracked {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Use a read-only Git stand-in: scripts never create refs or mutate an index.
+    // Our "base" can contain proofs that no longer exist in HEAD or on disk.
+    fn audit(p: &Project, flag: &str, base: &str) -> Assert {
+        let git = p.path().join("git");
+        fs::create_dir_all(p.path().join(".git")).unwrap();
+        fs::write(
+            &git,
+            r#"#!/bin/sh
+case "$1" in
+  rev-list)
+    if [ "$BASE" = boundary ]; then echo head; else echo 'head parent'; fi ;;
+  rev-parse) echo true ;;
+  ls-tree)
+    case "$*" in
+      *HEAD*) exit 0 ;;
+      *) case "$BASE" in
+        gone) printf '.aristo/proofs/kanon__removed.proof\000.aristo/proofs/old.proof.bak\000' ;;
+        zero) printf '.aristo/proofs/zero.proof\000' ;;
+        local) printf '.aristo/proofs/zero__value.proof\000' ;;
+        shallow) echo 'fatal: missing tree' >&2; exit 128 ;;
+        empty) ;;
+        *) exit 2 ;;
+      esac ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        Command::cargo_bin("aristo")
+            .unwrap()
+            .current_dir(p.path())
+            .env("HOME", p.path())
+            .env("PATH", p.path())
+            .env("ARISTO_NO_UPDATE_NOTIFIER", "1")
+            .env("BASE", base)
+            .env_remove("GITHUB_EVENT_PATH")
+            .args(["verify", "--audit", flag])
+            .assert()
+    }
+
+    #[test]
+    fn a_local_id_with_double_underscores_is_not_a_removed_claim() {
+        let p = Project::new();
+        p.source(&SOURCE.replace("id = \"zero\"", "id = \"zero__value\""));
+        audit(&p, "--strict", "local")
+            .code(1)
+            .stderr(contains("deleted proof: zero__value"));
+    }
+}
+
 #[test]
 fn unsupported_dispatch_modes_fail_before_queue_or_proof_changes() {
     for mode in ["test", "full"] {

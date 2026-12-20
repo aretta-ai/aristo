@@ -27,6 +27,7 @@ use crate::{CliError, CliResult};
 pub(crate) mod apply;
 pub(crate) mod canon_dispatch;
 pub(crate) mod card;
+mod deletions;
 pub(crate) mod pending;
 pub(crate) mod session_kind;
 pub(crate) mod submit;
@@ -335,6 +336,18 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
     if awaiting_test > 0 {
         println!("  {awaiting_test} awaiting a test runner");
     }
+    let mut deleted = std::collections::BTreeSet::new();
+    if strict {
+        match deletions::deleted_proof_ids(ws, &owners) {
+            Ok(ids) => deleted = ids,
+            Err(err) => {
+                let why = format!(
+                    "proof deletion check skipped ({err}); use a Git checkout with full history (in CI, fetch-depth: 0)"
+                );
+                eprintln!("warning: {why}");
+            }
+        }
+    }
     for (id, entry) in &stale {
         let proof = std::fs::read_to_string(pending::proof_path_for(ws, id))
             .ok()
@@ -357,12 +370,24 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
         eprintln!("  • orphan proof: {id} — .proof on disk has no source annotation");
     }
 
-    let problems = stale.len() + refuted.len() + orphans.len();
+    for id in &deleted {
+        eprintln!("  • deleted proof: {id} — restore its .proof file and re-verify it");
+    }
+
+    let problems = stale.len() + refuted.len() + orphans.len() + deleted.len();
     if strict && problems > 0 {
+        let mut missing = String::new();
+        if !deleted.is_empty() {
+            missing.push_str(&format!(", {} deleted proof(s)", deleted.len()));
+        }
+        let advice = if missing.is_empty() {
+            "Re-verify the drifted entries or remove the orphaned proofs."
+        } else {
+            "Restore missing proofs or verify the affected claims."
+        };
         return Err(CliError::Other {
             message: format!(
-                "{problems} freshness problem(s): {} stale, {} refuted, {} orphan proof(s). \
-                 Re-verify the drifted entries or remove the orphaned proofs.",
+                "{problems} freshness problem(s): {} stale, {} refuted, {} orphan proof(s){missing}. {advice}",
                 stale.len(),
                 refuted.len(),
                 orphans.len()
