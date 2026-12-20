@@ -54,8 +54,8 @@ use aristo_core::canon::{
     cache::{AcceptedMatch, CacheEntry, CanonMatchesFile, Disposition, PendingMatch},
     rewrite::{compute_rewrite, AcceptRewriteRequest, AttributeRewrite, RewriteError},
 };
-use aristo_core::index::{AnnotationId, ArtaId, BindingState, IndexEntry};
-use aristo_core::walk::extract_from_source;
+use aristo_core::index::{AnnotationId, ArtaId, BindingState, IdNamespace, IndexEntry};
+use aristo_core::walk::{extract_from_source, AnnotationForm};
 
 use crate::commands::index::workspace_or_error;
 use crate::{CliError, CliResult, Workspace};
@@ -192,6 +192,32 @@ pub(crate) fn apply_acceptance(
         prefix_tier: pending.prefix_tier,
     };
     let rewrite = compute_rewrite(&source, &rewrite_request).map_err(rewrite_error_to_cli)?;
+
+    // The rewriter targets the first attribute at the stamped line. An edit
+    // may have put a different intent there since the match was reviewed.
+    let current = extract_from_source(&source).map_err(|e| CliError::Other {
+        message: format!("cannot check `{}`: {e}", src_path.display()),
+        exit_code: 1,
+    })?;
+    let matches_target = current
+        .iter()
+        .find(|a| a.line == item_line && a.form == AnnotationForm::Attribute)
+        .is_some_and(|a| {
+            a.text_hash == intent.text_hash
+                && format!("{} (line {item_line})", a.site) == intent.site
+                && match a.id.as_deref() {
+                    Some(id) => id == ann_id.as_str(),
+                    None => ann_id.namespace() == IdNamespace::Opaque,
+                }
+        });
+    if !matches_target {
+        return Err(CliError::Other {
+            message: format!(
+                "annotation `{annotation_id_raw}` changed since indexing. Run `aristo stamp` and review the match again."
+            ),
+            exit_code: 1,
+        });
+    }
 
     // 6. Apply source rewrite (atomic temp-then-rename).
     let new_source = splice_source(&source, &rewrite);
