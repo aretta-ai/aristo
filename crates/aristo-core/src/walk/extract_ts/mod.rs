@@ -11,12 +11,14 @@
 //!
 
 mod directive;
+mod statements;
 mod targets;
 
 use tree_sitter::{Node, Parser};
 
 use crate::index::CoveredRegion;
 use crate::walk::extract::{make_annotation, AnnotationForm, ExtractError, ExtractedAnnotation};
+use targets::Target;
 
 #[cfg(test)]
 mod tests;
@@ -70,10 +72,10 @@ pub fn extract_from_ts_source(
         if directive.site.is_some() {
             return Err(error(line, "unknown @aristo site"));
         }
-        let target = targets::declaration(directive.adjacent()?, source)
+        let target = statements::adjacent(directive.adjacent()?, source)
             .ok_or_else(|| error(line, "no supported @aristo target"))?;
         let body = (!target.declaration.has_error())
-            .then(|| source.get(target.body.start_byte()..code_end(target.body)?))
+            .then(|| covered_bytes(&target, source))
             .flatten()
             .ok_or_else(|| error(line, "syntax error in @aristo target"))?;
         found.push(directive, target.form, &target.site, target.region, body);
@@ -136,6 +138,28 @@ fn error(line: usize, reason: impl std::fmt::Display) -> ExtractError {
 
 fn text<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     source.get(node.byte_range())
+}
+
+fn covered_bytes<'s>(target: &Target, source: &'s str) -> Option<&'s str> {
+    let node = target.declaration;
+    let start = target.body.start_byte();
+    let mut end = code_end(target.body)?;
+    // The grammar models a bodiless ambient module's terminating
+    // semicolon as a separate empty statement, unlike a function's.
+    if node.kind() == "ambient_declaration"
+        && target.form == AnnotationForm::Statement
+        && node
+            .named_child(0)
+            .is_some_and(|n| n.kind() == "module" && n.child_by_field_name("body").is_none())
+    {
+        if let Some(semi) = node
+            .next_sibling()
+            .filter(|n| n.kind() == "empty_statement")
+        {
+            end = semi.end_byte();
+        }
+    }
+    source.get(start..end)
 }
 
 #[aristo::intent(

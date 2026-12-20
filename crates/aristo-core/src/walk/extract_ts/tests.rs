@@ -164,6 +164,13 @@ fn uses_exact_target_node_bytes() {
         ),
         ("let z: number;", "const z", Statement, "let z: number;"),
         ("var v;", "const v", Statement, "var v;"),
+        ("run(x);", "stmt", Statement, "run(x);"),
+        (
+            "export { a as b };",
+            "stmt",
+            Statement,
+            "export { a as b };",
+        ),
         (
             "const A = class {};",
             "const A",
@@ -246,6 +253,69 @@ fn members_are_qualified_and_exclude_sibling_delimiters() {
 }
 
 #[test]
+fn statements_attach_in_the_innermost_function_across_control_flow() {
+    let anns = extract(
+        r#"class C {
+  run() {
+    if (ok) {
+      // @aristo intent("if")
+      const n = count();
+    }
+    for (;;) {
+      // @aristo intent("for")
+      break;
+    }
+    while (ok) {
+      // @aristo intent("while")
+      tick();
+    }
+    try {
+      // @aristo intent("try")
+      check();
+    } catch (err) {
+      // @aristo intent("catch")
+      throw err;
+    }
+    switch (v) {
+      case 1:
+        // @aristo intent("case")
+        return 1;
+    }
+    const inner = () => {
+      // @aristo intent("arrow")
+      return 2;
+    };
+  }
+}"#,
+    );
+    let bodies = [
+        "const n = count();",
+        "break;",
+        "tick();",
+        "check();",
+        "throw err;",
+        "return 1;",
+        "return 2;",
+    ];
+    assert_eq!(anns.len(), bodies.len());
+    for (ann, body) in anns.iter().zip(bodies) {
+        assert_eq!(ann.form, AnnotationForm::Statement);
+        let site = if ann.text == "arrow" {
+            "fn inner"
+        } else {
+            "fn C.run"
+        };
+        check(ann, site, Statement, body);
+    }
+}
+
+#[test]
+fn bodyless_ambient_module_covers_whole_statement() {
+    let anns = extract("// @aristo assume(\"shim\")\ndeclare module '*.css';\n");
+    check(&anns[0], "stmt", Statement, "declare module '*.css';");
+}
+
+#[test]
 fn internal_comments_are_significant_but_trailing_extras_are_not() {
     let anns =
         extract("// @aristo intent(\"x\")\nfunction f() { /* keep */ } /* skip */ // also skip\n");
@@ -260,6 +330,37 @@ fn adversarial_expression_depth_is_a_diagnostic() {
         ")".repeat(10_000)
     );
     rejects(&source, 1);
+}
+
+#[test]
+fn only_bound_methods_and_arrows_have_object_sites() {
+    let anns = extract(
+        r#"const o = {
+    get length() {
+        // @aristo intent("getter")
+        return 1;
+    },
+    get() {
+        // @aristo intent("method")
+        return 2;
+    },
+    go: () => {
+        // @aristo intent("arrow")
+        return 3;
+    }
+}
+export default {
+    run() {
+        // @aristo intent("unbound")
+        return 4;
+    }
+};
+"#,
+    );
+    assert_eq!(
+        anns.iter().map(|a| a.site.as_str()).collect::<Vec<_>>(),
+        ["fn anonymous", "fn o.get", "fn o.go", "fn anonymous"]
+    );
 }
 
 #[test]
