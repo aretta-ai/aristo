@@ -109,6 +109,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
 - skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
 - docs: the README shows how to annotate a TypeScript project, install Pi skills and check a proof locally.
+- docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
 
 ## [0.8.4] — 2026-10-19
 

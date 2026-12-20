@@ -1,10 +1,9 @@
 # Getting started
 
-Aristo is agent-native. You don't drive it by hand: your coding
-agent writes and verifies intent as it codes, and the index regenerates
-from your source and proofs, so there's nothing to keep in step. This
-guide sets that up and walks one full loop, including what happens when
-code drifts away from what it claims.
+Your coding agent can write and check claims as it codes. The claims
+live in your source and the proofs travel with it in version control.
+This guide follows one claim from its first check through a refactor
+that breaks it.
 
 For *why* before *how*, read the [manifesto](./MANIFESTO.md). Terms
 are in the [glossary](./GLOSSARY.md).
@@ -12,59 +11,87 @@ are in the [glossary](./GLOSSARY.md).
 ## How Aristo works with your agent
 
 - **Your agent writes the claims.** As it writes a function, it adds
-  a one-line `#[aristo::intent("…")]` above it saying what the
-  function is for. (The `aristo-authoring` skill teaches it how.)
+  a claim above it saying what the function is for. That's an
+  attribute in Rust, or a `// @aristo` directive in C, TypeScript
+  and JavaScript. (The `aristo-authoring` skill.)
 - **Your agent verifies them — and brings the results back.** It
-  checks each claim against the code, then surfaces every verdict for
-  you to accept or refuse. Nothing it concludes lands until you say
-  so. (The `aristo-verify` and `aristo-critique` skills.)
-- **The index is derived, not hand-maintained.** `.aristo/index.toml` is a
-  regenerable local cache, not committed state: every read command rebuilds it
-  from your source and the recorded proofs. A claim whose code has drifted from
-  its proof shows up as `stale` the moment you look (`aristo status`, or
-  `aristo verify --audit` in CI). You don't run `aristo stamp` to keep it
-  honest; it's an optional refresh (it also syncs canon matches, prunes
-  canon-match entries for removed annotations, and archives their proofs).
+  checks each claim against the code, then surfaces the verdict for
+  review. (The `aristo-verify` and `aristo-critique` skills.)
+- **The index is derived, not hand-maintained.** `.aristo/index.toml`
+  is a local cache, not committed state. You can read current claims
+  and proof status without running `aristo stamp`. In CI,
+  `aristo verify --audit` checks source and proofs directly.
 - **You bring judgment.** You decide which claims are worth making
   and accept them into the codebase. Aristo verifies the claims you
   keep; it doesn't decide them for you.
 
-The CLI underneath is what the skills and the hook call. You touch it
-directly only to set up, and to glance at where you stand.
+The CLI underneath is what the skills call. We'll use it here to
+see what your agent sees.
 
 ## One-time setup
 
 ```console
 $ cargo install aristo-cli   # the `aristo` CLI
-$ cargo add aristo           # the #[aristo::intent] / #[aristo::assume] macros
 ```
+
+**Rust:** also run `cargo add aristo` in your crate for the macros.
+
+**TypeScript / JavaScript (Alpha):** you still install the CLI with
+Cargo. Directives are comments, so there's no npm package to install
+and nothing to import. Check with `aristo lang --file src/clamp.ts`.
+For Pi, look for `pi` in `aristo install-skills --list-agents`. If
+your release doesn't include the feature you need, run
+`cargo install --locked --path crates/aristo-cli` from the root of
+an Aristo checkout that does.
+
+From **your project's root**, run:
 
 ```console
 $ aristo init
-ok: created aristo.toml
-ok: created .aristo/index.toml (local cache; gitignored)
-ok: added `.aristo/index.toml` to .gitignore   # plus the other runtime paths (sessions, queues, …)
-ok: created .aristo/specs/
-ok: created .aristo/doc/
-
-$ aristo install-skills --agent claude-code   # also: cursor, codex, opencode, antigravity
 ```
 
-That's the last time you need the terminal for the everyday loop.
-`init` seeded the `.aristo/` layout and the local index cache (and
-gitignored the runtime artifacts); `install-skills` taught your agent the
-authoring, verification, and critique skills. Add a CI gate with
-`aristo init --ci` (writes `.github/workflows/aristo.yml`).
+This creates `aristo.toml` and the `.aristo/` layout and gitignores
+the local cache.
+
+In a TypeScript or JavaScript project, check `[index] exclude` in
+`aristo.toml`. When `init` detects the project it seeds a **new**
+config with globs for `dist/`, `build/`, `out/`, `.next/` and
+`coverage/`. With an existing config or a root `Cargo.toml`, add
+those globs yourself (e.g. `"**/dist/**"`). Exclude generated copies
+or the same claim can get indexed twice. The walker skips
+`node_modules/` but doesn't read `.gitignore`.
+
+### Install skills for your agent
+
+For **Pi** (project-only), run:
+
+```console
+$ aristo install-skills --agent pi
+```
+
+Review the skills in `.pi/skills/` and the advisory extension
+`.pi/extensions/aristo.ts` before loading them. Extensions run as
+you. In a trusted Pi project, use `/reload`, then `/skill:aristo-help`.
+The extension can show reminders and cached status. It doesn't
+verify claims for you. Set `ARISTO_PI_DISABLE=1` to disable its hooks.
+Shipyard desktop needs a host change to load this integration.
+
+For **Claude Code**, use `aristo install-skills --agent claude-code`
+instead. Cursor, Codex, OpenCode and Antigravity are also supported;
+`aristo install-skills --list-agents` shows the names to use.
 
 ## The loop in practice
 
 Now you work with your agent as usual. With the authoring skill
-installed, it writes the claim alongside the code:
+installed, it writes the claim alongside the code. Pick one of
+these examples — ids are unique across a project.
+
+In Rust:
 
 ```rust
 /// Clamp `value` into the inclusive range `[lo, hi]`.
 #[aristo::intent(
-    "returns a value within [lo, hi] for any input",
+    "For lo <= hi, the result is in [lo, hi].",
     verify = "neural",
     id = "clamp_in_range",
 )]
@@ -73,33 +100,52 @@ pub fn clamp(value: i64, lo: i64, hi: i64) -> i64 {
 }
 ```
 
-Three parts: the **claim** (what the function is for, in plain
-language), the **verify mode** (`neural` — an AI critic reads the
-code against the claim), and a stable **id** the agent assigns so the
-claim can be tracked as the code evolves.
+In TypeScript (`src/clamp.ts`), or in a JavaScript module with the
+`: number` type annotations removed:
 
-On commit, the hook stamps the index:
+```ts
+// @aristo intent("For finite inputs with lo <= hi, the result is in [lo, hi].",
+//   verify = "neural", id = "clamp_in_range")
+export function clamp(value: number, lo: number, hi: number) {
+    return Math.min(Math.max(value, lo), hi);
+}
+```
+
+Put the directive on its own line above the function, not in JSDoc.
+If the argument list is still open, continue on the very next `//`
+line. A blank line before the function breaks the attachment.
+
+`aristo lang` recognizes `tsconfig.json` or a `package.json` with
+TS/JS sources. In a mixed repo, ask for the file you're editing:
+`aristo lang --file src/clamp.ts`. The walker reads `.ts` (including
+`.d.ts`), `.mts`, `.cts`, `.tsx`, `.js`, `.jsx`, `.mjs` and `.cjs`.
+
+Both examples have three parts: the **claim** (what the function is
+for, in plain language), the **verify mode** (`neural` — an AI critic
+reads the code against the claim), and a stable **id** so the claim
+can be tracked as the code evolves.
+
+Look up the claim directly, even if you added it after `init`:
 
 ```console
-→ Found 1 annotations
-  new: 1, unchanged: 0, body-drifted: 0, text-changed: 0, removed: 0
-ok: stamped 1 annotation into .aristo/index.toml
+$ aristo show clamp_in_range
 ```
 
-The claim is recorded but not yet verified. Your agent verifies it —
-in Claude Code:
+Look for `fn clamp` and the two hashes — one for the words, the
+other for the body. While comment support is in Alpha, choose a
+stable id up front and edit the directive in source. Don't rely on
+`lint --fix`, `rename` or `canon accept` to rewrite it.
 
-```
-/aristo-verify
-```
+The claim is recorded but not yet verified. Ask your agent to check
+`clamp_in_range` with `/skill:aristo-verify` in Pi or `/aristo-verify`
+in Claude Code. Use the explicit `verify = "neural"` shown above:
+with a neural project default, `verify = true` can queue a check
+whose proof the current validator rejects.
 
-The skill reads each pending claim against its function and produces
-a verdict. `clamp` genuinely returns a value in `[lo, hi]`, so the
-verdict is **holds** — which it brings back for you to accept. You
-accept; the claim is now verified.
-
-You didn't run a verifier. You reviewed a function, kept the claim,
-and your agent did the checking.
+The skill checks each pending claim against its function and produces
+a verdict. Given those bounds, the inner operation enforces the lower
+limit and the outer one enforces the upper limit. The claim **holds**.
+Your agent brings the verdict back for review.
 
 ## Drift gets caught
 
