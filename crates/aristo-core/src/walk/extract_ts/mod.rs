@@ -15,6 +15,8 @@
 
 mod directive;
 mod names;
+#[cfg(test)]
+mod oxc_fallback;
 mod statements;
 mod targets;
 

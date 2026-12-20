@@ -582,6 +582,16 @@ fn decorators_do_not_change_the_parse_boundary_of_a_valid_declare_class() {
 }
 
 #[test]
+fn fallback_refuses_excessive_syntax_nesting_before_recursive_parse() {
+    let source = format!(
+        "// @aristo intent(\"x\")\ntype X = import(\"bun\").Y<T>;\nconst n = {}1{};",
+        "(".repeat(200),
+        ")".repeat(200),
+    );
+    rejects(&source, 1);
+}
+
+#[test]
 fn fallback_handles_default_arrows_and_inline_control_flow() {
     let src = r#"// @aristo intent("default")
 export default async (x: boolean) => {
@@ -664,6 +674,17 @@ fn secondary_binding_needs_a_selector_not_an_adjacent_comment() {
 }
 
 #[test]
+fn retry_preflight_bounds_unmatched_delimiters_inside_flat_error_nodes() {
+    let source = format!(
+        "// @aristo intent(\"x\")\ntype X = import('a').B<T>;\nconst n = {}1;",
+        "(".repeat(512)
+    );
+    let (_, tree) = parse_source(&source, TsDialect::TypeScript).unwrap();
+    assert!(!oxc_fallback::bounded(tree.root_node()));
+    rejects(&source, 1);
+}
+
+#[test]
 fn expression_arrows_have_no_implicit_statement_target() {
     rejects("const run = () =>\n// @aristo intent(\"no\")\n1;", 2);
 }
@@ -677,6 +698,12 @@ fn byte_order_marks_are_whitespace_even_inside_computed_keys() {
         Field,
         "[\u{feff}键\u{feff}] = 1",
     );
+}
+#[test]
+fn malformed_flat_type_arguments_cannot_exhaust_the_fallback_stack() {
+    let src = format!("// @aristo intent(\"x\")\ntype X = {}T;", "A<".repeat(256));
+    let (_, tree) = parse_source(&src, TsDialect::TypeScript).unwrap();
+    assert!(!oxc_fallback::bounded(tree.root_node()));
 }
 
 #[test]
