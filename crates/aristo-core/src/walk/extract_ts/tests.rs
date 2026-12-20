@@ -731,12 +731,59 @@ fn fallback_gate_needs_a_broken_target_and_the_original_directive() {
     assert_eq!(anns.bodies, ["import('pkg').Y<T>"]);
 }
 
-#[test]
-fn forced_binding_sites() {
-    let src = "const obj = {\n// @aristo intent(\"go\")\n['run']: () => 1,\n};";
-    let (_, tree) = parse_source(src, TsDialect::TypeScript).unwrap();
-    let found = oxc_fallback::resolve(tree.root_node(), src, TsDialect::TypeScript)
+fn forced(source: &str) -> Vec<ExtractedAnnotation> {
+    let (_, tree) = parse_source(source, TsDialect::TypeScript).unwrap();
+    oxc_fallback::resolve(tree.root_node(), source, TsDialect::TypeScript)
         .unwrap()
-        .unwrap();
-    check(&found.rows[0], "fn obj.['run']", Function, "1");
+        .unwrap()
+        .rows
+}
+
+#[test]
+fn computed_keys_keep_brackets_and_internal_trivia_in_resolved_sites() {
+    let anns = forced(
+        r#"// @aristo intent("import")
+type X = import("bun").Y<string>;
+class Example {
+    // @aristo intent("field")
+    [key] = 42 /* outside */ ;
+    // @aristo intent("method")
+    static [ /* keep */ Symbol.iterator ]() {
+        // @aristo intent("statement")
+        return this;
+    }
+}
+const api = {
+    // @aristo intent("arrow")
+    ["string"]: () => 1,
+};
+"#,
+    );
+    check(&anns[1], "field Example.[key]", Field, "[key] = 42");
+    assert_eq!(anns[2].site, "fn Example.[ /* keep */ Symbol.iterator ]");
+    check(&anns[3], &anns[2].site, Statement, "return this;");
+    check(&anns[4], "fn api.[\"string\"]", Function, "1");
+}
+
+#[test]
+fn class_expressions_and_auto_accessors_retain_the_owner_in_modern_typescript() {
+    let anns = forced(
+        r#"// @aristo intent("import")
+type X = import("bun").Y<string>;
+function factory() {
+    return class Cache {
+        // @aristo intent("auto")
+        accessor entry: X;
+        // @aristo intent("method")
+        clear() {
+            // @aristo intent("body")
+            return this.entry;
+        }
+    }
+}
+"#,
+    );
+    check(&anns[1], "field Cache.entry", Field, "accessor entry: X");
+    assert_eq!(anns[2].site, "fn Cache.clear");
+    check(&anns[3], "fn Cache.clear", Statement, "return this.entry;");
 }

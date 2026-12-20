@@ -25,6 +25,7 @@ pub(super) struct Index<'s> {
     decorators: HashMap<u32, u32>,
     adjacent: HashMap<u32, Target>,
     names: names::Index<Target>,
+    classes: HashMap<u32, String>,
     owners: HashMap<u32, String>,
     owner: Option<String>,
     blocks: usize,
@@ -230,10 +231,16 @@ impl<'s> Index<'s> {
                     if i != 0 {
                         self.adjacent.remove(&anchor);
                     }
-                    if let Some(Expression::ObjectExpression(o)) = &d.init {
-                        if v.kind == VariableDeclarationKind::Const {
+                    match &d.init {
+                        Some(Expression::ClassExpression(c)) => {
+                            self.classes.insert(c.span.start, name.to_string());
+                        }
+                        Some(Expression::ObjectExpression(o))
+                            if v.kind == VariableDeclarationKind::Const =>
+                        {
                             self.object(o, name);
                         }
+                        _ => {}
                     }
                 }
             }
@@ -298,6 +305,59 @@ impl<'s> Index<'s> {
         }
         self.label(span).to_owned()
     }
+
+    fn member_span(&self, mut span: Span) -> Span {
+        if slice(self.source, span).is_some_and(|s| s.ends_with(';')) {
+            span.end = self.code_end(span.end - 1);
+        }
+        span
+    }
+
+    fn property(&mut self, span: Span, name: &str, key: String, value: Option<&Expression<'_>>) {
+        if let Some(body) = value.and_then(callable) {
+            self.item(span.start, format!("fn {name}.{key}"), Function, body);
+        } else {
+            self.item(
+                span.start,
+                format!("field {name}.{key}"),
+                Field,
+                self.member_span(span),
+            );
+        }
+    }
+
+    fn class(&mut self, c: &Class<'_>, name: &str) {
+        let mut implementation = None;
+        for m in c.body.body.iter().rev() {
+            let span = m.span();
+            let next = implementation.take();
+            match m {
+                ClassElement::MethodDefinition(m) => {
+                    let site = format!("fn {name}.{}", self.key(&m.key, m.computed));
+                    let body = m
+                        .value
+                        .body
+                        .as_ref()
+                        .map(|b| b.span)
+                        .or_else(|| next.filter(|(s, _)| s == &site).map(|(_, b)| b));
+                    implementation = body.map(|b| (site.clone(), b));
+                    self.item(
+                        span.start,
+                        site,
+                        Function,
+                        body.unwrap_or_else(|| self.member_span(span)),
+                    );
+                }
+                ClassElement::PropertyDefinition(p) => {
+                    self.property(span, name, self.key(&p.key, p.computed), p.value.as_ref())
+                }
+                ClassElement::AccessorProperty(p) => {
+                    self.property(span, name, self.key(&p.key, p.computed), p.value.as_ref())
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Index<'_> {
@@ -346,6 +406,16 @@ impl<'a> Visit<'a> for Index<'_> {
 
     fn enter_node(&mut self, node: AstKind<'a>) {
         match node {
+            AstKind::Class(c) => {
+                if let Some(name) = self
+                    .classes
+                    .remove(&c.span.start)
+                    .or_else(|| c.id.as_ref().map(|id| self.label(id.span).to_owned()))
+                    .or_else(|| c.is_declaration().then(|| "default".to_owned()))
+                {
+                    self.class(c, &name);
+                }
+            }
             AstKind::Function(f) => {
                 if let (Some(id), Some(body)) = (&f.id, &f.body) {
                     let name = self.label(id.span);

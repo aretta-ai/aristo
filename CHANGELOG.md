@@ -71,6 +71,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a retry cannot erase the triggering claim or combine comments and target ranges from different parses.
 - core: the fallback records exact import types, variance annotations and overload bodies from the original file.
 - core: the fallback preserves bound arrows, object methods and computed brackets without inventing targets in multi-variable statements.
+- core: class expressions, accessors and enum members retain their owner and exclude delimiter semicolons on retry.
 
 ## [0.8.4] — 2026-10-19
 
