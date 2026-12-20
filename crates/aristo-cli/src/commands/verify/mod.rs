@@ -127,16 +127,12 @@ pub(crate) fn run(
     // commit to the index.
     crate::session::guard::ensure_no_active_session(&ws, "aristo verify")?;
 
-    // Migrate any legacy single-file pending queue before this run produces
-    // new work. Idempotent.
-    pending::migrate_legacy_pending_if_present(&ws)?;
-
     let filters = parse_filters(filter_strings)?;
     let cfg = ws.load_config();
 
     let mut stats = Stats::default();
     let mut pending_neural: Vec<&AnnotationId> = Vec::new();
-    let mut pending_test: usize = 0;
+    let mut pending_test = Vec::new();
     let mut pending_full: Vec<&AnnotationId> = Vec::new();
     // Canon-bound `verify="full"` entries skipped as clean — the only
     // skips that can explain an empty canon-verify dispatch set (the
@@ -173,17 +169,10 @@ pub(crate) fn run(
             VerifyLevel::Method(VerifyMethod::Neural) => {
                 pending_neural.push(id);
             }
-            VerifyLevel::Method(VerifyMethod::Test) => pending_test += 1,
+            VerifyLevel::Method(VerifyMethod::Test) => pending_test.push(id),
             VerifyLevel::Method(VerifyMethod::Full) => pending_full.push(id),
         }
     }
-
-    let enqueued = if !pending_neural.is_empty() {
-        pending::enqueue_pending(&ws, &index, &pending_neural)?
-    } else {
-        0
-    };
-    let _ = enqueued; // count surfaced via emit_summary below
 
     // Partition `verify="full"` entries into canon-bound (kanon: /
     // aristos:) vs. non-canon. Canon-bound entries dispatch through
@@ -191,12 +180,15 @@ pub(crate) fn run(
     // verify=full design path (see docs/deferred/verify-test-design.md).
     let (canon_full, other_full) = canon_dispatch::partition_full(&index, &pending_full);
 
-    emit_summary(
-        &stats,
-        pending_neural.len(),
-        pending_test,
-        canon_full.len() + other_full.len(),
-    );
+    preflight_methods(&pending_test, &other_full)?;
+
+    pending::migrate_legacy_pending_if_present(&ws)?;
+    let pending_count = if pending_neural.is_empty() {
+        0
+    } else {
+        pending::enqueue_pending(&ws, &index, &pending_neural)?
+    };
+    emit_summary(&stats, pending_count);
 
     // §14 canon-verify dispatch. Auth required (user-confirmed in
     // session): without an arta_* token, server-side authorization
@@ -240,19 +232,30 @@ pub(crate) fn run(
         eprintln!("{warning}");
     }
 
-    // Slice 23 ships neural via the in-agent skill route. test +
-    // non-canon-bound full were originally milestone E slices 24/26
-    // but are deferred to post-MVP pending the spec-schema +
-    // injection-mechanism design. Canon-bound full is now live (§14);
-    // the deferred design only governs the non-canon path.
-    if pending_test > 0 {
+    Ok(())
+}
+
+#[aristo::intent(
+    "An unsupported verification method anywhere in the selected work \
+     rejects the entire dispatch before queue migration, local enqueue \
+     or server requests. An error must not leave a partial run behind.",
+    verify = "test",
+    id = "unsupported_verification_modes_prevent_partial_dispatch"
+)]
+fn preflight_methods(
+    pending_test: &[&AnnotationId],
+    other_full: &[&AnnotationId],
+) -> CliResult<()> {
+    if let Some(id) = pending_test.first() {
+        eprintln!("  • {id}: select supported claims with `aristo verify --filter id=<id>`");
         return Err(CliError::NotImplemented {
             what: "aristo verify (verify=\"test\")",
             hint: "test-pipeline execution is planned post-MVP; the annotation \
                    stays recorded and will run once it ships",
         });
     }
-    if !other_full.is_empty() {
+    if let Some(id) = other_full.first() {
+        eprintln!("  • {id}: select supported claims with `aristo verify --filter id=<id>`");
         return Err(CliError::NotImplemented {
             what: "aristo verify (verify=\"full\") for non-canon-bound entries",
             hint: "non-canon full verification is planned post-MVP. Canon-bound \
@@ -414,7 +417,7 @@ struct Stats {
     skipped_clean: usize,
 }
 
-fn emit_summary(stats: &Stats, pending_neural: usize, pending_test: usize, pending_full: usize) {
+fn emit_summary(stats: &Stats, pending_neural: usize) {
     let total_skipped = stats.skipped_doc_only + stats.skipped_clean;
     let reason: String = match (stats.skipped_doc_only, stats.skipped_clean) {
         (_, 0) => "documentation-only".to_string(),
@@ -442,7 +445,6 @@ fn emit_summary(stats: &Stats, pending_neural: usize, pending_test: usize, pendi
             "  files; run `aristo verify --apply-verdicts` to validate and apply them to the index."
         );
     }
-    let _ = (pending_test, pending_full); // surfaced by the NotImplemented error after this fn
 }
 
 fn parse_filters(filter_strings: &[String]) -> CliResult<Vec<Filter>> {

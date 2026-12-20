@@ -22,6 +22,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: submit and apply identify which original claim or code hash changed and show how to fetch a new task.
 - cli: reruns leave the previous proof available to audit. A successful submission backs it up before replacement.
 - cli: applying an existing proof no longer consumes pending or claimed work for the same id.
+- cli: a mixed selection with an unavailable runner fails before migration, enqueue or server dispatch.
 
 ## [0.8.4] — 2026-10-19
 

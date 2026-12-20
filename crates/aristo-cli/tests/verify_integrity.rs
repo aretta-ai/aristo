@@ -171,3 +171,27 @@ fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
     p.run(&["verify", "--apply-verdicts"]).success();
     p.assert_queue(0, 1);
 }
+
+#[test]
+fn unsupported_dispatch_modes_fail_before_queue_or_proof_changes() {
+    for mode in ["test", "full"] {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        let prior = fs::read(p.path().join(PROOF)).unwrap();
+        p.source(&format!(
+            r#"{SOURCE}// @aristo intent("Returns one.", verify = "{mode}", id = "one")
+int one(void) {{ return 1; }}
+"#
+        ));
+        p.run(&["stamp", "--skip-canon"]).success();
+        let legacy = p.path().join(".aristo/pending-neural.toml");
+        fs::write(&legacy, "schema_version = 1\npending = []\n").unwrap();
+        p.run(&["verify", "--rerun"])
+            .code(64)
+            .stderr(contains("one"))
+            .stderr(contains("--filter id="));
+        assert!(legacy.is_file());
+        p.assert_queue(0, 0);
+        assert_eq!(fs::read(p.path().join(PROOF)).unwrap(), prior);
+    }
+}
