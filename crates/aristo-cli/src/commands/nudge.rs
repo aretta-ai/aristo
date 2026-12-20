@@ -19,7 +19,7 @@
 //! the backlog). The ambient user-facing surface is `aristo statusline`.
 //!
 //! The union function [`build_inputs`] is the COMPUTE join the scorer reads:
-//! the index-derived [`Metrics`] plus the runtime facts only the cli can see
+//! the index-derived [`aristo_core::metrics::Metrics`] plus runtime facts only the cli can see
 //! (reviewed map, proof-reviewed map, edit-window baseline, sign-in). It is
 //! read-only and never fails the caller on missing pieces — a nudge surface
 //! must degrade quietly, never break a workflow.
@@ -27,14 +27,13 @@
 use std::io::Read;
 
 use aristo_core::config::{Aggressiveness, ConfigFile};
-use aristo_core::metrics::Metrics;
-use aristo_core::walk::{count_fns_per_module_with, WalkOptions};
 
 use crate::commands::index::workspace_or_error;
+use crate::commands::metrics::project_metrics;
 use crate::commands::show::load_index;
 use crate::nudge::state::{Baseline, NudgeState, STATE_FILENAME};
 use crate::nudge::{score, throttle, Audience, Decision, EngineInputs};
-use crate::{CliError, CliResult, Workspace};
+use crate::{CliResult, Workspace};
 
 /// Which Claude Code hook event this invocation is serving (or `None` for the
 /// human introspection readout).
@@ -228,13 +227,7 @@ pub(crate) fn build_inputs(
 ) -> CliResult<EngineInputs> {
     let index = load_index(ws)?;
 
-    // Coverage denominator for the tier formula (read-only walk, as in badge).
-    let fn_counts =
-        count_fns_per_module_with(&ws.root, &WalkOptions::none()).map_err(|e| CliError::Other {
-            message: format!("failed to walk source for metrics coverage: {e}"),
-            exit_code: 1,
-        })?;
-    let metrics = Metrics::from_index(&index, &fn_counts, config.verify.default_method);
+    let metrics = project_metrics(ws, &index, config)?;
 
     // Unreviewed authored intents: every index intent the reviewed map doesn't
     // currently vouch for (absent, unmarked, or hash-drifted). The same
