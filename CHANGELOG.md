@@ -107,6 +107,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: neural dispatch shows the project’s Pi or Claude Code verification command and gives neutral advice when neither is installed.
 - cli: Pi checks detect partial installs and stale payloads without rewriting current files or changing their timestamps.
 - cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
+- skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
 
 ## [0.8.4] — 2026-10-19
 
