@@ -35,6 +35,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: verification now teaches scoped dispatch to the per-id queue rather than the retired single-file request.
 - docs: the index decision records when reads re-check source, which proofs strict audit requires and how shallow history affects CI.
 - cli: strict audit no longer warns outside Git. Required evidence still needs history, and a shallow checkout still warns.
+- cli: new audit workflows fetch the full history needed to check for deleted proofs.
 
 ## [0.8.4] — 2026-10-19
 

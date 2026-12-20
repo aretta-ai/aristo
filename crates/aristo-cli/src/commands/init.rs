@@ -66,8 +66,8 @@ const GH_WORKFLOW_STARTER: &str = "\
 # aristo-action. No token needed; runs entirely on the runner. `audit` maps to
 # `aristo verify --audit --strict`: it regenerates the index from source +
 # .aristo/proofs/ (the index is a gitignored cache, never committed) and reds
-# on any stale (code drifted from its proof), refuted, or orphan proof. A fresh
-# repo has no such debt, so --strict is safe here.
+# on stale, refuted or orphan proofs and tracked proofs deleted while their
+# claims remain. Never-verified claims do not fail this gate.
 #
 # Heavy canon verification (`aristo verify`) is a separate workflow: run
 # `aristo init --ci-verify` to also generate aristo-verify.yml.
@@ -78,6 +78,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Compare tracked proofs with the PR or push base.
       - uses: aretta-ai/aristo-action@v1
         with:
           checks: audit, lint, doc
