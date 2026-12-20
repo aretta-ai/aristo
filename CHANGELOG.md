@@ -122,6 +122,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
 - docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
+- aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
 
 ## [0.8.4] — 2026-10-19
 

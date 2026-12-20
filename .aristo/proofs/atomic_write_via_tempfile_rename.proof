@@ -1,30 +1,90 @@
 [verdict]
-type = "inconclusive"
+type = "verified"
 method = "neural"
-produced_at_text_hash = "sha256:bdb434ee177536ea137913a9c9ef700c2e326b2a07d2ad1942321b17e6ebff73"
-produced_at_body_hash = "sha256:bfc96b6fc698f698f92a72755df20ac53d9efed94db82d515643affe8cd3c0c5"
-produced_by = "aristo-neural-verifier@v0.0.5"
-attempts = 2
-property_kind = "invariant"
+produced_at_text_hash = "sha256:0c10e0c886dff21fa103023271732a054b834c22785675ca63532cb681612d8d"
+produced_at_body_hash = "sha256:8128c979a004c45d1511685d567952e49d373949591c508e084d8279b7618b9d"
+produced_by = "aristo-neural-verifier@v0.8.4"
+attempts = 3
+property_kind = "safety"
 
-[inconclusive.gap]
-description = """The function body is short and locally consistent with both claims: it writes to `target.with_extension("toml.tmp")` (a fixed `.toml.tmp` suffix derived deterministically from the target path — no randomness, no PID, no timestamp), then `fs::rename(&tmp, target)`. Two gaps prevent a "verified" verdict:
+[verified.proof]
+conclusion = "atomic_write refuses the reserved .tmp suffix and publishes only a fully written, exclusively created sibling file. Within the stated alias boundary, concurrent calls and writer crashes leave readers of the target with the prior state or a complete replacement."
 
-(1) Claim 1 (atomicity: prior-or-new, never partial) rests on the OS guarantee that `rename(2)` within a single filesystem is atomic with respect to crashes, and on the temp file living in the same directory (hence same filesystem) as the target. `with_extension("toml.tmp")` keeps the temp in the same parent dir, so the same-filesystem condition is structurally enforced — but the atomicity of `rename` itself is an external trust (POSIX rename, Windows MoveFileEx semantics) that the project has not declared as an `assume` in `.aristo/index.toml`. Without that ground, the chain "rename succeeds atomically ⇒ target is prior-or-new" has no cited foundation.
+[[verified.proof.steps]]
+path = "0"
+claim = "No concurrent call can publish another call's unfinished bytes: staging names are reserved, live stages are exclusive, and only a completed stage can replace the target."
+relation_to_parent = "decomposes"
+subgoal_paths = [
+    "0.0",
+    "0.1",
+    "0.2",
+]
 
-(2) Claim 2 has two sub-parts. The "fixed suffix → concurrent clash" sub-part is directly evident in source: `with_extension("toml.tmp")` is deterministic, so two concurrent `atomic_write` calls against the same target produce identical `tmp` paths and the second `fs::write` will race or overwrite the first. However, the "we surface loudly" sub-part is NOT observable at this site. `fs::write` opens with default flags (no `O_EXCL`, no advisory lock), so a concurrent second writer silently overwrites the first writer's tmp bytes; the second `fs::rename` then may move a torn-byte temp into place. Any loud surfacing of the user-error condition would have to come from a higher layer (e.g., a workspace lock acquired before calling `atomic_write`), and no such layer is cited as a ground here. The clash exists; the loudness is unsubstantiated at this site.
+[[verified.proof.steps.grounds]]
+kind = "composition"
+reason = "Name separation and exclusive creation isolate writes from the target and each other; the completion check and atomic rename then make each publication a single change of the target binding."
 
-Both gaps are about missing cited grounds rather than refutations, so the appropriate verdict is inconclusive with suggested annotations that would close each gap."""
-unfilled_path = "0"
+[[verified.proof.steps]]
+path = "0.0"
+claim = "A target ending in .tmp after ignoring case and trailing dots or spaces is rejected before filesystem mutation."
+relation_to_parent = "decomposes"
 
-[[inconclusive.gap.suggested_annotations]]
-kind = "assume"
-suggested_text = "On all supported platforms (POSIX and Windows), `std::fs::rename` from a source path to a destination path within the same filesystem is atomic with respect to crashes: any observer of the destination path sees either the prior inode/contents or the new inode/contents, never a partial write. Same-filesystem is structurally enforced here because the temp path is `target.with_extension(\"toml.tmp\")`, which keeps the temp in the target's parent directory."
-at_site = "fn atomic_write (crates/aristo-cli/src/commands/index.rs:293)"
-rationale = "Claim 1 ('crash mid-write leaves either prior or new, never partial') reduces to the OS-level atomicity of `rename` plus the same-directory placement of the temp file. The same-directory part is visible in source; the atomicity part is an external OS contract that must be declared as an `assume` so the verifier can cite it. Without this assume, the proof of claim 1 has no foundation step."
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "273-285"
+code_text_hash = "sha256:7bc3488a2967f90bdeab3b9e014c0599fe3ad80d3a90de6b8966df43bd35ea57"
+reason = "The final filename is tested before parent creation or staging, and a match returns an error."
 
-[[inconclusive.gap.suggested_annotations]]
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "301-305"
+code_text_hash = "sha256:1959a2e3716043b9cee0c78bc98e357254485ecab606ead5122704aede438781"
+reason = "Lossy conversion preserves an ASCII suffix. Repeated trailing dots and spaces are trimmed, then the final four bytes are compared to .tmp ignoring ASCII case, including when the name is exactly .tmp."
+
+[[verified.proof.steps]]
+path = "0.1"
+claim = "Each successful staging open owns a new file in the target directory, distinct from every live or abandoned stage and, barring the excluded aliases, from every accepted target."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
+kind = "prior-step"
+path = "0.0"
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "307-319"
+code_text_hash = "sha256:c83c7591dbff3364f6b5693c890464b326470f6fce9cf1cc71478469f111dc25"
+reason = "with_file_name replaces only the basename with .aristo-{pid}-{seq}.toml.tmp. File::create_new atomically requires absence; a collision, including PID reuse after a crash, advances the counter and retries without opening or truncating the existing file. Other errors abort."
+
+[[verified.proof.steps.grounds]]
 kind = "intent"
-suggested_text = "Concurrent invocation of indexer commands against the same workspace is rejected at the workspace boundary by an exclusive lock acquired before any `atomic_write` call. The lock failure is surfaced loudly to the user as 'another aristo process is using this workspace'. `atomic_write` itself does not detect concurrency — it relies on the upstream lock to ensure single-writer semantics, and the fixed `.toml.tmp` suffix is the deliberate fallback signal: if the lock were ever bypassed, the two writers would race on the same tmp path rather than silently coexisting under randomized suffixes."
-at_site = "fn atomic_write (crates/aristo-cli/src/commands/index.rs:293)"
-rationale = "Claim 2's 'surface loudly' sub-part is not visible at the `atomic_write` call site — `fs::write` uses default open flags (no `O_EXCL`, no advisory lock), so a second concurrent writer silently overwrites the first's tmp bytes. The loud surfacing must come from a higher layer (a workspace lock). Either that layer exists and should be cited as an intent ground here, or the 'surface loudly' clause of the intent is overclaiming what `atomic_write` alone provides. An intent at the workspace-lock site, cross-referenced from here, would close the gap; absent that, this intent should be narrowed to drop the 'surface loudly' clause and the fixed-suffix justification should be reframed as 'no false sense of safety from a unique-tmp-path' rather than 'loud surfacing'."
+id = "queue_ignores_non_task_files"
+at_text_hash = "sha256:67ad2e5f805068e6b167a180e88133d46a1200e7bd115a5afad317a56f73d678"
+relation = "excludes-counterexample"
+reason = "For queue writes the dot-prefixed .tmp stage is not a task, so concurrent queue consumers cannot claim or move it."
+
+[[verified.proof.steps]]
+path = "0.2"
+claim = "A process crash before publication can leave only private staging data, not a partial target. At publication a reader sees the old binding or the completed replacement, even if multiple writers race."
+relation_to_parent = "composes"
+
+[[verified.proof.steps.grounds]]
+kind = "prior-step"
+path = "0.1"
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "286-295"
+code_text_hash = "sha256:18c0b3f039fd54847d0a0f440a04aa9554b04f771e6d2a5d437b33df9e3541cd"
+reason = "write_all must accept the entire content slice before and_then can call rename. The handle is dropped first; on write or rename error only the staging path is cleaned up. No call writes through an already published handle."
+
+[[verified.proof.steps.grounds]]
+kind = "assume"
+id = "posix_rename_is_atomic_on_local_filesystem"
+at_text_hash = "sha256:1352ccdb307e21ed758a042333198b50f2b0d334f50ff2e9ac305d584fdcca96"
+relation = "instantiates"
+reason = "The sibling paths put the rename on one local filesystem. Each successful rename switches the target atomically, so a crash cannot expose an intermediate binding. A reader already holding an open file continues reading that version while later opens see a complete published version."
