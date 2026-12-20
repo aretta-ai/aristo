@@ -81,9 +81,7 @@ fn apply_plan(ws: &Workspace, index: &IndexFile, plan: RenamePlan) -> CliResult<
         atomic_write_bytes(&abs, &bytes)?;
     }
 
-    // 2. Artifact moves. Each is a single rename — no atomic temp dance
-    // (the destination is a fresh id-safe filename; collisions were
-    // ruled out at validation since the new id wasn't in the index).
+    // 2. Artifact moves. The plan checked each destination before any edits.
     for mv in &plan.artifact_moves {
         if let Some(parent) = mv.to.parent() {
             fs::create_dir_all(parent).map_err(CliError::Io)?;
@@ -402,6 +400,21 @@ fn compute_plan(ws: &Workspace, index: &IndexFile, parsed: &ParsedRename) -> Cli
         let from_path = ws.aristo_dir().join(subdir).join(&old_name);
         if from_path.is_file() {
             let to_path = ws.aristo_dir().join(subdir).join(&new_name);
+            // A file can outlive its index entry. A rename would replace it
+            // even if it were a dangling symlink.
+            match fs::symlink_metadata(&to_path) {
+                Ok(_) => {
+                    return Err(CliError::Other {
+                        message: format!(
+                            "rename: refusing to overwrite `.aristo/{subdir}/{new_name}`. \
+                             Choose another id or move the existing file first."
+                        ),
+                        exit_code: 1,
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(CliError::Io(e)),
+            }
             artifact_moves.push(ArtifactMove {
                 from: from_path,
                 to: to_path,
@@ -1296,6 +1309,31 @@ mod tests {
                 _ => panic!("expected single-parent form"),
             },
             _ => panic!("expected intent"),
+        }
+    }
+
+    #[test]
+    fn rename_preserves_existing_artifacts_for_an_unindexed_target() {
+        let src = r#"#[aristo::intent("x", id = "alpha")] fn f() {}"#;
+        for (dir, ext) in [("proofs", "proof"), ("critiques", "critique")] {
+            let (_tmp, ws) = ws_with_source(&[("src/lib.rs", src)]);
+            let index = build_index(&[("alpha", intent("src/lib.rs", "fn f (line 1)"))]);
+            let parsed = parse_and_validate("alpha", "beta", &index).unwrap();
+            let artifacts = ws.aristo_dir().join(dir);
+            fs::create_dir_all(&artifacts).unwrap();
+            let old = artifacts.join(format!("alpha.{ext}"));
+            let target = artifacts.join(format!("beta.{ext}"));
+            fs::write(&old, "original artifact").unwrap();
+            fs::write(&target, "existing artifact").unwrap();
+
+            let result =
+                compute_plan(&ws, &index, &parsed).and_then(|plan| apply_plan(&ws, &index, plan));
+            assert_eq!(fs::read_to_string(target).unwrap(), "existing artifact");
+            assert_eq!(fs::read_to_string(old).unwrap(), "original artifact");
+            assert_eq!(fs::read_to_string(ws.root.join("src/lib.rs")).unwrap(), src);
+            assert!(!ws.index_path().exists());
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(&format!("beta.{ext}")), "{error}");
         }
     }
 
