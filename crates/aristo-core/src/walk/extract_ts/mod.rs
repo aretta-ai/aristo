@@ -28,6 +28,8 @@ use crate::walk::extract::{make_annotation, AnnotationForm, ExtractError, Extrac
 use targets::Target;
 
 #[cfg(test)]
+mod parity;
+#[cfg(test)]
 mod tests;
 
 /// Which tree-sitter grammar parses a file. TypeScript files use the

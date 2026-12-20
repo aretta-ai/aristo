@@ -175,3 +175,30 @@ fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
     }
     Ok(found)
 }
+
+// Bypass the scoped thread's panic-to-failure conversion in this test.
+// Even a truncated multibyte token must not make Oxc offsets unsafe.
+#[test]
+fn forced_parser_handles_truncation_at_every_byte() {
+    let src = concat!(
+        "// @aristo intent(\"类型\")\r\n",
+        "type T = import('🦀').Y<string>;\r\n",
+        "class Ω {\r\n",
+        "  // @aristo intent(\"field\")\r\n",
+        "  [ /*雪*/ '🔑' /* 🧊 */ ] = 'λ' /* end */ ;\r\n",
+        "}",
+    );
+    for end in 0..src.len() {
+        let prefix = String::from_utf8_lossy(&src.as_bytes()[..end]);
+        let _ = parse(&prefix, TsDialect::TypeScript);
+    }
+    let forced = parse(src, TsDialect::TypeScript).unwrap().unwrap();
+    assert_eq!(
+        forced.bodies,
+        ["import('🦀').Y<string>", "[ /*雪*/ '🔑' /* 🧊 */ ] = 'λ'"]
+    );
+    assert_eq!(
+        super::parity::compare(src, TsDialect::TypeScript).unwrap(),
+        forced.rows
+    );
+}

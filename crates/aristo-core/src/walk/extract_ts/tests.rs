@@ -7,7 +7,7 @@ use crate::index::{
 use crate::walk::extract::{AnnotationForm, ParentRaw};
 
 fn extract(source: &str) -> Vec<ExtractedAnnotation> {
-    extract_from_ts_source(source, TsDialect::TypeScript).unwrap()
+    parity::compare(source, TsDialect::TypeScript).unwrap()
 }
 
 fn check(ann: &ExtractedAnnotation, site: &str, region: CoveredRegion, body: &str) {
@@ -17,7 +17,7 @@ fn check(ann: &ExtractedAnnotation, site: &str, region: CoveredRegion, body: &st
 }
 
 fn rejects(source: &str, line: usize) {
-    let result = extract_from_ts_source(source, TsDialect::TypeScript);
+    let result = parity::compare(source, TsDialect::TypeScript);
     assert!(
         matches!(&result, Err(ExtractError::TsParse(msg)) if msg.contains(&format!("line {line}"))),
         "{source:?}: {result:?}"
@@ -123,7 +123,7 @@ const d = <div>
 // @aristo intentional("not the keyword")
 // @aristo intent("real")
 export const App = () => <p>{a}</p>;"#;
-    let anns = extract_from_ts_source(src, TsDialect::Tsx).unwrap();
+    let anns = parity::compare(src, TsDialect::Tsx).unwrap();
     assert_eq!(anns.len(), 1);
     check(&anns[0], "fn App", Function, "<p>{a}</p>");
 }
@@ -852,7 +852,7 @@ fn validated_tsx_retry_does_not_promote_jsx_text_to_a_directive() {
         "// @aristo intent(\"genuine\")\n",
         "type X = import('pkg').Y<number>;",
     );
-    let anns = extract_from_ts_source(src, TsDialect::Tsx).unwrap();
+    let anns = parity::compare(src, TsDialect::Tsx).unwrap();
     assert_eq!(anns.len(), 2);
     check(
         &anns[0],

@@ -73,6 +73,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: the fallback preserves bound arrows, object methods and computed brackets without inventing targets in multi-variable statements.
 - core: class expressions, accessors and enum members retain their owner and exclude delimiter semicolons on retry.
 - core: only a rejected target can trigger a second parse. Modern syntax no longer hides claims in otherwise valid files.
+- core: the corpus and unit tests now compare exact covered bytes, claim metadata and rejection lines across parsers.
 
 ## [0.8.4] — 2026-10-19
 
