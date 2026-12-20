@@ -63,6 +63,7 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
     let item = unwrap_declaration(outer);
     let declaration = outer;
     let body = || item.child_by_field_name("body");
+    let named = || name(item, src);
     let (site, region, body) = match item.kind() {
         "function_declaration"
         | "generator_function_declaration"
@@ -74,6 +75,19 @@ pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> 
             Function,
             body().unwrap_or(outer),
         ),
+        "class_declaration" | "abstract_class_declaration" | "class" => (
+            format!("class {}", named().unwrap_or("default")),
+            Type,
+            body()?,
+        ),
+        "interface_declaration" => (format!("interface {}", named()?), Type, body()?),
+        "enum_declaration" => (format!("enum {}", named()?), Type, body()?),
+        "type_alias_declaration" => (
+            format!("type {}", named()?),
+            Type,
+            item.child_by_field_name("value")?,
+        ),
+        "internal_module" | "module" => (format!("mod {}", named()?), ModuleInlineBody, body()?),
         _ => return None,
     };
     Some(Target {

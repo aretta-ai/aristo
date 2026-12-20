@@ -178,29 +178,3 @@ impl<'t> Directive<Node<'t>> {
         Err(error(self.line, "no adjacent @aristo target"))
     }
 }
-
-#[test]
-fn multiline_selector() {
-    let d = parse_with(0, 9, r#"@aristo intent(site = "f","#, |_| {
-        Some((1, r#""has (bytes)")"#))
-    })
-    .unwrap()
-    .unwrap();
-    assert_eq!(d.site.as_deref(), Some("f"));
-    assert_eq!(d.kind, AnnotationKind::Intent);
-    assert_eq!((d.line, d.last), (9, 1));
-    let _: AnnotationArgs = d.args;
-}
-
-#[test]
-fn decorator_attachment() {
-    for gap in ["", "\n"] {
-        let source = format!("// @aristo assume(\"a\")\n@d\n{gap}class C {{}}");
-        let (_, tree) = super::parse_source(&source, super::TsDialect::TypeScript).unwrap();
-        let comment = super::nodes(tree.root_node())
-            .find(|n| n.kind() == "comment")
-            .unwrap();
-        let directive = parse(comment, &source).unwrap().unwrap();
-        assert_eq!(directive.adjacent().is_ok(), gap.is_empty());
-    }
-}

@@ -57,6 +57,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: only line comments in code start claims. A blank line before the target detaches a claim, even after a decorator.
 - core: a function target keeps its outer declaration separate from the block covered by a proof.
 - core: function claims record the directive line and hash the block without trailing comments.
+- core: type aliases cover their value, classes and modules their block.
 
 ## [0.8.4] — 2026-10-19
 
