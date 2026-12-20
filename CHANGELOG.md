@@ -120,6 +120,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
 - core: the TypeScript oracle injects claims and directive decoys into real code and checks that the injection changes no target.
 - cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
+- docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
 
 ## [0.8.4] — 2026-10-19
 
