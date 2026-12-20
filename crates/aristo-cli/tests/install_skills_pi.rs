@@ -1,6 +1,8 @@
 //! Drive the real CLI with a disposable project and home directory.
 use std::fs;
+use std::time::SystemTime;
 
+use aristo_core::hash::body_hash;
 use assert_cmd::Command;
 use predicates::str::contains;
 use tempfile::TempDir;
@@ -8,6 +10,7 @@ use tempfile::TempDir;
 const INSTALL: &[&str] = &["install-skills", "--agent", "pi"];
 const REMOVE: &[&str] = &["uninstall-skills", "--agent", "pi"];
 const EXT: &str = ".pi/extensions/aristo.ts";
+const HELP: &str = ".pi/skills/aristo-help/SKILL.md";
 
 fn cli(dir: &TempDir, args: &[&str]) -> Command {
     let home = dir.path().join("home");
@@ -52,4 +55,98 @@ fn project_only_even_for_generic_audit_and_heal() {
     }
     assert_eq!(fs::read_to_string(global).unwrap(), "mine");
     assert!(!d.path().join(".pi").exists());
+}
+
+#[test]
+fn unchanged_install_preserves_bytes_and_mtimes() {
+    let d = TempDir::new().unwrap();
+    cli(&d, INSTALL)
+        .assert()
+        .success()
+        .stdout(contains("9 Pi skills"))
+        .stdout(contains("extension"))
+        .stdout(contains("Shipyard"))
+        .stdout(contains("/skill:aristo-help"));
+    for path in ["AGENTS.md", ".claude", ".agents", "home/.pi"] {
+        assert!(!d.path().join(path).exists());
+    }
+    let mut files = Vec::new();
+    for entry in walkdir::WalkDir::new(d.path().join(".pi")) {
+        let e = entry.unwrap();
+        if e.file_type().is_file() {
+            let path = e.path();
+            let bytes = fs::read_to_string(path).unwrap();
+            assert!(bytes.contains("aristo-managed: sha256:"));
+            assert!(bytes.contains(concat!("sdk_version: ", env!("CARGO_PKG_VERSION"))));
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH)
+                .unwrap();
+            files.push((
+                path.to_owned(),
+                bytes,
+                path.metadata().unwrap().modified().unwrap(),
+            ));
+        }
+    }
+    assert_eq!(files.len(), 10);
+    cli(&d, INSTALL).assert().success();
+    cli(&d, INSTALL)
+        .arg("--check")
+        .assert()
+        .success()
+        .stdout(contains("current"));
+    cli(&d, INSTALL).arg("--update").assert().success();
+    for (path, bytes, time) in files {
+        assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), time);
+    }
+}
+
+#[test]
+fn partial_or_old_is_stale_and_repairable() {
+    let d = TempDir::new().unwrap();
+    cli(&d, INSTALL).assert().success();
+    cli(&d, INSTALL)
+        .arg("--hook-format")
+        .assert()
+        .success()
+        .stdout("");
+    for (missing, heal) in [(EXT, INSTALL), (HELP, &["install-skills"][..])] {
+        let path = d.path().join(missing);
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        cli(&d, INSTALL)
+            .arg("--check")
+            .assert()
+            .code(1)
+            .stdout(contains("stale"))
+            .stdout(contains("aristo install-skills --agent pi --update"));
+        cli(&d, INSTALL)
+            .arg("--hook-format")
+            .assert()
+            .success()
+            .stdout(contains("SessionStart"))
+            .stdout(contains("aristo install-skills --agent pi --update"));
+        assert!(!path.exists());
+        cli(&d, heal).arg("--update").assert().success();
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    let path = d.path().join(EXT);
+    let current = fs::read_to_string(&path).unwrap();
+    let old = current
+        .split_once('\n')
+        .unwrap()
+        .1
+        .replace(env!("CARGO_PKG_VERSION"), "0.1.2");
+    fs::write(
+        &path,
+        format!("// aristo-managed: {}\n{old}", body_hash(&old)),
+    )
+    .unwrap();
+    cli(&d, INSTALL).arg("--check").assert().code(1);
+    cli(&d, INSTALL).arg("--update").assert().success();
+    assert_eq!(fs::read_to_string(path).unwrap(), current);
 }
