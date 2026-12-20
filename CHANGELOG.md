@@ -90,6 +90,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: `aristo init` excludes dist, build, out, .next and coverage trees when creating a TypeScript project configuration.
 - cli: CI checks generated configuration and verifies that vendored and built copies do not duplicate authored claims.
 - docs: the TypeScript front-end decision explains attachment, selectors, hash boundaries and the choice of a validated fallback.
+- core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
 
 ## [0.8.4] — 2026-10-19
 

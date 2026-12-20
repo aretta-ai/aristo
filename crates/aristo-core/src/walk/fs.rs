@@ -3,10 +3,8 @@
 //!
 //! Built-in ignore set excludes the directories that are never source: build
 //! output (`target/`), version control (`.git/`), Aristo state
-//! (`.aristo/`), and Node modules (`node_modules/`). Adding more ignore
-//! roots is a `WalkOptions` field future slices extend; defaults stay
-//! minimal so the common case "Cargo project at the workspace root" needs
-//! no configuration.
+//! (`.aristo/`), and Node modules (`node_modules/`). The generated Pi
+//! extension is excluded individually; other Pi extensions are source.
 //!
 //! Output paths are returned relative to the walk root, in lexicographic
 //! order, so `aristo stamp` writes a deterministic `.aristo/index.toml`
@@ -93,11 +91,9 @@ impl WalkOptions {
         Ok(Self { excludes })
     }
 
-    /// True iff `rel` (a path relative to the walk root) matches any
-    /// configured exclude pattern. `false` if no excludes are
-    /// configured. Public so non-walker code (e.g. `aristo lint --fix`,
-    /// which has its own file-iteration loop) can apply the same
-    /// filter consistently.
+    /// True for Aristo-generated files and configured exclude patterns.
+    /// Non-walker code (e.g. `aristo lint --fix`) can apply the same filter
+    /// by passing a path relative to the walk root.
     #[aristo::intent(
         "Path components are joined with forward slashes before glob \
          matching, so the same aristo.toml exclude list works on POSIX \
@@ -109,6 +105,10 @@ impl WalkOptions {
         id = "walk_excludes_normalize_to_forward_slash"
     )]
     pub fn excludes_path(&self, rel: &Path) -> bool {
+        // Pi can be installed in a package below a monorepo's walk root.
+        if rel.ends_with(PI_EXTENSION_PATH) {
+            return true;
+        }
         if self.excludes.is_empty() {
             return false;
         }
@@ -127,6 +127,10 @@ impl WalkOptions {
 /// directory entry's basename (not the full path), so `vendor/target/` is
 /// also skipped.
 const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modules"];
+
+/// Reserved project-relative output of `aristo install-skills --agent pi`.
+/// The installer and both source walks share this exact path.
+pub const PI_EXTENSION_PATH: &str = ".pi/extensions/aristo.ts";
 
 /// The source languages Aristo extracts annotations from, selected by file
 /// extension. Each dispatches to its own front-end but produces the same
@@ -384,6 +388,36 @@ mod tests {
             found.into_iter().map(|a| a.file).collect::<Vec<_>>(),
             expected
         );
+    }
+
+    #[test]
+    fn pi_extension_is_neither_source_nor_coverage_but_its_neighbors_are() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for prefix in ["", "packages/client/"] {
+            for file in ["aristo.ts", "custom.ts"] {
+                write(
+                    root,
+                    &format!("{prefix}.pi/extensions/{file}"),
+                    "// @aristo intent(\"runs once\")\nfunction run() {}",
+                );
+            }
+        }
+        let expected = [
+            PathBuf::from(".pi/extensions/custom.ts"),
+            PathBuf::from("packages/client/.pi/extensions/custom.ts"),
+        ];
+        let found = walk_directory(root).unwrap();
+        assert_eq!(
+            found.into_iter().map(|a| a.file).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            walk_for_freshness(root).unwrap(),
+            expected.each_ref().map(|p| root.join(p))
+        );
+        let counts = crate::walk::count_fns_per_module(root).unwrap();
+        assert_eq!(counts.into_keys().collect::<Vec<_>>(), expected);
     }
 
     #[test]
