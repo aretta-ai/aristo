@@ -187,6 +187,32 @@ fn uses_exact_target_node_bytes() {
 }
 
 #[test]
+fn overloads_use_implementation_but_ambient_signatures_keep_entire_declaration() {
+    let decl = "export declare function f(): void;";
+    let anns = extract(&format!("// @aristo intent(\"a\")\n{decl}"));
+    check(&anns[0], "fn f", Function, decl);
+    let anns = extract(
+        r#"// @aristo intent("g")
+export function g(a: number): string;
+export function g(a: string): string;
+export function g(a: any) { return String(a); }
+declare module "foo" {
+    // @aristo assume("api")
+    function h(): number;
+}
+class C {
+    // @aristo intent("method")
+    f(x: string): void;
+    f(x: any) { g(x); }
+}"#,
+    );
+    assert_eq!(anns.len(), 3);
+    check(&anns[0], "fn g", Function, "{ return String(a); }");
+    check(&anns[1], "fn h", Function, "function h(): number;");
+    check(&anns[2], "fn C.f", Function, "{ g(x); }");
+}
+
+#[test]
 fn members_are_qualified_and_exclude_sibling_delimiters() {
     for (class, code, site, region, body) in [
         (
@@ -316,6 +342,15 @@ fn bodyless_ambient_module_covers_whole_statement() {
 }
 
 #[test]
+fn overloads_do_not_search_past_other_items() {
+    let decl = "function f(): void;";
+    let anns = extract(&format!(
+        "// @aristo intent(\"x\")\n{decl}\nlet x;\nfunction f() {{}}"
+    ));
+    check(&anns[0], "fn f", Function, decl);
+}
+
+#[test]
 fn internal_comments_are_significant_but_trailing_extras_are_not() {
     let anns =
         extract("// @aristo intent(\"x\")\nfunction f() { /* keep */ } /* skip */ // also skip\n");
@@ -364,6 +399,24 @@ export default {
 }
 
 #[test]
+fn trailing_comment_can_start_a_directive_but_cannot_cross_a_closing_brace() {
+    let anns = extract("function a() {} // @aristo intent(\"b\"\n// )\nfunction b() {}");
+    check(&anns[0], "fn b", Function, "{}");
+    rejects(
+        "function a() {\n// @aristo intent(\"b\")\n}\nfunction b() {}",
+        2,
+    );
+}
+
+#[test]
+fn overload_implementation_does_not_hide_a_broken_signature() {
+    rejects(
+        "// @aristo intent(\"x\")\nfunction f(x: ): void;\nfunction f(x: any) {}",
+        1,
+    );
+}
+
+#[test]
 fn fallback_preserves_escaped_labels_and_computed_keys() {
     let anns = extract(
         r#"class Box {
@@ -375,6 +428,22 @@ fn fallback_preserves_escaped_labels_and_computed_keys() {
     );
     assert_eq!(anns[0].site, r"field Box.a\u0062");
     assert_eq!(anns[1].site, "field Box.[ /* 🦀 */ \"鍵\" /* tail */ ]");
+}
+
+#[test]
+fn decorated_member_boundaries_include_only_member_tokens() {
+    let anns = extract(
+        r#"class C {
+    // @aristo intent("p")
+    @track()
+    readonly x = 1 /* note */ ;
+    // @aristo intent("perform")
+    @log()
+    async run() { return 1; } // trailing
+}"#,
+    );
+    check(&anns[0], "field C.x", Field, "@track()\n    readonly x = 1");
+    check(&anns[1], "fn C.run", Function, "{ return 1; }");
 }
 
 #[test]

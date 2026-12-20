@@ -61,6 +61,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
 - core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
 - core: a statement inherits its enclosing function site, including across control flow. Top-level statements use `stmt`.
+- core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
 
 ## [0.8.4] — 2026-10-19
 

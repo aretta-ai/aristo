@@ -11,6 +11,7 @@
 //!
 
 mod directive;
+
 mod statements;
 mod targets;
 
@@ -56,31 +57,9 @@ pub fn extract_from_ts_source(
     if !source.contains("@aristo") {
         return Ok(Vec::new());
     }
-    let (_, tree) = parse_source(source, dialect)?;
+    let (mut parser, tree) = parse_source(source, dialect)?;
     let root = tree.root_node();
-    let mut found = Annotations::default();
-    let mut consumed = 0;
-    for node in nodes(root).filter(|n| n.kind() == "comment") {
-        if node.start_byte() < consumed {
-            continue;
-        }
-        let Some(directive) = directive::parse(node, source)? else {
-            continue;
-        };
-        let line = directive.line;
-        consumed = directive.last.end_byte();
-        if directive.site.is_some() {
-            return Err(error(line, "unknown @aristo site"));
-        }
-        let target = statements::adjacent(directive.adjacent()?, source)
-            .ok_or_else(|| error(line, "no supported @aristo target"))?;
-        let body = (!target.declaration.has_error())
-            .then(|| covered_bytes(&target, source))
-            .flatten()
-            .ok_or_else(|| error(line, "syntax error in @aristo target"))?;
-        found.push(directive, target.form, &target.site, target.region, body);
-    }
-    Ok(found.rows)
+    primary(root, source, &mut parser, |_, _| None).map(|found| found.rows)
 }
 
 fn parse_source(
@@ -132,6 +111,43 @@ impl Annotations {
     }
 }
 
+fn primary<'t>(
+    root: Node<'t>,
+    source: &str,
+    parser: &mut Parser,
+    fallback: impl Fn(Node<'t>, usize) -> Option<Result<Annotations, ExtractError>>,
+) -> Result<Annotations, ExtractError> {
+    let mut found = Annotations::default();
+
+    let mut consumed = 0;
+    for node in nodes(root).filter(|n| n.kind() == "comment") {
+        if node.start_byte() < consumed {
+            continue;
+        }
+        let Some(directive) = directive::parse(node, source)? else {
+            continue;
+        };
+        let line = directive.line;
+        consumed = directive.last.end_byte();
+        let retry =
+            |failed, reason| fallback(failed, line).unwrap_or_else(|| Err(error(line, reason)));
+        let target = if let Some(site) = &directive.site {
+            return Err(error(line, format!("unknown @aristo site {site}")));
+        } else {
+            let next = directive.adjacent()?;
+            let Some(target) = statements::adjacent(next, source) else {
+                return retry(next, "no supported @aristo target");
+            };
+            target
+        };
+        let Some(body) = covered_bytes(&target, source, parser) else {
+            return retry(target.declaration, "syntax error in @aristo target");
+        };
+        found.push(directive, target.form, &target.site, target.region, body);
+    }
+    Ok(found)
+}
+
 fn error(line: usize, reason: impl std::fmt::Display) -> ExtractError {
     ExtractError::TsParse(format!("line {line}: {reason}"))
 }
@@ -140,8 +156,21 @@ fn text<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     source.get(node.byte_range())
 }
 
-fn covered_bytes<'s>(target: &Target, source: &'s str) -> Option<&'s str> {
+#[aristo::intent(
+    "A syntax error invalidates a claim only when the error encloses or \
+     falls within its target. Rejecting an entire recovered file would \
+     hide claims on intact declarations.",
+    verify = "test",
+    id = "ts_syntax_errors_are_local_to_target"
+)]
+fn covered_bytes<'s>(target: &Target, source: &'s str, _parser: &mut Parser) -> Option<&'s str> {
     let node = target.declaration;
+    if std::iter::successors(Some(node), Node::parent).any(|n| n.is_error()) {
+        return None;
+    }
+    if node.has_error() {
+        return None;
+    }
     let start = target.body.start_byte();
     let mut end = code_end(target.body)?;
     // The grammar models a bodiless ambient module's terminating

@@ -59,6 +59,36 @@ pub(super) fn unwrap_declaration(mut node: Node) -> Node {
     }
 }
 
+#[aristo::intent(
+    "An overload signature covers the implementation block only within \
+     its own consecutive group. A same-named function elsewhere must \
+     not replace a bodiless declaration's proof boundary.",
+    verify = "test",
+    id = "ts_overloads_share_only_adjacent_implementation"
+)]
+fn implementation<'t>(mut outer: Node<'t>, signature: Node, src: &str) -> Option<Node<'t>> {
+    let expected = name(signature, src)?;
+    while let Some(next) = outer.next_named_sibling() {
+        outer = next;
+        let item = unwrap_declaration(next);
+        if matches!(item.kind(), "comment" | "decorator") {
+            continue;
+        }
+        if name(item, src)? != expected {
+            break;
+        }
+        match item.kind() {
+            "function_signature" | "method_signature" if !next.has_error() => continue,
+            "function_signature" | "method_signature" => return Some(next),
+            "function_declaration" | "generator_function_declaration" | "method_definition" => {
+                return Some(next);
+            }
+            _ => break,
+        }
+    }
+    None
+}
+
 fn owner<'s>(node: Node, src: &'s str) -> Option<&'s str> {
     let container = node.parent()?;
     let item = match container.kind() {
@@ -168,8 +198,14 @@ pub(super) fn variable<'t>(binding: Node<'t>, outer: Node<'t>, src: &str) -> Opt
 }
 
 pub(super) fn declaration<'t>(outer: Node<'t>, src: &str) -> Option<Target<'t>> {
-    let item = unwrap_declaration(outer);
-    let declaration = outer;
+    let mut item = unwrap_declaration(outer);
+    let mut declaration = outer;
+    if !outer.has_error() && matches!(item.kind(), "function_signature" | "method_signature") {
+        if let Some(implementation) = implementation(outer, item, src) {
+            declaration = implementation;
+            item = unwrap_declaration(implementation);
+        }
+    }
     let body = || item.child_by_field_name("body");
     let named = || name(item, src);
     let value = |n: Node<'t>| n.child_by_field_name("value").filter(|v| callable(*v));
