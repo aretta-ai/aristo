@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:a98c9ffaca5cf64143d199282b1ccf88c539940f7a66dcb5a5b14c79f4c15786"
 produced_at_body_hash = "sha256:b7fdc0b3f0f8611187b341042ef1e0cda557d93bce8bd3abf6758e9e0d34e7b1"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 3
+attempts = 1
 property_kind = "equivalence"
 
 [verified.proof]
@@ -53,7 +53,7 @@ reason = "from_index_config forwards cfg.exclude unchanged. Each string goes thr
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "Cargo.lock"
-lines = "698-702"
+lines = "709-713"
 code_text_hash = "sha256:a7e703cf3ed081f000f39f9aaaf2598173d9fa6af92d756b0eee3a6067ae3cba"
 reason = "The locked globset 0.4.18 uses case-sensitive defaults on both platforms. Its GlobOptions and parser differ on backslash handling, not on forward-slash globs: both recognize / in recursive patterns and treat ordinary / identically."
 

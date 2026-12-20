@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:f96a00e2a572cfd53d564c7d8791a1c6ef5eaa1fd49ce047bf4764969fb328ee"
 produced_at_body_hash = "sha256:6827ba98b004423d491e0ddceb59a9ed732d2cfeb743447cdaed02149520a6b4"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 3
+attempts = 1
 property_kind = "postcondition"
 
 [verified.proof]
@@ -39,7 +39,7 @@ reason = "Only validation passes enter updates. Any required proof rewrite and t
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "261-269"
+lines = "264-272"
 code_text_hash = "sha256:65d905405d76ec8a1770e055d1e6406448b6df4e8195fac5872ff5d1e9ebf584"
 reason = "The backup is the same id-derived stem under proofs with .proof.bak instead of .proof."
 
@@ -100,7 +100,7 @@ reason = "Task files are .toml entries under pending or claimed, not proof, back
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/tests/verify_integrity.rs"
-lines = "183-194"
+lines = "197-208"
 code_text_hash = "sha256:3ba84e7ebe3662a92f7b5868ad2410fc181498555c17ab3669e334b76e7c2d66"
 reason = "The regression case submits a proof, requests a rerun, then checks that applying the old proof leaves one pending task before pop and one claimed task after pop."
 
@@ -119,7 +119,7 @@ reason = "Redispatch can supersede a claim rather than complete the verification
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "147-161"
+lines = "150-164"
 code_text_hash = "sha256:4d967759917f3009c34f5358704888a8dea183bcfdb3cedac97df2b41960b6ce"
 reason = "Reclaim replaces the old claim with pending work; it does not accept evidence."
 

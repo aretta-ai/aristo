@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:083cd7c4b6f469bf5f11525a98cbf3f0340b6571b7b316e69dfcde63d136ee69"
 produced_at_body_hash = "sha256:fd703e37d7c871b4076722d66e0f5250ab5589949ba8d61be1950bcd3ea3f1f5"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 3
+attempts = 1
 property_kind = "invariant"
 
 [counterexample.violation]
@@ -33,7 +33,7 @@ relation_to_parent = "decomposes"
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "261-264"
+lines = "264-267"
 code_text_hash = "sha256:818c9aceda3e81f63bb9026b9bea424d76aa4adfafaa1f238019283d146ab49f"
 reason = "The local id foo maps to .aristo/proofs/foo.proof."
 

@@ -58,7 +58,7 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/mod.rs"
-lines = "651-663"
+lines = "668-680"
 code_text_hash = "sha256:914800f5b902e69d6c5f5c89e096adf0a15d1cadb709ce98df788aafe451735e"
 reason = "Only an intent supplies e.verify, and only Bool(true) consults the configuration. The other arm returns the raw level."
 
