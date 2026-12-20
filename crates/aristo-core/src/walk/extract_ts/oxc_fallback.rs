@@ -2,6 +2,10 @@
 //! variance annotations and instantiation expressions. On a failed target
 //! use a single independent parse, never a splice of two recovery trees.
 
+mod sites;
+
+use super::{error, ExtractError};
+use oxc_span::Span;
 use tree_sitter::Node;
 
 // Both Oxc's parser and its visitor recurse. Fail closed before sending a
@@ -46,4 +50,13 @@ pub(super) fn bounded(root: Node) -> bool {
             }
         }
     }
+}
+
+// ECMAScript permits a byte-order mark between tokens, not just at byte 0.
+fn whitespace(c: char) -> bool {
+    c.is_whitespace() || c == '\u{feff}'
+}
+
+fn slice(source: &str, span: Span) -> Option<&str> {
+    source.get(span.start as usize..span.end as usize)
 }
