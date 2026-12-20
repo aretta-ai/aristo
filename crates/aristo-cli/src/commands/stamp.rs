@@ -82,24 +82,8 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
         exit_code: 2,
     })?;
 
-    // Derive canon binding from the canon-matches cache before merging
-    // prior status. `build_entries` walks source — which carries the
-    // prefixed `id =` but not the server-issued binding handle — and
-    // emits every entry as `BindingState::Local`. The cache's
-    // `accepted_matches[<prefixed_id>]` is the authoritative store
-    // for the `linked` ref; this step joins source-projection with
-    // cache-fact so `aristo stamp` is idempotent w.r.t. canon binding
-    // and no full-regen of `.aristo/index.toml` erases prior accepts.
-    let cache = CanonMatchesFile::read(&ws.canon_matches_path()).map_err(|e| CliError::Other {
-        message: format!("reading {}: {e}", ws.canon_matches_path().display()),
-        exit_code: 1,
-    })?;
-    derive_bindings_from_cache(&mut entries, &cache);
-
-    // Status is sourced from `.aristo/proofs/`, so the written index matches
-    // exactly what `regenerate_index` produces for a reader — `aristo stamp`
-    // only refreshes the (now optional, gitignored) local cache.
-    merge_status_from_proofs(&mut entries, &ws)?;
+    // Same source + canon + proof join as in-memory regeneration.
+    join_evidence(&ws, &mut entries)?;
     if !check {
         // Skip in --check mode; CI must not mutate the workspace.
         archive_orphan_proofs(&ws, &entries)?;
@@ -755,12 +739,7 @@ pub(crate) fn regenerate_index(ws: &crate::Workspace) -> CliResult<IndexFile> {
         message: format!("{e}\n\nFix the cycle and re-run."),
         exit_code: 2,
     })?;
-    let cache = CanonMatchesFile::read(&ws.canon_matches_path()).map_err(|e| CliError::Other {
-        message: format!("reading {}: {e}", ws.canon_matches_path().display()),
-        exit_code: 1,
-    })?;
-    derive_bindings_from_cache(&mut entries, &cache);
-    merge_status_from_proofs(&mut entries, ws)?;
+    join_evidence(ws, &mut entries)?;
     Ok(IndexFile {
         meta: Meta {
             schema_version: 1,
@@ -770,6 +749,19 @@ pub(crate) fn regenerate_index(ws: &crate::Workspace) -> CliResult<IndexFile> {
         },
         entries,
     })
+}
+
+/// Stamp and in-memory regeneration use the same binding and verdict rules.
+fn join_evidence(
+    ws: &crate::Workspace,
+    entries: &mut std::collections::BTreeMap<AnnotationId, IndexEntry>,
+) -> CliResult<()> {
+    let cache = CanonMatchesFile::read(&ws.canon_matches_path()).map_err(|e| CliError::Other {
+        message: format!("reading {}: {e}", ws.canon_matches_path().display()),
+        exit_code: 1,
+    })?;
+    derive_bindings_from_cache(entries, &cache);
+    merge_status_from_proofs(entries, ws)
 }
 
 /// Phase-1 focal status for one entry given its already-parsed proof.
