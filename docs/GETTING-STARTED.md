@@ -135,10 +135,8 @@ Your agent brings the verdict back for review.
 
 ## Drift gets caught
 
-Here's the part that earns Aristo its place.
-
-Later — another session, maybe another agent — a refactor quietly
-drops the upper bound:
+Once the proof is on disk, try a refactor that drops the upper
+bound. Leave the original annotation in place:
 
 ```rust
 pub fn clamp(value: i64, lo: i64, hi: i64) -> i64 {
@@ -146,76 +144,101 @@ pub fn clamp(value: i64, lo: i64, hi: i64) -> i64 {
 }
 ```
 
-It compiles. A shallow test might still pass. But the function no
-longer does what its claim says. The next commit's stamp catches it:
+Or, in TypeScript:
 
-```console
-  new: 0, unchanged: 0, body-drifted: 1, text-changed: 0, removed: 0
-  • clamp_in_range: body changed — status was Verified, now Stale
+```ts
+export function clamp(value: number, lo: number, hi: number) {
+    return Math.max(value, lo);
+}
 ```
 
-The verification no longer applies to this code, so the claim is
-flagged **stale** — loudly, before it ships. Your agent re-runs
-`/aristo-verify` on the stale entry. This time the critic
-reads the new body against "returns a value within [lo, hi]" and
-finds it false:
+Both compile. A shallow test might still pass. Now run:
 
-> Refuted. The function returns `value.max(lo)`, which has no upper
-> bound; for `value > hi` the result exceeds `hi`, violating the
-> claim.
+```console
+$ aristo verify --audit --strict
+```
 
-The drift didn't slip through. The claim that stopped holding got
-flagged the moment the code changed, the re-check said exactly why,
-and your agent brought the refutation back to you. You fix the
-function — or the claim — and move on.
+The audit reports `clamp_in_range` as **stale** and exits non-zero.
+It catches a changed body; it doesn't decide whether the change
+broke the promise. That's what the re-check is for.
 
-## Nothing lands unreviewed
+Ask your agent to re-check the claim. This time there's a
+counterexample:
 
-Your agent doesn't quietly write its conclusions into your code — it
-brings them back to you. When it finishes verifying, it surfaces each
-verdict in the conversation and asks you to **accept or refuse**. You
-rule on each one right there. Only what you accept gets written to
-`.aristo/proofs/` and committed; the rest is dropped.
+> Refuted. With value 12 and bounds 0 and 10, the function returns
+> 12. The result exceeds the upper bound.
 
-Critique runs the same handoff. The `aristo-critique` skill raises
-findings on your annotation prose and presents each for the same
-accept / refuse / defer call — and a finding stays open, re-surfacing
-until you've ruled on it. Nothing closes on its own.
+The audit caught the drift. The re-check told you why it mattered.
+You fix the function — or the claim — and move on.
 
-This is the workflow, not an extra step bolted on. The agent does the
-labor — drafting claims, checking them, flagging weak prose — and
-hands every result back for your judgment. What ends up in your repo
-is a record of what you accepted, not another layer of unreviewed AI
-output bloating your codebase.
+## Reviewing the results
+
+Your agent brings the verdicts back to you. Proofs are written to
+`.aristo/proofs/`, where you can inspect them before committing them
+with the code. Use `aristo show clamp_in_range` to revisit this claim.
+
+The `aristo-critique` skill reviews the prose itself. You can
+accept, refuse or defer its suggestions.
 
 ## Checking in
 
-When you want to see where a codebase stands:
+Run `aristo status` for current verification rates and your tier,
+or `aristo badge` for the README badge. No stamp is needed. When
+the local index is missing or out of date, reads regenerate it in
+memory without writing it back.
 
-```console
-$ aristo status
-...
-Tier:
-  Score:             0.050  (visible)
-  Tier:              Aspirant
+The statusline is different: **`cached (may be stale)`** means its
+counts come from the local snapshot. Even a check mark can predate
+your edits. To refresh the snapshot without contacting the canon
+server, run `aristo stamp --skip-canon`. This can also update
+generated documentation.
+
+The first indexed TypeScript or JavaScript annotation, even an
+assumption, brings both languages into the coverage calculation.
+Unannotated scripts alone don't lower a Rust project's score.
+`[index] exclude` applies to both indexing and coverage. Aristo
+still reads claims in
+`.d.ts`, `*.test.*`, `*.spec.*` and `__tests__/`, but skips those
+files and bodiless signatures when counting functions.
+
+## Choosing a CI policy
+
+Commit the source and its `.aristo/proofs/` files together. An audit
+checks them without running an agent or contacting a server.
+
+- **Report only:** `aristo verify --audit` shows what is fresh,
+  stale, refuted, unverified or orphaned.
+- **Protect existing evidence:** `aristo verify --audit --strict`
+  fails on stale, refuted or orphan proofs, and on a tracked proof
+  deleted while its claim remains. Removing both is informational.
+  A never-verified claim is reported but doesn't fail this check.
+- **Also require neural evidence:** `aristo verify --audit --require-evidence`
+  includes the strict checks and also fails on unverified neural
+  claims (including those using the project default) or unavailable
+  deletion history. Unverified `test` claims await a runner and don't
+  fail. Neither policy counts an inconclusive verdict as fresh.
+
+`aristo init --ci` writes a starter workflow to
+`.github/workflows/aristo.yml`. Set **`fetch-depth: 0`** on its
+checkout step so Git can compare tracked proofs at HEAD and the
+pull request or push base. Locally the comparison uses HEAD and its
+first parent. Without that history, `--strict` warns and skips the
+deletion check; `--require-evidence` fails.
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
 ```
 
-- `aristo status` — verification rate per mode, and your current tier.
-- `aristo badge` — the README badge (Aspirant → Apprentice → Adept →
-  Ascendent → Areté).
-- `aristo show <id>` — the full record for one annotation.
+The starter uses the action's strict audit. To opt into the stronger
+policy, run the evidence command above with a CLI that supports it.
+Check `aristo verify --help` on the runner, not just on your machine.
 
-These are for looking, not for driving. The everyday work stays in
-your agent.
-
-## Supported agents & integrations
-
-Skills install into **Claude Code**, **Cursor**, **Codex**,
-**OpenCode**, and **Antigravity** (`aristo install-skills --agent
-<name>`). Alongside them, `aristo init --ci` writes a **starter CI
-workflow** (`.github/workflows/aristo.yml`) you can build on. A local
-pre-commit hook is available via `aristo init --hook`, but it is
-deprecated: CI (`aristo verify --audit`) is the enforcement point.
+The starter also checks lint and generated docs. With the default
+`[doc] commit_artifacts = true`, run `aristo doc` after editing claims
+and commit the changes under `.aristo/doc/`. The local pre-commit hook
+(`aristo init --hook`) is deprecated.
 
 ## Where to next
 
@@ -223,4 +246,4 @@ deprecated: CI (`aristo verify --audit`) is the enforcement point.
 - **[Glossary](./GLOSSARY.md)** — the vocabulary, defined once.
 - **The `aristo-authoring` skill** — how your agent learns to write
   good claims, and how you shape that taste over time.
-- **[Discussions](#)** — questions, ideas, what we build next. Open.
+- **[Discussions](https://github.com/aretta-ai/aristo/discussions)** — questions, ideas, what we build next. Open.
