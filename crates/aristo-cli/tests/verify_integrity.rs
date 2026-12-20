@@ -173,6 +173,16 @@ fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
 }
 
 #[test]
+fn an_unmappable_proof_filename_is_still_an_orphan() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    fs::write(p.path().join(".aristo/proofs/not an id.proof"), "").unwrap();
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stderr(contains("orphan proof: not an id"));
+}
+
+#[test]
 fn unsupported_dispatch_modes_fail_before_queue_or_proof_changes() {
     for mode in ["test", "full"] {
         let p = Project::new();

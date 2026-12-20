@@ -242,7 +242,7 @@ pub(crate) fn write_proof_atomic(path: &Path, pf: &ProofFile) -> CliResult<()> {
     atomic_write(path, &toml_text)
 }
 
-fn collect_proof_files(dir: &Path) -> CliResult<Vec<PathBuf>> {
+pub(super) fn collect_proof_files(dir: &Path) -> CliResult<Vec<PathBuf>> {
     let mut out = Vec::new();
     let entries = fs::read_dir(dir).map_err(|e| CliError::Other {
         message: format!("read_dir {}: {e}", dir.display()),

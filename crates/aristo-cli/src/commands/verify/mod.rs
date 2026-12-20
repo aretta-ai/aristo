@@ -13,8 +13,6 @@
 //! reserved for warn-severity outcomes (no warnings yet — slice 22 has
 //! only skip / not-implemented arms).
 
-use std::path::PathBuf;
-
 use aristo_core::config::ConfigFile;
 use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Status, VerifyLevel, VerifyMethod};
 use aristo_core::proof::ProofFile;
@@ -270,19 +268,8 @@ fn preflight_methods(
     Ok(())
 }
 
-#[aristo::intent(
-    "`aristo verify --pop-next` is the worker-facing API: it atomically \
-     claims one pending task from `.aristo/verify-queue/pending/`, prints \
-     the task body (TOML) to stdout, and exits 0. When the queue is \
-     genuinely drained, it prints nothing and still exits 0 — the caller \
-     distinguishes 'drained' from 'task body' by checking whether stdout \
-     is empty. A refactor that printed a sentinel string (e.g., 'empty') \
-     on a drained queue would collide with any task content; a refactor \
-     that exited non-zero would force every worker to special-case the \
-     happy path. Print-or-empty is the contract.",
-    verify = "neural",
-    id = "verify_pop_next_prints_task_or_empty_exit_zero"
-)]
+type ProofOwners<'a> = std::collections::BTreeMap<std::path::PathBuf, &'a AnnotationId>;
+
 #[aristo::intent(
     "`aristo verify --audit` regenerates the index from source and \
      `.aristo/proofs/` rather than trusting the committed cache. Under \
@@ -313,7 +300,14 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
             _ => unknown += 1,
         }
     }
-    let orphans = orphan_proof_ids(ws, &index);
+    // Map ids to paths in the forward direction: a local id may itself
+    // contain "__", so decoding every "__" as a namespace separator is lossy.
+    let owners: ProofOwners = index
+        .entries
+        .keys()
+        .map(|id| (pending::proof_path_for(ws, id), id))
+        .collect();
+    let orphans = orphan_proof_ids(ws, &owners)?;
 
     println!(
         "→ Audited {} annotation(s) from source + .aristo/proofs/",
@@ -355,34 +349,36 @@ fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
     Ok(())
 }
 
-/// `.proof` files on disk whose decoded id has no entry in the regenerated
-/// index — verification artifacts left behind by a removed or renamed
-/// annotation. Mirrors the `:`→`__` filename convention.
-fn orphan_proof_ids(ws: &Workspace, index: &IndexFile) -> Vec<String> {
+/// Evidence left behind by a removed or renamed annotation.
+fn orphan_proof_ids(ws: &Workspace, owners: &ProofOwners<'_>) -> CliResult<Vec<String>> {
     let dir = ws.aristo_dir().join("proofs");
+    if !dir.try_exists()? {
+        return Ok(Vec::new());
+    }
     let mut orphans = Vec::new();
-    let Ok(rd) = std::fs::read_dir(&dir) else {
-        return orphans;
-    };
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("proof") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let id_str = stem.replace("__", ":");
-        if let Ok(id) = AnnotationId::parse(&id_str) {
-            if !index.entries.contains_key(&id) {
-                orphans.push(id_str);
-            }
+    for path in apply::collect_proof_files(&dir)? {
+        if !owners.contains_key(&path) {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            orphans.push(stem.replace("__", ":"));
         }
     }
     orphans.sort();
-    orphans
+    Ok(orphans)
 }
 
+#[aristo::intent(
+    "`aristo verify --pop-next` is the worker-facing API: it atomically \
+     claims one pending task from `.aristo/verify-queue/pending/`, prints \
+     the task body (TOML) to stdout, and exits 0. When the queue is \
+     genuinely drained, it prints nothing and still exits 0 — the caller \
+     distinguishes 'drained' from 'task body' by checking whether stdout \
+     is empty. A refactor that printed a sentinel string (e.g., 'empty') \
+     on a drained queue would collide with any task content; a refactor \
+     that exited non-zero would force every worker to special-case the \
+     happy path. Print-or-empty is the contract.",
+    verify = "neural",
+    id = "verify_pop_next_prints_task_or_empty_exit_zero"
+)]
 fn run_pop_next(ws: &Workspace) -> CliResult<()> {
     let qdir = pipeline::queue::QueueDir::for_pipeline(ws, pending::PIPELINE_NAME);
     if !qdir.pending_dir().is_dir() {
@@ -595,7 +591,7 @@ fn skip_because_proof_still_holds(
     if !is_terminal_status(status_of(entry)) {
         return false;
     }
-    let path = proof_path_for(ws, id);
+    let path = pending::proof_path_for(ws, id);
     if !path.is_file() {
         // Terminal status but no proof file → inconsistency. Force re-verify.
         return false;
@@ -618,11 +614,6 @@ fn is_terminal_status(s: Status) -> bool {
             | Status::Counterexample
             | Status::Inconclusive
     )
-}
-
-fn proof_path_for(ws: &Workspace, id: &AnnotationId) -> PathBuf {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    ws.aristo_dir().join("proofs").join(filename)
 }
 
 #[cfg(test)]
