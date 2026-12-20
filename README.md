@@ -52,12 +52,17 @@ cargo install aristo-cli  # the `aristo` CLI
 
 **TypeScript / JavaScript (Alpha):** directives are comments — no
 npm package or import. Check for TypeScript with
-`aristo lang --file src/clamp.ts`. If your release predates the
+`aristo lang --file src/clamp.ts` and for Pi with
+`aristo install-skills --list-agents`. If your release predates the
 features you need, run `cargo install --locked --path crates/aristo-cli`
 from the root of an Aristo checkout containing them.
 
 In your project root, run `aristo init`, then pick your agent:
 
+- **Pi (project-only):** `aristo install-skills --agent pi` writes
+  skills to `.pi/skills/` and an advisory extension to
+  `.pi/extensions/aristo.ts`. Review it before loading it in a trusted
+  project. Shipyard desktop needs separate host support.
 - **Claude Code:** `aristo install-skills --agent claude-code`.
   Cursor, Codex, OpenCode and Antigravity are also supported.
 

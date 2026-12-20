@@ -75,9 +75,9 @@ Landed means implemented in the Alpha checkout, not released. Scenario promotion
 | **TS3** | Landed · rounds 1–2 | Add TS/JS detection, syntax help, build excludes and quoted or unquoted site lookup. Cover setup through drift in the `lang_*typescript`, `init_typescript_project` and `ts_*` scenarios. |
 | **TS4** | Landed · round 1 | Build an independent TypeScript compiler oracle. Measure attachment, body hashes, false positives, crashes and walk time on real source, including a Shipyard snapshot. |
 | **TS5** | Landed · round 2 | Keep tree-sitter primary and add validated Oxc fallback with a parity guard. Parser comparison: 240,442/240,442 exact across nine corpora. |
-| **TS6** | Separate proposal | Pi agent target (`aristo install-skills --agent pi`), reviewed as its own product decision. |
+| **TS6** | Pi landed · round 2 | `aristo install-skills --agent pi` installs project skills and an advisory extension. Check resource updates, local edit protection and unchanged coverage. Comment rewrites deferred below. |
 | **TS6a** | Landed · round 2 | Fix stale reads and label cached statusline counts. Distinguish strict freshness from opt-in evidence requirements; test missing history and tracked proof deletion. See the [cache and CI decision](./decisions/index-as-local-cache.md#4-wiring). |
-| **TS7** | In progress · round 3 | Exercise the Shipyard snapshot: author claims, delegate neural verification, edit a body and audit in CI. Resolve blocking or misleading results before closing. |
+| **TS7** | In progress · round 3 | Exercise the Shipyard snapshot: author with Pi skills, delegate neural verification, edit a body and audit in CI. Resolve blocking or misleading results before closing. |
 
 ### Follow-ups
 
@@ -85,6 +85,7 @@ Landed means implemented in the Alpha checkout, not released. Scenario promotion
 - Resolve the `verify = true` default-method mismatch in [#122](https://github.com/aretta-ai/aristo/pull/122). Use `verify = "neural"` explicitly in the meantime.
 - Add safe C and TS/JS comment rewrites for `rename` and `lint --fix` with source-preservation tests. `canon accept` remains a database workflow, not part of this phase.
 - Decide whether to distribute prebuilt binaries through npm.
+- Plan separate host support for Shipyard desktop. Installing Pi resources alone does not enable it.
 
 ### Verification target
 

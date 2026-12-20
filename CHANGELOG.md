@@ -137,6 +137,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Pi checks detect partial installs and stale payloads without rewriting current files or changing their timestamps.
 - cli: Pi repair and removal tests cover foreign files, local changes, CRLF checkouts and neighbouring resources.
 - skills: the installed Pi guides keep shared verification rules without importing another agent’s tool instructions.
+- docs: the README, setup guide and roadmap explain the project-only Pi target, and a new decision record explains its design.
 
 ## [0.8.4] — 2026-10-19
 
