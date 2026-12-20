@@ -43,6 +43,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
 - core: mixed-extension fixtures distinguish statement claims from directive lookalikes in text.
 - core: a hand-written reference records claim order, arguments and body text instead of parser offsets.
+- core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
 
 ## [0.8.4] — 2026-10-19
 
