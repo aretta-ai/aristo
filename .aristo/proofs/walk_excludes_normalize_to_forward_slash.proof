@@ -1,42 +1,84 @@
 [verdict]
-type = "verified"
+type = "counterexample"
 method = "neural"
 produced_at_text_hash = "sha256:6563fb63311dcbf94283f128b1f488408b28920bd7c70a32e8f9547248e3a912"
-produced_at_body_hash = "sha256:efa1f86f8a05fcd6553cdbc9a94fd6e352a72deefc96ebaa64557e962653e561"
-produced_by = "aristo-neural-verifier@v0.0.5"
-attempts = 1
-property_kind = "invariant"
+produced_at_body_hash = "sha256:b7fdc0b3f0f8611187b341042ef1e0cda557d93bce8bd3abf6758e9e0d34e7b1"
+produced_by = "aristo-neural-verifier@v0.8.4"
+attempts = 2
+property_kind = "safety"
 
-[verified.proof]
-conclusion = "WalkOptions::excludes_path normalizes rel by iterating Path::components() and joining with '/', so glob matching sees forward-slash strings on every host. A rel.to_str() shortcut would preserve the platform separator on Windows and silently make patterns like **/tests/ui/** never match."
+[counterexample.violation]
+description = "The implementation does join components with '/'. The claim that rel.to_str() would make **/tests/ui/** never match on Windows is false: globset 0.4.18 normalizes Windows separators itself. The shortcut still excludes the example file."
+violated_step_path = "0"
 
-[[verified.proof.steps]]
+[[counterexample.violation.trigger_steps]]
 path = "0"
-claim = "On all platforms, the string fed to self.excludes.is_match(...) uses '/' as the sole component separator, independent of std::path::MAIN_SEPARATOR."
+claim = 'On Windows the proposed shortcut still skips tests\ui\fail\empty_text.rs before indexing, contradicting the predicted fail-open behavior.'
+relation_to_parent = "decomposes"
+subgoal_paths = [
+    "0.0",
+    "0.1",
+    "0.2",
+]
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "composition"
+reason = "The native input, globset's normalized candidate and the walker's true branch give the opposite result from the claimed non-match."
+
+[[counterexample.violation.trigger_steps]]
+path = "0.0"
+claim = '''Use the walk test's **/tests/ui/** exclude and the Windows relative path tests\ui\fail\empty_text.rs. This ASCII path is not the Pi extension, the set is nonempty and rel.to_str() returns Some with the native backslashes intact.'''
 relation_to_parent = "decomposes"
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-core/src/walk/fs.rs"
-lines = "113-120"
-code_text_hash = "sha256:8000d9a65310860ef348e18ceeae3fbd72352b45a6051a6d875e04a0a3c4e9c0"
-reason = """rel.components().map(...).join("/") — the join literal is '/', not MAIN_SEPARATOR."""
+lines = "623-632"
+code_text_hash = "sha256:3315e27ccc1a61a7c4f25881463987644ab3ba5a73253f0b4602d60f6fe29b74"
+reason = "This fixture and single pattern are exercised by the annotation walk."
 
-[[verified.proof.steps]]
-path = "1"
-claim = '''Globset patterns of the form **/tests/ui/** match against the literal candidate string and do not treat '\' as a path separator, so a '\'-separated candidate would not match a '/'-based pattern; the failure mode is silent under-exclusion (fail-open).'''
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-core/src/walk/fs.rs"
+lines = "107-122"
+code_text_hash = "sha256:721a2428405e3e6ea058844c918abca2321d9b2849794896ed0db6142861d330"
+reason = "Both early returns are bypassed. Compare the claim's shortcut to the actual join at the same GlobSet::is_match call."
+
+[[counterexample.violation.trigger_steps]]
+path = "0.1"
+claim = "Even when given that backslash string, GlobSet::is_match constructs a candidate with path tests/ui/fail/empty_text.rs on Windows."
 relation_to_parent = "decomposes"
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "prior-step"
+path = "0.0"
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "Cargo.lock"
+lines = "698-702"
+code_text_hash = "sha256:a7e703cf3ed081f000f39f9aaaf2598173d9fa6af92d756b0eee3a6067ae3cba"
+reason = "The locked globset 0.4.18 source, src/lib.rs:342-344,617-619,633-638, routes is_match through Candidate::new and from_cow to normalize_path. Its src/pathutil.rs:72-85 replaces each non-'/' std::path::is_separator character with '/', including Windows backslashes; lines 125-132 test that distinction."
+
+[[counterexample.violation.trigger_steps]]
+path = "0.2"
+claim = "The leading **/ matches zero directories, tests/ui matches literally and /** matches /fail/empty_text.rs. The result is true, so the walker continues instead of reading the fixture."
+relation_to_parent = "decomposes"
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "prior-step"
+path = "0.1"
+
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-core/src/walk/fs.rs"
-lines = "109-121"
-code_text_hash = "sha256:37eab2ab7a4371efd41c4ef11e6ffb14251fc36a67fd56bd8806019bc7d065c4"
-reason = "Function returns self.excludes.is_match(rel_str) directly — no error on mismatch; a non-matching exclude means walk_directory_with does NOT continue past the file, so it gets indexed."
+lines = "77-91"
+code_text_hash = "sha256:eb597c66b7560e1ee13a85dee03f759fe97cf8f25e8d4d8c4d9050eb8d0473bf"
+reason = "The set uses Glob::new without custom options. In globset 0.4.18 src/glob.rs:717-722 the recursive prefix accepts empty and the recursive suffix accepts a slash followed by any tail."
 
-[[verified.proof.steps.grounds]]
-kind = "intent"
-id = "walk_directory_is_deterministic"
-at_text_hash = "sha256:882dd7497428ca92d4907c6dc4e8bf3436ecf8bbb5050947645bdb76bb9af843"
-relation = "composes"
-reason = "Sibling annotation confirms the exclude filter is consulted in the same loop that yields the indexed annotations."
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-core/src/walk/fs.rs"
+lines = "225-230"
+code_text_hash = "sha256:a7967746ba604fd671739829632d166dede6a1157dc4a6d287b1f3a384df2791"
+reason = "A true exclusion bypasses the file read and extraction."
