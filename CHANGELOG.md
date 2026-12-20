@@ -41,6 +41,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: TypeScript and JSX can use the same tree-sitter runtime as C.
 - core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
 - core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
+- core: mixed-extension fixtures distinguish statement claims from directive lookalikes in text.
 
 ## [0.8.4] — 2026-10-19
 
