@@ -130,6 +130,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: the Pi renderer checks section order and translates invocations without changing source paths.
 - skills: Pi can show advisory nudges and cached counts without sending prompt text or tool inputs to the CLI. Set `ARISTO_PI_DISABLE=1` to opt out.
 - skills: extension tests cover cancellation, missing binaries and keeping diagnostic output out of agent context.
+- cli: Pi upgrades check ownership and payload hashes before touching files. Edits survive upgrades and uninstall.
 
 ## [0.8.4] — 2026-10-19
 
