@@ -314,3 +314,18 @@ fn fresh_absent_and_corrupt_cache_give_identical_answers() {
     assert_eq!(answers(), expected);
     assert_eq!(tree(root), before);
 }
+
+#[test]
+fn statusline_labels_the_cached_counts_without_a_green_success_signal() {
+    let dir = verified();
+    let root = dir.path();
+    fs::remove_file(root.join("clamp.c")).unwrap();
+    let before = tree(root);
+    let bar = output(root, &["statusline"]);
+    assert!(
+        bar.contains("cached") && bar.contains("1/1 verified"),
+        "{bar}"
+    );
+    assert!(!bar.contains("\x1b[32m"));
+    assert_eq!(tree(root), before);
+}

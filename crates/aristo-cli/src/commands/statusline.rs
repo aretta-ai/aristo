@@ -1,6 +1,6 @@
 //! `aristo statusline` — ambient progress + staleness segment for the Claude
 //! Code `statusLine` (Phase 18, statusline v2). Prints one line such as
-//! `aristo  Apprentice · 3 review · 12/14 verified · ⚠ 2 stale`, or, while a
+//! `aristo  cached (may be stale): Apprentice · 3 review · 12/14 verified`, or, while a
 //! review session is open, `aristo  ⏸ intent-review 2/7 · stamp/verify paused`.
 //!
 //! This is the USER-facing ambient surface (the agent-facing nudges ride the
@@ -128,6 +128,12 @@ pub(crate) fn run() -> CliResult<()> {
     Ok(())
 }
 
+#[aristo::intent(
+    "Backlog counts describe the cached snapshot, never a live verification. \
+     Even complete coverage carries the cache label and no green signal.",
+    verify = "test",
+    id = "statusline_labels_snapshot_counts"
+)]
 /// Build the compact status segment in PLAIN text (color is layered on top by
 /// [`colorize`]), or `None` when there is nothing worth showing.
 fn statusline(view: &BarView) -> Option<String> {
@@ -147,14 +153,15 @@ fn statusline(view: &BarView) -> Option<String> {
         return Some(format!("aristo  {}", parts.join(" · ")));
     }
 
-    // Clean + complete: collapse to the tier + a green check.
+    const SNAPSHOT: &str = "aristo  cached (may be stale):";
+    // Complete at the last refresh: collapse to the cached tier + a check.
     let complete = view.unreviewed == 0
         && view.stale == 0
         && view.verifiable > 0
         && view.verified_clean == view.verifiable;
     if complete {
         if let Some(t) = &view.tier {
-            return Some(format!("aristo  {t} ✓"));
+            return Some(format!("{SNAPSHOT} {t} ✓"));
         }
     }
 
@@ -181,14 +188,13 @@ fn statusline(view: &BarView) -> Option<String> {
     if parts.is_empty() {
         None
     } else {
-        Some(format!("aristo  {}", parts.join(" · ")))
+        Some(format!("{SNAPSHOT} {}", parts.join(" · ")))
     }
 }
 
 /// Layer ANSI color onto the plain bar. Decoration only: every glyph/word is
 /// meaningful without it, so `color = false` (or `NO_COLOR`) returns the plain
-/// string unchanged. Green for success (`✓` / fully-verified coverage), amber
-/// for the staleness warning, bold for the session resume cue.
+/// string unchanged. Amber for recorded staleness, bold for the resume cue.
 fn colorize(line: &str, view: &BarView, color: bool) -> String {
     if !color {
         return line.to_string();
@@ -197,11 +203,6 @@ fn colorize(line: &str, view: &BarView, color: bool) -> String {
     if view.stale > 0 {
         let tok = format!("⚠ {} stale", view.stale);
         s = s.replace(&tok, &format!("\x1b[33m{tok}\x1b[0m"));
-    }
-    s = s.replace(" ✓", " \x1b[32m✓\x1b[0m");
-    if view.session.is_none() && view.verifiable > 0 && view.verified_clean == view.verifiable {
-        let tok = format!("{}/{} verified", view.verified_clean, view.verifiable);
-        s = s.replace(&tok, &format!("\x1b[32m{tok}\x1b[0m"));
     }
     if view.session.is_some() {
         s = s.replace('⏸', "\x1b[1m⏸");
@@ -279,7 +280,10 @@ mod tests {
             verified_clean: 14,
             ..view()
         };
-        assert_eq!(statusline(&v).as_deref(), Some("aristo  Adept ✓"));
+        assert_eq!(
+            statusline(&v).as_deref(),
+            Some("aristo  cached (may be stale): Adept ✓")
+        );
     }
 
     #[test]
@@ -293,7 +297,7 @@ mod tests {
         };
         assert_eq!(
             statusline(&v).as_deref(),
-            Some("aristo  Apprentice · 3 review · 12/14 verified")
+            Some("aristo  cached (may be stale): Apprentice · 3 review · 12/14 verified")
         );
     }
 
@@ -309,7 +313,9 @@ mod tests {
         };
         assert_eq!(
             statusline(&v).as_deref(),
-            Some("aristo  Apprentice · 3 review · 12/14 verified · ⚠ 3 stale")
+            Some(
+                "aristo  cached (may be stale): Apprentice · 3 review · 12/14 verified · ⚠ 3 stale"
+            )
         );
     }
 
@@ -324,13 +330,13 @@ mod tests {
         };
         assert_eq!(
             statusline(&v).as_deref(),
-            Some("aristo  Apprentice · 12/14 verified · 4 canon")
+            Some("aristo  cached (may be stale): Apprentice · 12/14 verified · 4 canon")
         );
         // Signed-out (canon = 0) drops the token entirely.
         let v0 = BarView { canon: 0, ..v };
         assert_eq!(
             statusline(&v0).as_deref(),
-            Some("aristo  Apprentice · 12/14 verified")
+            Some("aristo  cached (may be stale): Apprentice · 12/14 verified")
         );
     }
 
@@ -361,7 +367,10 @@ mod tests {
             unreviewed: 2,
             ..view()
         };
-        assert_eq!(statusline(&v).as_deref(), Some("aristo  2 review"));
+        assert_eq!(
+            statusline(&v).as_deref(),
+            Some("aristo  cached (may be stale): 2 review")
+        );
     }
 
     #[test]
