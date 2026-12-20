@@ -10,6 +10,8 @@
 //! ```
 //!
 
+#[cfg(test)]
+mod directive;
 use crate::walk::extract::{ExtractError, ExtractedAnnotation};
 use tree_sitter::Parser;
 
@@ -85,4 +87,9 @@ fn dialect_selects_the_grammar() {
         .1
         .root_node()
         .has_error());
+}
+
+#[cfg(test)]
+fn error(line: usize, reason: impl std::fmt::Display) -> ExtractError {
+    ExtractError::TsParse(format!("line {line}: {reason}"))
 }

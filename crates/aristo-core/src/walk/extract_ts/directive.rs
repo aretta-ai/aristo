@@ -1,0 +1,113 @@
+//! Only parser-confirmed line comments can start or continue a directive.
+//! Keep C's argument parser, including the leading site selector, but
+//! surface its errors: there is no TS macro expansion to diagnose them.
+
+use super::error;
+use crate::index::AnnotationKind;
+use crate::walk::extract::{AnnotationArgs, ExtractError};
+use crate::walk::extract_c::{strip_keyword, CArgs};
+use proc_macro2::{TokenStream, TokenTree};
+
+pub(super) struct Directive<N> {
+    pub kind: AnnotationKind,
+    pub site: Option<String>,
+    pub args: AnnotationArgs,
+    pub line: usize,
+    pub last: N,
+}
+
+#[aristo::intent(
+    "Parentheses inside claim text never close a directive. A continuation \
+     changes the last line used for attachment, not the line recorded in \
+     the index or reported on a parse error.",
+    verify = "test",
+    id = "ts_continuation_keeps_directive_line"
+)]
+pub(super) fn parse_with<'s, N: Copy>(
+    first: N,
+    line: usize,
+    text: &str,
+    next_line: impl Fn(N) -> Option<(N, &'s str)>,
+) -> Result<Option<Directive<N>>, ExtractError> {
+    let Some(rest) = text.strip_prefix("@aristo") else {
+        return Ok(None);
+    };
+    let rest = rest.trim_start();
+    let (kind, keyword, args) = if let Some(args) = strip_keyword(rest, "intent") {
+        (AnnotationKind::Intent, "intent", args)
+    } else if let Some(args) = strip_keyword(rest, "assume") {
+        (AnnotationKind::Assume, "assume", args)
+    } else {
+        return Ok(None); // foreign directive, not an annotation
+    };
+    let mut args = args
+        .trim_start()
+        .strip_prefix('(')
+        .ok_or_else(|| error(line, format!("expected @aristo {keyword}(...)")))?
+        .to_owned();
+    let mut last = first;
+    loop {
+        // Let the Rust lexer recognize a balanced argument list. Counting
+        // parentheses by hand misreads quoted delimiters and raw strings.
+        if let Some(inner) = args.trim_end().strip_suffix(')') {
+            if let Ok(tokens) = inner.parse::<TokenStream>() {
+                if too_complex(tokens.clone()) {
+                    return Err(error(line, "annotation arguments too deeply nested"));
+                }
+                let CArgs { site, args } = syn::parse2(tokens).map_err(|e| error(line, e))?;
+                return Ok(Some(Directive {
+                    kind,
+                    site,
+                    args,
+                    line,
+                    last,
+                }));
+            }
+        }
+        let Some((next, more)) = next_line(last) else {
+            return Err(error(
+                line,
+                format!("unclosed @aristo {keyword} argument list"),
+            ));
+        };
+        args.push(' ');
+        args.push_str(more);
+        last = next;
+    }
+}
+
+// The lexer is iterative, but syn recursively parses arbitrary expressions
+// after 'verify ='. Bound recursion before entering it. Long text literals
+// and flat parent lists do not consume the nesting budget.
+fn too_complex(tokens: TokenStream) -> bool {
+    let mut pending = vec![tokens];
+    let mut budget = 64;
+    while let Some(tokens) = pending.pop() {
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => pending.push(group.stream()),
+                TokenTree::Punct(p) if p.as_char() == ',' => continue,
+                TokenTree::Literal(_) => continue,
+                _ => {}
+            }
+            if budget == 0 {
+                return true;
+            }
+            budget -= 1;
+        }
+    }
+    false
+}
+
+#[test]
+fn multiline_selector() {
+    let d = parse_with(0, 9, r#"@aristo intent(site = "f","#, |_| {
+        Some((1, r#""has (bytes)")"#))
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(d.site.as_deref(), Some("f"));
+    assert_eq!(d.kind, AnnotationKind::Intent);
+    assert_eq!((d.line, d.last), (9, 1));
+    let _: AnnotationArgs = d.args;
+}
