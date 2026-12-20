@@ -47,6 +47,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
 - cli: malformed, detached and unclosed directives must identify their source line.
 - cli: the audit scenarios distinguish claim whitespace from a changed function body.
+- cli: a TypeScript claim must survive the queue, submission and offline audit.
 
 ## [0.8.4] — 2026-10-19
 
