@@ -31,10 +31,13 @@ jobs:
       - uses: aretta-ai/aristo-action@v1
         with:
           install: false # use the in-tree binary above (SDK-self only)
-          # TEMPORARY: 4 pre-existing dogfood proofs are stale (code drifted;
-          # re-verify via the aristo-verify skill). Remove this line to restore
-          # the recommended strict gate. Consumers should NOT set it — the
-          # default (strict) reds on any stale/refuted/orphan proof + lint warn.
+          # TEMPORARY: two self claims carry recorded counterexamples
+          # (submit_findings_is_only_write_path_for_critiques and
+          # submit_verdict_is_only_write_path_for_proofs: rename races and
+          # graph --out) and lint has 4 warnings. Remove this line once they
+          # are fixed to restore the recommended strict gate. Consumers should
+          # NOT set it — the default (strict) reds on any stale/refuted/orphan
+          # proof + lint warn.
           strict: false
           checks: audit, lint, doc, status
       # Dogfood-only: publish the badge SVG artifact (not part of the gate).

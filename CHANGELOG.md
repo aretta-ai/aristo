@@ -123,6 +123,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
 - aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
+- ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
 
 ## [0.8.4] — 2026-10-19
 
