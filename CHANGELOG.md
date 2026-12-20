@@ -120,6 +120,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Aristo refuses to atomically write a file whose name ends in `.tmp`, so a target can never alias one of its staging files on case-insensitive or Windows file systems.
 - cli: a local claim id such as  no longer shares a verification queue file with , so submitting one cannot complete or drop the other's queued task.
 - cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
+- docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
 
 ## [0.8.4] — 2026-10-19
 

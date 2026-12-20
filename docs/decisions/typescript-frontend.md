@@ -114,13 +114,15 @@ Choose stable ids up front and edit directives in source. Automatic comment rewr
 
 TS developers still need Cargo to install `aristo-cli`. A thin npm launcher selecting a version-matched prebuilt binary per platform would remove that hurdle without forking the verification logic. That's a proposal, not a package available today.
 
-## Open questions for maintainers
+## Follow-ups
 
-- **CI policy:** When, if ever, should `aristo verify --audit --require-evidence` become the default? Existing projects need a path to cover unverified neural claims, and CI needs history for the [proof deletion check](./index-as-local-cache.md#4-wiring).
-- **Rewrites:** How should `rename` and `lint --fix` edit C and TS/JS comments without changing unrelated bytes or breaking multiline arguments?
-- **Distribution:** Should we ship the npm launcher? Which platforms and how should it track the Cargo release?
-- **Default method:** How should [PR #122](https://github.com/aretta-ai/aristo/pull/122) align dispatch and proof validation? With a neural project default, `verify = true` can dispatch a neural check but the validator rejects a method-bound proof for a boolean entry. Use `verify = "neural"` explicitly for now.
-- **Registry:** Where should dialect selection and the project-wide coverage opt-in live when the registry lands? Can the same golden cases run in the compatibility corpus?
+None of these blocks this change. Each records today's behaviour and the next step.
+
+- **CI policy:** `aristo verify --audit --strict` keeps v0.8.4 behaviour and adds the [proof deletion check](./index-as-local-cache.md#4-wiring), which needs full history in CI. `--require-evidence` stays opt-in until existing projects have a path to cover unverified neural claims.
+- **Rewrites:** `rename` and `lint --fix` don't edit C or TS/JS comment directives. Edit those claims in source.
+- **Distribution:** Installing needs Cargo. The proposed next step is a thin npm launcher that picks a version-matched prebuilt binary per platform and follows the Cargo release.
+- **Default method:** Write `verify = "neural"` explicitly until [PR #122](https://github.com/aretta-ai/aristo/pull/122) aligns dispatch and proof validation. With a neural project default, `verify = true` dispatches a neural check that the validator then rejects for a boolean entry.
+- **Registry:** When the source-language registry ([PR #124](https://github.com/aretta-ai/aristo/pull/124)) lands, TypeScript/JavaScript becomes one row: dialect selection and the coverage opt-in move there, and the golden cases join its compatibility corpus.
 
 ## Appendix: `aristo lang` — TypeScript / JavaScript
 
