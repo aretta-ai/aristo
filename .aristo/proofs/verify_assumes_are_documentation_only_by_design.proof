@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:d26cb01329f074cbfd5acc0d3b31c04f8b15e15f96c228a60413dba8fe1fcf92"
 produced_at_body_hash = "sha256:9be0efa40e112cbce8632ecf16c1d2d384d4d42dc58033c534e2d04d171f4f54"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 2
+attempts = 1
 property_kind = "equivalence"
 
 [verified.proof]
@@ -58,7 +58,7 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/mod.rs"
-lines = "653-665"
+lines = "668-680"
 code_text_hash = "sha256:914800f5b902e69d6c5f5c89e096adf0a15d1cadb709ce98df788aafe451735e"
 reason = "Only an intent supplies e.verify, and only Bool(true) consults the configuration. The other arm returns the raw level."
 
@@ -88,6 +88,6 @@ reason = "Filtering and clean-proof skips only continue the loop. Rerun bypasses
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/tests/verify_command.rs"
-lines = "190-215"
+lines = "220-245"
 code_text_hash = "sha256:0722c7b55624c6c2eeafcbbd5ccfcfdf96089fe7d39ba2e64bd1dce91bdfb6d5"
 reason = "The CLI regression test supplies one assumption without verify and expects zero verified and one documentation-only skip."

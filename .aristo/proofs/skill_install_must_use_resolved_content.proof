@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:cc345a0700f01d353bae50330bb9a76be9cb77846a8458a6c332c9bf7156f96f"
 produced_at_body_hash = "sha256:f6104c6122ae199639c907b793a9879dbecc23e3cb70f83a9f209f03e304dfa6"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 3
+attempts = 2
 property_kind = "invariant"
 
 [verified.proof]
@@ -12,7 +12,7 @@ conclusion = "Every bundled skill install and re-pin obtains template text via S
 
 [[verified.proof.steps]]
 path = "0"
-claim = "The resolver substitutes the build version, and both installation backends use it for every skill they publish."
+claim = "The resolver substitutes the build version, and all three installation backends use it for every skill they publish."
 relation_to_parent = "decomposes"
 subgoal_paths = [
     "0.0",
@@ -66,49 +66,49 @@ reason = "The SDK inherits the same workspace version."
 
 [[verified.proof.steps]]
 path = "0.1"
-claim = "Fresh installs, single-agent updates and bulk healing all select from the same two backends. Scope changes the root, not the template source."
+claim = "Fresh installs, single-agent updates and bulk healing all select from the same three backends. Scope changes the root, not the template source."
 relation_to_parent = "decomposes"
 
 [[verified.proof.steps.grounds]]
 kind = "intent"
 id = "install_skills_scope_symmetry"
-at_text_hash = "sha256:1d1aaa192a0920902c986e87c579c9161c8d233122f42fb3f6dc5aead05f480e"
+at_text_hash = "sha256:76567b2dcad775ff3fcd62bbc768c5b860d84359f4c96367acbc6a28cd393abf"
 relation = "instantiates"
-reason = "The same per-skill progression applies under either destination root."
+reason = "For dual-scope agents the same per-skill progression applies under either destination root."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "110-118"
+lines = "117-125"
 code_text_hash = "sha256:f932b91fcca5b71dc8d1e4a94c4dc9b4181d94e2cff27d8c47eb851bff66efe2"
 reason = "The update flag selects targeted re-pin or bulk healing."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "123-142"
-code_text_hash = "sha256:5586f641c4a15351865b5f976eb630b0a2ec9354909a7b5fbe573cf12ed35c8e"
-reason = "The exhaustive fresh-install match routes Claude Code, Cursor and Antigravity to file copy, and Codex and OpenCode to AGENTS.md."
+lines = "130-150"
+code_text_hash = "sha256:acc08a95902a3b71758d3f6d8ca1e6e4b4d15e3d0e92ca996c48612b6e5fb055"
+reason = "The exhaustive fresh-install match routes Claude Code, Cursor and Antigravity to file copy, Codex and OpenCode to AGENTS.md, and Pi to its own installer."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "577-591"
-code_text_hash = "sha256:622619cb5d5562c2d3a96d44b334e5327f7c8538a50f3e587ef6d6a1c6f7017a"
-reason = "Targeted re-pin uses precisely those two helpers."
+lines = "647-662"
+code_text_hash = "sha256:648393467ec570c784110bb5392fcfa7a33b07762dfa2dc317f96fac5ae41adf"
+reason = "Targeted re-pin uses precisely those three helpers."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "614-614"
+lines = "685-685"
 code_text_hash = "sha256:470c5c7f1efd9e908d9518e7945b618942bc3227ad2895314991eabde8ab0b93"
 reason = "Bulk update delegates its selected roots to update_scopes."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "641-657"
-code_text_hash = "sha256:3b67138d5fd9c83901f526a9ccf8b6a52e8cc381677db682d567838910392606"
+lines = "712-729"
+code_text_hash = "sha256:bd890cd00d29e2a3c6c76babdb92b5c0f95e3c1304eaf2e8849099f5c966542c"
 reason = "Every non-skipped agent in each scope goes through the same exhaustive dispatch."
 
 [[verified.proof.steps]]
@@ -118,11 +118,12 @@ relation_to_parent = "decomposes"
 subgoal_paths = [
     "0.2.0",
     "0.2.1",
+    "0.2.2",
 ]
 
 [[verified.proof.steps.grounds]]
 kind = "composition"
-reason = "The file and block cases cover all the dispatch arms."
+reason = "The file, block and Pi cases cover all the dispatch arms."
 
 [[verified.proof.steps]]
 path = "0.2.0"
@@ -132,7 +133,7 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "214-218"
+lines = "240-244"
 code_text_hash = "sha256:bb7057b53c25fe21171605dd01d37d041478ef962ec0499f60af7dea0ff028d2"
 reason = "The loop passes each bundled Skill to file_copy_install."
 
@@ -165,7 +166,7 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/install_skills.rs"
-lines = "252-257"
+lines = "278-283"
 code_text_hash = "sha256:749555b910aae489d8f21e2e7ea13575911fd6d74a9a5da7d906c0696ebdae49"
 reason = "The block installer receives references to the bundled skills, not preselected raw strings."
 
@@ -189,3 +190,64 @@ file = "crates/aristo-cli/src/skills/install.rs"
 lines = "177-201"
 code_text_hash = "sha256:c3be03f833bb82ff5cb44c01a9c26aad9ada38199e7feb841d4af3123b642e9f"
 reason = "Replacement inserts the trimmed new block; append inserts the new block. An equal result skips the write."
+
+[[verified.proof.steps]]
+path = "0.2.2"
+claim = "Pi renders every bundled skill from resolved input, including when it adapts sections and rebuilds frontmatter."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills_pi.rs"
+lines = "72-79"
+code_text_hash = "sha256:6bc1b149d0ed342a5bd111535abcf5c84ee3bf033b88603ea3e0dfd216f33dce"
+reason = "Each SKILL.md resource is constructed from render::render(skill); the extension is a separate resource."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/pi/render.rs"
+lines = "65-71"
+code_text_hash = "sha256:dd3023883b4ced54fed857009a2f290917c0d0188bca7820c90f709ff39c536b"
+reason = "The renderer calls resolved_content before newline normalization and splitting metadata from the body."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/pi/render.rs"
+lines = "89-102"
+code_text_hash = "sha256:90891dc8127f0fdab247c69d9107a124556f3844895a106af8b60729915fe78f"
+reason = "Both the unchanged and adapted body derive from that split. The regenerated sdk_version uses the same compile-time package version."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills_pi.rs"
+lines = "40-43"
+code_text_hash = "sha256:ef6f3233672fba839eff5894ab5a5327a6d45ad3fb3bc7374cce5413ca67ce1e"
+reason = "inspect wraps the normalized rendered payload with its management header."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills_pi.rs"
+lines = "64-69"
+code_text_hash = "sha256:fe2e297e98728c937c4a575d7c3d199622079123ad4846a1b9cb8eb4518ac372"
+reason = "The resulting string becomes Resource.rendered."
+
+[[verified.proof.steps.grounds]]
+kind = "intent"
+id = "pi_install_preflights_entire_bundle"
+at_text_hash = "sha256:b2ad605796169d1463f15e456bf32aa8a7ee6d6c27414899ef1fd1f142c472f4"
+relation = "composes"
+reason = "Preflight precedes publication; conflicts do not trigger a fallback skill writer."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills_pi.rs"
+lines = "139-151"
+code_text_hash = "sha256:3e3a9e710795eca1296db39806b5408e7ed1d06ff48c390b46e40a621573a717"
+reason = "Only missing or outdated resources are written, and both branches use file.rendered."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/tests/install_skills_pi.rs"
+lines = "74-81"
+code_text_hash = "sha256:6c0a9e5ff5ecc53da6cdf15c653e96635abd8b5728a3887fa3a69f579a5b5564"
+reason = "The Pi install test checks the package version in every installed resource."
