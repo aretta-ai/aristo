@@ -64,6 +64,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
 - core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
 - core: valid targets survive unrelated parse errors. Retrying a decorated declaration must preserve its exact proof boundary.
+- core: all 64 reference claims and seven rejection fixtures now run in the regular suite.
 
 ## [0.8.4] — 2026-10-19
 

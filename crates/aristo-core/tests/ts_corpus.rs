@@ -41,7 +41,6 @@ fn extraction(file: &str, a: &ExtractedAnnotation) -> Value {
     id = "ts_corpus_preserves_body_line_endings"
 )]
 #[test]
-#[ignore = "TS front-end in progress: cargo test -p aristo-core --test ts_corpus -- --ignored"]
 fn extraction_matches_ts_corpus() {
     let rows: Vec<Value> =
         serde_json::from_str(include_str!("fixtures/ts_corpus/expected.json")).unwrap();
@@ -86,7 +85,6 @@ fn extraction_matches_ts_corpus() {
 }
 
 #[test]
-#[ignore = "TS front-end in progress: cargo test -p aristo-core --test ts_corpus -- --ignored"]
 fn ts_parse_errors_identify_directive_line() {
     for (file, line) in [
         ("detached.ts", 2),
