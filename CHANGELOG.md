@@ -119,6 +119,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
 - core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
 - core: the TypeScript oracle injects claims and directive decoys into real code and checks that the injection changes no target.
+- cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
 
 ## [0.8.4] — 2026-10-19
 
