@@ -405,8 +405,7 @@ mod tests {
     fn verify_skill_is_bundled() {
         // #1/#2: aristo-neural-verify was generalized + renamed to aristo-verify
         // (scope×mode menu + full server arm + card-driven results review). The
-        // neural worker contract below is PRESERVED verbatim — that's the
-        // load-bearing part the SDK validator depends on.
+        // worker contract covers dispatch and the validator's requirements.
         let s = find("aristo-verify").expect("aristo-verify must be bundled (Phase 18 #1/#2)");
         let body = s.resolved_content();
         assert!(
@@ -458,10 +457,15 @@ mod tests {
             "the failure card's Waive action must use `aristo verify --accept … --because`"
         );
 
-        // ── neural worker contract (PRESERVED verbatim from aristo-neural-verify) ──
+        // ── neural worker contract ──
         assert!(
-            body.contains("`.aristo/pending-neural.toml`"),
-            "skill body must reference the pending-request file the SDK writes"
+            body.contains(".aristo/verify-queue/pending/")
+                && !body.contains(".aristo/pending-neural.toml"),
+            "teach the per-task queue, not the retired single-file queue"
+        );
+        assert!(
+            body.contains("aristo verify --filter id=<neural-ids>"),
+            "teach scoped dispatch before starting neural workers"
         );
         assert!(
             body.contains("aristo verify --apply-verdicts"),

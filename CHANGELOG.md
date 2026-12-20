@@ -32,6 +32,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
 - cli: `verify --audit --require-evidence` implies strict mode and fails on unverified neural claims or unavailable history. Unverified test claims await a runner.
 - cli: Git fixtures cover shallow history, lost proofs, project defaults and opt-outs in both audit modes.
+- skills: verification now teaches scoped dispatch to the per-id queue rather than the retired single-file request.
 
 ## [0.8.4] — 2026-10-19
 
