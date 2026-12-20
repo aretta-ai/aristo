@@ -104,6 +104,35 @@ fn tree(root: &Path) -> Vec<(PathBuf, SystemTime, Vec<u8>)> {
 }
 
 #[test]
+fn init_indexes_existing_claims() {
+    let dir = init();
+    let root = dir.path();
+    assert_eq!(list(root)[0]["id"], "clamp_zero");
+    let index: aristo_core::index::IndexFile =
+        toml::from_str(&fs::read_to_string(root.join(".aristo/index.toml")).unwrap()).unwrap();
+    assert_eq!(index.entries.keys().next().unwrap().as_str(), "clamp_zero");
+}
+
+#[test]
+fn init_completes_without_seeding_a_cache_when_source_cannot_be_parsed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("unfinished.rs"), "fn f(").unwrap();
+    cli(root)
+        .arg("init")
+        .assert()
+        .success()
+        .stderr(contains("unfinished.rs"));
+    assert!(root.join(".aristo/doc").is_dir());
+    assert!(!root.join(".aristo/index.toml").exists());
+    cli(root)
+        .arg("list")
+        .assert()
+        .failure()
+        .stderr(contains("unfinished.rs"));
+}
+
+#[test]
 fn same_size_body_edit_invalidates_all_readers_without_writing() {
     let dir = verified();
     let root = dir.path();

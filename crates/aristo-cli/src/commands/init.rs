@@ -11,12 +11,10 @@
 //! read commands regenerate it from source + `.aristo/proofs/` on demand, so
 //! they do NOT require `aristo stamp` to have run or the file to exist.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 use aristo_core::config::ConfigFile;
-use aristo_core::index::{IndexFile, Meta};
 
 use crate::{CliError, CliResult};
 
@@ -141,15 +139,8 @@ pub(crate) fn run(_force: bool, ci: bool, ci_verify: bool, hook: bool) -> CliRes
     let aristo_dir = cwd.join(".aristo");
     fs::create_dir_all(&aristo_dir)?;
 
-    // 3. .aristo/index.toml — seed the local cache (gitignored below). Readers
-    //    regenerate it from source + proofs, so this is just a fast-path seed.
-    create_or_note_file_custom_msg(
-        &aristo_dir.join("index.toml"),
-        "ok: created .aristo/index.toml (local cache; gitignored)",
-        "note: .aristo/index.toml already exists — leaving as-is.",
-        serialize_initial_index,
-        &mut any_change,
-    )?;
+    // 3. Seed a local snapshot if this project can be indexed.
+    seed_local_cache(&mut any_change)?;
 
     // 3b. Gitignore the runtime/per-user `.aristo/` artifacts (the regenerable
     //     index cache, review sessions, in-flight queues, nudge state,
@@ -391,29 +382,38 @@ fn serialize_default_config() -> CliResult<String> {
     })
 }
 
-fn serialize_initial_index() -> CliResult<String> {
-    let index = IndexFile {
-        meta: Meta {
-            schema_version: 1,
-            generated_by: Some(format!("aristo init {}", env!("CARGO_PKG_VERSION"))),
-            generated_at: Some(now_rfc3339()),
-            source_root: None,
-        },
-        entries: BTreeMap::new(),
+#[aristo::intent(
+    "The initial cache includes claims already in the project. If the \
+     source cannot be indexed, initialization finishes without a cache \
+     rather than publishing an empty inventory.",
+    verify = "test",
+    id = "init_never_masks_existing_claims"
+)]
+fn seed_local_cache(any_change: &mut bool) -> CliResult<()> {
+    let ws = super::index::workspace_or_error()?;
+    let path = ws.index_path();
+    if path.exists() {
+        println!("note: .aristo/index.toml already exists — leaving as-is.");
+        return Ok(());
+    }
+    let before = super::show::source_key(&ws);
+    let mut index = match super::stamp::regenerate_index(&ws) {
+        Ok(index) => index,
+        Err(e) => {
+            eprintln!("warning: skipped the optional index cache: {e}");
+            return Ok(());
+        }
     };
-    toml::to_string_pretty(&index).map_err(|e| {
+    index.meta.generated_by = Some(format!("aristo init {}", env!("CARGO_PKG_VERSION")));
+    let text = toml::to_string_pretty(&index).map_err(|e| {
         CliError::Io(std::io::Error::other(format!(
             "serializing .aristo/index.toml: {e}"
         )))
-    })
-}
-
-fn now_rfc3339() -> String {
-    use time::format_description::well_known::Rfc3339;
-    use time::OffsetDateTime;
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+    })?;
+    super::index::atomic_write(&path, &super::show::tag_cache(&ws, before, text))?;
+    println!("ok: created .aristo/index.toml (local cache; gitignored)");
+    *any_change = true;
+    Ok(())
 }
 
 #[cfg(unix)]
