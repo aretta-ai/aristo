@@ -118,11 +118,12 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
 - core: clarified how forward-slash exclude patterns match across POSIX and Windows, including paths with repeated separators.
 - cli: Aristo refuses to atomically write a file whose name ends in `.tmp`, so a target can never alias one of its staging files on case-insensitive or Windows file systems.
-- cli: a local claim id such as  no longer shares a verification queue file with , so submitting one cannot complete or drop the other's queued task.
+- cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so submitting one cannot complete or drop the other's queued task.
 - cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
 - cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
 - cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
+- cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 
 ## [0.8.4] — 2026-10-19
 

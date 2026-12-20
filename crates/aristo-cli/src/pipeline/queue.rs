@@ -21,6 +21,7 @@
 //! (`reap_stale_claims`) moves entries older than a threshold back to
 //! `pending/` for re-dispatch.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -70,15 +71,28 @@ impl QueueDir {
     }
 
     #[aristo::intent(
-        "Distinct ids get distinct task files. `:` is illegal in filenames \
-         on some hosts, so it is written as `%3A`; ids never contain `%`, \
-         so the mapping is reversible. A local id such as `kanon__zero` \
-         cannot touch the task for `kanon:zero`.",
+        "Distinct ids get distinct task files, even where the file system \
+         ignores case. Lowercase letters, digits and `_` are kept and every \
+         other byte is written as `%XX` in uppercase hex; ids never contain \
+         `%`, so the mapping is reversible. An id that would spell a Windows \
+         device name such as `aux` has its first letter escaped.",
         verify = "test",
         id = "queue_task_files_are_one_per_id"
     )]
     fn task_filename(id: &AnnotationId) -> String {
-        format!("{}.toml", id.as_str().replace(':', "%3A"))
+        let mut stem = String::new();
+        for b in id.as_str().bytes() {
+            if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' {
+                stem.push(char::from(b));
+            } else {
+                let _ = write!(stem, "%{b:02X}");
+            }
+        }
+        if is_windows_device_name(&stem) {
+            let first = stem.remove(0);
+            stem.insert_str(0, &format!("%{:02X}", u32::from(first)));
+        }
+        format!("{stem}.toml")
     }
 
     pub(crate) fn pending_path(&self, id: &AnnotationId) -> PathBuf {
@@ -325,6 +339,25 @@ fn count_files(dir: &PathBuf) -> CliResult<usize> {
     Ok(n)
 }
 
+fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
+    let stem = fname.strip_suffix(".toml").unwrap_or(fname);
+    let id_str = decode_task_stem(stem);
+    let invalid = |reason: String| CliError::Other {
+        message: format!("queue file {fname:?} is not a valid annotation id: {reason}"),
+        exit_code: 1,
+    };
+    let id_str = id_str.ok_or_else(|| invalid("bad escape".into()))?;
+    AnnotationId::parse(&id_str).map_err(|e| invalid(e.to_string()))
+}
+
+fn is_windows_device_name(stem: &str) -> bool {
+    let b = stem.as_bytes();
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (b.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && b[3].is_ascii_digit())
+}
+
 #[aristo::intent(
     "Only `<name>.toml` files whose name doesn't start with `.` are tasks. \
      Atomic-write staging files and other stray files in a queue directory \
@@ -338,13 +371,20 @@ fn is_task_file(name: &std::ffi::OsStr) -> bool {
     name.ends_with(".toml") && !name.starts_with('.')
 }
 
-fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
-    let stem = fname.strip_suffix(".toml").unwrap_or(fname);
-    let id_str = stem.replace("%3A", ":");
-    AnnotationId::parse(&id_str).map_err(|e| CliError::Other {
-        message: format!("queue file {fname:?} is not a valid annotation id: {e}"),
-        exit_code: 1,
-    })
+fn decode_task_stem(encoded: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(encoded.len());
+    let mut rest = encoded.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        if b == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(b);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]
@@ -420,6 +460,33 @@ mod tests {
         assert_eq!(task.id, kanon);
         submit_done(&qdir, &local).unwrap();
         assert!(qdir.claimed_path(&kanon).is_file());
+    }
+
+    #[test]
+    fn task_files_differ_beyond_ascii_case_and_round_trip() {
+        let ids = [
+            "aret_AbCd",
+            "aret_abcd",
+            "kanon:zero",
+            "kanon__zero",
+            "aux",
+            "com1",
+            "foo",
+        ];
+        let names: Vec<String> = ids
+            .iter()
+            .map(|s| QueueDir::task_filename(&id(s)))
+            .collect();
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert!(!a.eq_ignore_ascii_case(b), "{a} aliases {b}");
+            }
+            assert_eq!(parse_id_from_filename(a).unwrap(), id(ids[i]));
+        }
+        assert_eq!(names[2], "kanon%3Azero.toml");
+        assert_eq!(names[4], "%61ux.toml");
+        assert_eq!(names[6], "foo.toml");
+        assert!(parse_id_from_filename("%4.toml").is_err());
     }
 
     #[test]

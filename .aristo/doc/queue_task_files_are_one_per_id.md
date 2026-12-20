@@ -1,6 +1,6 @@
 **Aristo verified intent — `queue_task_files_are_one_per_id`**
 
-Distinct ids get distinct task files. `:` is illegal in filenames on some hosts, so it is written as `%3A`; ids never contain `%`, so the mapping is reversible. A local id such as `kanon__zero` cannot touch the task for `kanon:zero`.
+Distinct ids get distinct task files, even where the file system ignores case. Lowercase letters, digits and `_` are kept and every other byte is written as `%XX` in uppercase hex; ids never contain `%`, so the mapping is reversible. An id that would spell a Windows device name such as `aux` has its first letter escaped.
 
 <sub>Verify level: **test**</sub>
 
