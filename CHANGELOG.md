@@ -109,6 +109,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
 - skills: suggestions use the right syntax for each language and keep edits to comment directives explicit.
 - skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
+- cli: the claim that applying a proof never consumes a requested rerun stays neurally verified, as it was before the rerun fix.
 
 ## [0.8.4] — 2026-10-19
 
