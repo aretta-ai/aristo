@@ -109,7 +109,12 @@ Ordinary reads walk included paths and check their contents. A cache hit saves e
   **Freshness policy:** `--strict` fails on `Stale`, `Counterexample`,
   orphan proofs, and a tracked proof missing from a claim that still
   exists. Removing a claim and its proof together is informational.
-  Never-verified `Unknown` claims are reported, not failures. The
+  So is removing a verified proof whose claim no longer requests the
+  proof's method, such as a claim moved from `neural` to `test`; a
+  counterexample or an unreadable proof is never retired this way. A
+  proof kept after such a change is `Stale`, and the audit says to
+  remove it rather than re-verify it. Never-verified `Unknown` claims
+  are reported, not failures. The
   deletion check compares current files with tracked proofs at HEAD
   and the GitHub PR/push base, or the first parent locally. If history
   is unavailable, warn once and skip that check; use `fetch-depth: 0`

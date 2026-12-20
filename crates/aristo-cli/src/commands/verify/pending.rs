@@ -28,34 +28,37 @@ pub(crate) const PIPELINE_NAME: &str = "verify";
 /// The shared queue uses atomic rename for competing pops. Also serialize
 /// dispatch, pop and completion: otherwise a pop between a claim check and
 /// enqueue can give two workers the same id (or even claim the temp file).
-pub(super) struct QueueLock(std::path::PathBuf);
+pub(super) struct QueueLock {
+    _file: fs::File,
+}
 
 impl QueueLock {
+    #[aristo::intent(
+        "The verify queue lock is an OS file lock held as long as the \
+         returned guard. The OS releases it when the process exits, even \
+         after Ctrl-C or a crash, so an interrupted command never leaves the \
+         queue locked. A command that finds the lock held waits for the \
+         holder instead of giving up after a fixed time.",
+        verify = "test",
+        id = "verify_queue_lock_releases_on_exit"
+    )]
     pub(super) fn acquire(qdir: &QueueDir) -> CliResult<Self> {
         fs::create_dir_all(qdir.root())?;
         let path = qdir.root().join("queue.lock");
-        for _ in 0..500 {
-            match fs::File::create_new(&path) {
-                Ok(_) => return Ok(Self(path)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(e) => return Err(e.into()),
+        let file = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        match fs4::FileExt::try_lock(&file) {
+            Ok(()) => {}
+            Err(fs4::TryLockError::WouldBlock) => {
+                eprintln!("waiting for the verify queue lock at {}", path.display());
+                fs4::FileExt::lock(&file)?;
             }
+            Err(fs4::TryLockError::Error(e)) => return Err(e.into()),
         }
-        Err(CliError::Other {
-            message: format!(
-                "verify queue busy; retry, or remove {} only if no verify command is running",
-                path.display()
-            ),
-            exit_code: 1,
-        })
-    }
-}
-
-impl Drop for QueueLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        Ok(Self { _file: file })
     }
 }
 

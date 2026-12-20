@@ -4,13 +4,17 @@ use std::collections::BTreeSet;
 use std::io;
 use std::process::Command;
 
-use aristo_core::index::AnnotationId;
+use aristo_core::index::{AnnotationId, VerifyLevel};
+use aristo_core::proof::{ProofFile, VerdictBody};
 
 use crate::Workspace;
 
 #[aristo::intent(
     "A tracked proof missing from disk is a regression only if its claim \
-     still exists. Removing a claim and its proof together is informational.",
+     still exists and could still use it. Removing a claim and its proof \
+     together is informational, and so is removing a verified proof whose \
+     claim no longer requests the proof's method. A counterexample or an \
+     unreadable proof is never retired that way.",
     verify = "test",
     id = "proof_deletions_fail_only_for_live_claims"
 )]
@@ -18,6 +22,7 @@ pub(super) fn deleted_proof_ids(
     ws: &Workspace,
     owners: &super::ProofOwners<'_>,
     require_evidence: bool,
+    level_for: impl Fn(&AnnotationId) -> VerifyLevel,
 ) -> io::Result<BTreeSet<AnnotationId>> {
     // Outside Git there are no tracked proofs to lose. Only the opt-in
     // evidence policy requires history even in a standalone directory.
@@ -43,7 +48,8 @@ pub(super) fn deleted_proof_ids(
         }
     }
 
-    let mut missing = BTreeSet::new();
+    // Each missing proof keeps every tracked version, read back as "rev:./path".
+    let mut missing = std::collections::BTreeMap::new();
     for rev in revisions {
         let paths = git(
             ws,
@@ -56,20 +62,37 @@ pub(super) fn deleted_proof_ids(
                 ".aristo/proofs/",
             ],
         )?;
-        for path in paths.split_terminator('\0') {
-            let path = ws.root.join(path);
+        for tracked in paths.split_terminator('\0') {
+            let path = ws.root.join(tracked);
             if path.extension().is_some_and(|ext| ext == "proof") && !path.is_file() {
-                missing.insert(path);
+                missing
+                    .entry(path)
+                    .or_insert_with(Vec::new)
+                    .push(format!("{rev}:./{tracked}"));
             }
         }
     }
     let mut deleted = BTreeSet::new();
-    for path in missing {
-        if let Some(&id) = owners.get(&path) {
-            deleted.insert(id.clone());
-        } else {
+    for (path, versions) in missing {
+        let Some(&id) = owners.get(&path) else {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             println!("  • proof removed with claim: {}", stem.replace("__", ":"));
+            continue;
+        };
+        let level = level_for(id);
+        let retired = versions.iter().all(|object| {
+            git(ws, &["show", object])
+                .ok()
+                .and_then(|raw| ProofFile::parse(&raw).ok())
+                .is_some_and(|proof| {
+                    matches!(proof.body(), Ok(VerdictBody::Verified(_)))
+                        && level != VerifyLevel::Method(proof.verdict.method)
+                })
+        });
+        if retired {
+            println!("  • proof retired: {id}");
+        } else {
+            deleted.insert(id.clone());
         }
     }
     Ok(deleted)
