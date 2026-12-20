@@ -316,6 +316,35 @@ fn copying_new_hashes_into_an_old_claim_cannot_bypass_revalidation() {
 }
 
 #[test]
+fn critique_and_review_see_current_text_without_stamp() {
+    let p = Project::new();
+    p.source(&SOURCE.replace("Returns zero", "Always returns zero"));
+    p.run(&["critique", "--filter", "id=zero"]).success();
+    p.run(&["critique", "--pop-next"])
+        .success()
+        .stdout(contains("Always returns zero."));
+    p.run(&["review", "--mark", "zero"]).success();
+    p.run(&["stamp", "--skip-canon"]).success();
+    p.run(&["review", "--json"])
+        .success()
+        .stdout(contains("\"unreviewed_count\": 0"));
+    p.source(SOURCE);
+    p.run(&["review", "--json"])
+        .success()
+        .stdout(contains("\"unreviewed_count\": 1"));
+}
+
+#[test]
+fn critique_pop_refreshes_even_a_previously_enqueued_task() {
+    let p = Project::new();
+    p.run(&["critique", "--filter", "id=zero"]).success();
+    p.source(&SOURCE.replace("Returns zero", "Always returns zero"));
+    p.run(&["critique", "--pop-next"])
+        .success()
+        .stdout(contains("Always returns zero."));
+}
+
+#[test]
 fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue() {
     for submit in [true, false] {
         let p = Project::new();
