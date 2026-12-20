@@ -65,6 +65,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
 - core: valid targets survive unrelated parse errors. Retrying a decorated declaration must preserve its exact proof boundary.
 - core: all 64 reference claims and seven rejection fixtures now run in the regular suite.
+- core: the compatibility parser for modern TypeScript does not raise the minimum Rust version.
 
 ## [0.8.4] — 2026-10-19
 
