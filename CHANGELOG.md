@@ -39,6 +39,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
 - cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
+- docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
 
 ## [0.8.4] — 2026-10-19
 
