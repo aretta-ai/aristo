@@ -157,3 +157,17 @@ fn stale_dispatch_preserves_evidence_and_sends_current_hashes() {
         .success()
         .stdout(contains("fresh: 1"));
 }
+
+#[test]
+fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    p.run(&["verify", "--rerun"]).success();
+    p.run(&["verify", "--apply-verdicts"])
+        .success()
+        .stdout(contains("applied: 1/1"));
+    p.assert_queue(1, 0);
+    p.pop();
+    p.run(&["verify", "--apply-verdicts"]).success();
+    p.assert_queue(0, 1);
+}
