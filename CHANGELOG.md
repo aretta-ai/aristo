@@ -88,6 +88,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: project and per-file guides now run as byte-for-byte CLI scenarios.
 - cli: `lang --help` lists the supported extensions and the TypeScript examples can be copied into one source file.
 - cli: `aristo init` excludes dist, build, out, .next and coverage trees when creating a TypeScript project configuration.
+- cli: CI checks generated configuration and verifies that vendored and built copies do not duplicate authored claims.
 
 ## [0.8.4] — 2026-10-19
 
