@@ -39,6 +39,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
 - core: TypeScript and JSX can use the same tree-sitter runtime as C.
+- core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
 
 ## [0.8.4] — 2026-10-19
 
