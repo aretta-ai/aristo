@@ -75,6 +75,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: only a rejected target can trigger a second parse. Modern syntax no longer hides claims in otherwise valid files.
 - core: the corpus and unit tests now compare exact covered bytes, claim metadata and rejection lines across parsers.
 - core: stamping and freshness checks now visit the same eight TypeScript and JavaScript extensions, including declaration files.
+- cli: the regular suite checks TSX body hashes and links between Rust, C and TypeScript.
 
 ## [0.8.4] — 2026-10-19
 
