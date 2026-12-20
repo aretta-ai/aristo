@@ -38,6 +38,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: new audit workflows fetch the full history needed to check for deleted proofs.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
 
 ## [0.8.4] — 2026-10-19
 

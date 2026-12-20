@@ -83,6 +83,20 @@ impl Project {
     }
 }
 
+/// Hold the verify queue's OS lock the way a running command does.
+fn hold_queue_lock(p: &Project) -> fs::File {
+    let dir = p.path().join(".aristo/verify-queue");
+    fs::create_dir_all(&dir).unwrap();
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("queue.lock"))
+        .unwrap();
+    fs4::FileExt::lock(&file).unwrap();
+    file
+}
+
 #[test]
 fn submit_rejects_edits_after_pop_without_stamping_the_new_ground() {
     for (from, to, field) in [
@@ -639,8 +653,7 @@ fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue()
         if !submit {
             p.submit(&task).success();
         }
-        let lock = p.path().join(".aristo/verify-queue/queue.lock");
-        fs::write(&lock, "").unwrap();
+        let lock = hold_queue_lock(&p);
         std::thread::scope(|scope| {
             let writer = scope.spawn(|| {
                 if submit {
@@ -653,7 +666,7 @@ fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue()
             // the changed source; the edit happens before the lock is free.
             std::thread::sleep(std::time::Duration::from_millis(150));
             p.source(&SOURCE.replace("Returns zero", "Always returns zero"));
-            fs::remove_file(lock).unwrap();
+            drop(lock);
             writer
                 .join()
                 .unwrap()
@@ -664,4 +677,31 @@ fn proof_writers_do_not_validate_a_snapshot_taken_before_waiting_for_the_queue()
             assert!(!p.path().join(PROOF).exists());
         }
     }
+}
+
+#[test]
+fn a_lock_file_left_by_an_interrupted_command_does_not_block_the_queue() {
+    let p = Project::new();
+    p.run(&["verify"]).success();
+    // Ctrl-C skips destructors, so an interrupted command can leave the file behind.
+    fs::write(p.path().join(".aristo/verify-queue/queue.lock"), "").unwrap();
+    p.pop();
+    p.assert_queue(0, 1);
+}
+
+#[test]
+fn a_command_waits_for_a_live_lock_holder_longer_than_five_seconds() {
+    let p = Project::new();
+    p.run(&["verify"]).success();
+    let lock = hold_queue_lock(&p);
+    std::thread::scope(|scope| {
+        let pop = scope.spawn(|| p.run(&["verify", "--pop-next"]));
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        drop(lock);
+        pop.join()
+            .unwrap()
+            .success()
+            .stderr(contains("waiting for the verify queue lock"));
+    });
+    p.assert_queue(0, 1);
 }
