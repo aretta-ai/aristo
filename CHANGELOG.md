@@ -125,6 +125,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 - cli: the backlog write claim no longer lists every way a partial file could fail.
+- aristo: re-verified the self claims touched by the fixes above: all hold except two older exclusive-write claims, whose rename-race and `graph --out` counterexamples stay on record.
 
 ## [0.8.4] — 2026-10-19
 

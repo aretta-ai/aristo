@@ -1,5 +1,5 @@
 [verdict]
-type = "counterexample"
+type = "verified"
 method = "neural"
 produced_at_text_hash = "sha256:f96a00e2a572cfd53d564c7d8791a1c6ef5eaa1fd49ce047bf4764969fb328ee"
 produced_at_body_hash = "sha256:6827ba98b004423d491e0ddceb59a9ed732d2cfeb743447cdaed02149520a6b4"
@@ -7,13 +7,12 @@ produced_by = "aristo-neural-verifier@v0.8.4"
 attempts = 3
 property_kind = "postcondition"
 
-[counterexample.violation]
-description = "Apply can report 1/1 accepted and return success while zero.proof.bak still exists. It ignores a permission error removing the backup. The rerun remains queued as intended; it is the backup retirement clause that fails."
-violated_step_path = "0"
+[verified.proof]
+conclusion = "Applying a valid proof retires its backup but never consumes a pending or claimed rerun. The proof may predate that task; only successful submission completes it."
 
-[[counterexample.violation.trigger_steps]]
+[[verified.proof.steps]]
 path = "0"
-claim = "A valid proof is applied successfully without retiring its existing backup."
+claim = "Applying evidence and completing a rerun are separate operations, even when the same id and hashes occur in both."
 relation_to_parent = "decomposes"
 subgoal_paths = [
     "0.0",
@@ -21,99 +20,133 @@ subgoal_paths = [
     "0.2",
 ]
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "composition"
-reason = "The backup exists before apply, the index update succeeds, and the failed unlink neither changes the backup nor prevents a successful return."
+reason = "The backup postcondition, isolation of task files, and the separate submission transition establish the claim together."
 
-[[counterexample.violation.trigger_steps]]
+[[verified.proof.steps]]
 path = "0.0"
-claim = "Start with the zero fixture after its second successful submission: zero.proof is current and fully stamped, and zero.proof.bak contains the prior proof. Request another rerun without changing the source."
+claim = "For each accepted id, successful apply leaves no proof backup. A cleanup failure is an error, not a successful apply."
 relation_to_parent = "decomposes"
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/apply.rs"
+lines = "65-85"
+code_text_hash = "sha256:52f0a7b84c8f50d0bdebe1d43e7b137bf52127984d638d48a855a3cae44b02dd"
+reason = "Only validation passes enter updates. Any required proof rewrite and the index update must succeed before cleanup."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/pending.rs"
+lines = "261-269"
+code_text_hash = "sha256:65d905405d76ec8a1770e055d1e6406448b6df4e8195fac5872ff5d1e9ebf584"
+reason = "The backup is the same id-derived stem under proofs with .proof.bak instead of .proof."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/apply.rs"
+lines = "93-100"
+code_text_hash = "sha256:6552dfccfd572e51fefa4176de53df643b5b2ccac012bf68157d68db3f5d32b9"
+reason = "The loop removes that path for every update. NotFound already satisfies absence; all other errors are collected."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/apply.rs"
+lines = "111-122"
+code_text_hash = "sha256:34bb13331bc6364ee82051e8321b713216f5da373c4bebf467cb37edbd0d1c02"
+reason = "Any collected backup error is reported and forces a nonzero result, even after the index write."
+
+[[verified.proof.steps]]
+path = "0.1"
+claim = "A rerun can coexist with a still-valid older proof. Applying it does not change either queue state."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
 kind = "intent"
 id = "pending_backs_up_existing_proof_on_rerun"
 at_text_hash = "sha256:249356c63eb047af4d75ca59289e55256e7d227ce5dd9f8fca2b76a8dac4c7e4"
 relation = "instantiates"
-reason = "The validated replacement is the occasion for a single-deep backup of the previous proof."
+reason = "Dispatch leaves the previous evidence active while the worker is outstanding."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/tests/verify_integrity.rs"
-lines = "151-158"
-code_text_hash = "sha256:938f5d515dd6fb968718c0f0c91296908f20c26c64ba3eacd608a9351781b042"
-reason = "The fixture confirms that the replacement is fresh and that the backup contains the previous bytes."
+file = "crates/aristo-cli/src/commands/verify/mod.rs"
+lines = "106-115"
+code_text_hash = "sha256:92f0d7fc74d6f73bc5956d0510f5e570013110be951f3a48f4cb7deb57edff51"
+reason = "Under the verify queue lock the apply branch returns directly, without running submit or dispatch."
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/commands/verify/submit.rs"
-lines = "124-134"
-code_text_hash = "sha256:bbf422290fe7f9dc7599e1121a23a0fd4063b69613969fd0b4722d7b8d049d77"
-reason = "Submit stamps the grounds before backing up and writing the replacement."
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/tests/verify_integrity.rs"
-lines = "162-172"
-code_text_hash = "sha256:383d959631cd304e0935b7454a869d15bf501ff4a6341b0cfd1900dea0479d9a"
-reason = "A rerun of zero can be pending or claimed while the preceding proof remains valid for apply."
-
-[[counterexample.violation.trigger_steps]]
-path = "0.1"
-claim = "For a nonprivileged POSIX user, set only .aristo/proofs to mode 0555, with readable files and no extra write grants. Leave .aristo and the queue writable. Apply without rewriting hashes. The sole proof passes, requires no rewrite and gets its status committed."
-relation_to_parent = "decomposes"
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "prior-step"
-path = "0.0"
-
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "63-83"
-code_text_hash = "sha256:52f0a7b84c8f50d0bdebe1d43e7b137bf52127984d638d48a855a3cae44b02dd"
-reason = "With all anchors populated and rewrite_hashes false, apply skips writing the proof but accepts it and calls apply_status_updates."
+lines = "75-85"
+code_text_hash = "sha256:dc4408d03ac4ff52b3c1a7015ebb51eb594254a282aaa567a7704c60d3ffab48"
+reason = "The optional rewrite targets the input proof, and the other write is the status update, not a queue operation."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "294-305"
+lines = "305-316"
 code_text_hash = "sha256:355c90342fa366940c1ada9a8b3415c7565eb6367421e48925a0ee50d82aeae8"
-reason = "The status update writes to ws.index_path(), not to the proof directory."
+reason = "Status changes go to the index path alone."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/workspace.rs"
-lines = "65-73"
-code_text_hash = "sha256:57ae5bf2b17ac46ab980da5194deb27a9952fe2e6fd75999d05b0f7daa6757b4"
-reason = "The index lives directly under the writable .aristo directory."
+file = "crates/aristo-cli/src/pipeline/queue.rs"
+lines = "95-104"
+code_text_hash = "sha256:ad887fe2a801c996eb24692fd9578fb3d475f93e2f4adf950035b7f83c578cf4"
+reason = "Task files are .toml entries under pending or claimed, not proof, backup, index or lock files."
 
-[[counterexample.violation.trigger_steps]]
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/tests/verify_integrity.rs"
+lines = "183-194"
+code_text_hash = "sha256:3ba84e7ebe3662a92f7b5868ad2410fc181498555c17ab3669e334b76e7c2d66"
+reason = "The regression case submits a proof, requests a rerun, then checks that applying the old proof leaves one pending task before pop and one claimed task after pop."
+
+[[verified.proof.steps]]
 path = "0.2"
-claim = "The regular backup passes is_file(), but unlink returns EACCES because its parent lacks write permission. Apply discards the error and returns Ok with no rejected or unparseable proofs. The backup remains alongside the valid proof."
+claim = "Only successful submission fulfills the rerun. Reclaiming work or discarding an obsolete claim does not deliver a verdict."
 relation_to_parent = "decomposes"
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "prior-step"
-path = "0.1"
+[[verified.proof.steps.grounds]]
+kind = "intent"
+id = "verify_dispatch_preserves_one_task_per_id"
+at_text_hash = "sha256:6bc36d2257c1cca94c2a18af7657d4a00aeb6c0bbe1b113bcf2c90a3592c5e5e"
+relation = "instantiates"
+reason = "Redispatch can supersede a claim rather than complete the verification."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "266-269"
-code_text_hash = "sha256:d8e999357045b8ed44c4535e2f806dfbc4e7d658cc76c3d4466606c317840fec"
-reason = "The backup's parent is the nonwritable proofs directory."
+lines = "147-161"
+code_text_hash = "sha256:4d967759917f3009c34f5358704888a8dea183bcfdb3cedac97df2b41960b6ce"
+reason = "Reclaim replaces the old claim with pending work; it does not accept evidence."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "91-96"
-code_text_hash = "sha256:ea880a5ff2d9cec73d71640562cadb6a8fc1bb20f23f4704053fa4326442a2be"
-reason = "The loop uses let _ = fs::remove_file(&bak), so it neither propagates the error nor retries the deletion. It never touches the rerun."
+file = "crates/aristo-cli/src/commands/verify/submit.rs"
+lines = "80-89"
+code_text_hash = "sha256:58417ca48f323354326627b330a1405d92e7021de03016fd26d7e7fa06517aae"
+reason = "An absent annotation causes cancellation of its obsolete claim and an error, not completion of a live rerun."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "99-111"
-code_text_hash = "sha256:5d271d9f65d7ba91328eb7139df6c737d25f7d15b18dcdae13c5082308f4e327"
-reason = "Only rejections or parse errors cause an error return here; neither occurred."
+file = "crates/aristo-cli/src/commands/verify/submit.rs"
+lines = "90-122"
+code_text_hash = "sha256:5e8707fcb27fdb58e930fe11d9459027affa736c348c06ecce7df38719d363dd"
+reason = "For an existing annotation, parse, validation and claimed-hash failures return before task cleanup."
+
+[[verified.proof.steps.grounds]]
+kind = "intent"
+id = "submit_done_is_idempotent_on_missing_claimed"
+at_text_hash = "sha256:9070413f2bc853a6b1d84aecbdf624efd53463b136e25e22f66773dc520e4109"
+relation = "instantiates"
+reason = "The completion helper clears the claimed file and tolerates its absence for an unpopped submission."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/submit.rs"
+lines = "127-148"
+code_text_hash = "sha256:6b7e9936840df365d789d804b461d34d1f92569812e4fab7cb916382455a238e"
+reason = "Only after writing and reading back the validated proof does submission clear the claim and any pending task for the id and acknowledge acceptance."

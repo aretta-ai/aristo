@@ -4,17 +4,17 @@ method = "neural"
 produced_at_text_hash = "sha256:083cd7c4b6f469bf5f11525a98cbf3f0340b6571b7b316e69dfcde63d136ee69"
 produced_at_body_hash = "sha256:fd703e37d7c871b4076722d66e0f5250ab5589949ba8d61be1950bcd3ea3f1f5"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 1
-property_kind = "safety"
+attempts = 3
+property_kind = "invariant"
 
 [counterexample.violation]
-description = "Apply can create a second proof file rather than replace an existing one. If rename moves alpha.proof to beta.proof after apply validates alpha but before its final filesystem rename, apply recreates the now-absent alpha.proof. The shared validation gate runs, but exclusive creation by submit does not hold."
-violated_step_path = "0.2"
+description = "The first sentence claims exclusive creation of .aristo/proofs/<id>.proof files. In a writable workspace with live id foo and no foo.proof, aristo graph --out .aristo/proofs/foo.proof creates that exact file without submitting a verdict. The file contains unvalidated Mermaid, not an accepted verdict: apply discovers it and rejects it at parse time, after creation."
+violated_step_path = "0"
 
 [[counterexample.violation.trigger_steps]]
 path = "0"
-claim = "One submitted proof becomes two distinct files through an interleaving of apply and rename, without any direct agent writes."
-relation_to_parent = "decomposes"
+claim = "The graph command creates the previously absent proof file for foo independently of --submit-verdict. This violates file creation exclusivity, not the narrower rule that apply validates before accepting a verdict."
+relation_to_parent = "composes"
 subgoal_paths = [
     "0.0",
     "0.1",
@@ -23,44 +23,44 @@ subgoal_paths = [
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "composition"
-reason = "Apply prepares a replacement, rename moves the original away, then apply installs the replacement at the vacant path."
+reason = "The CLI accepts the active proof path as graph output, writes it even when absent, and the proof reader recognizes the resulting file by name before parsing its content."
 
 [[counterexample.violation.trigger_steps]]
 path = "0.0"
-claim = 'Start with a local Rust workspace containing #[aristo::intent("Returns zero.", verify = "neural", id = "alpha")] on fn f() -> i32 { 0 }, a current submitted alpha.proof citing that function, and no beta. Run verify --apply-verdicts --rewrite-hashes and pause after it writes alpha.toml.tmp but before its final rename.'
+claim = "Start at the root of a writable local Aristo workspace with one indexed neural intent foo, no existing proof and no active session. Invoke aristo graph --out .aristo/proofs/foo.proof. The default format is Mermaid and the destination is exactly foo's proof path."
 relation_to_parent = "decomposes"
 
 [[counterexample.violation.trigger_steps.grounds]]
-kind = "intent"
-id = "proof_writers_read_source_after_waiting"
-at_text_hash = "sha256:37c897d0419d1d30b63cc517b8b9d6cac9ded5200079d1990bd832b907f54977"
-relation = "instantiates"
-reason = "Apply holds the verify queue lock and takes its snapshot while alpha still exists."
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/pending.rs"
+lines = "261-264"
+code_text_hash = "sha256:818c9aceda3e81f63bb9026b9bea424d76aa4adfafaa1f238019283d146ab49f"
+reason = "The local id foo maps to .aristo/proofs/foo.proof."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "60-76"
-code_text_hash = "sha256:c988494e13eec7caa100ef3cf599a342fd4a1a684af3faa729f1284fd334c614"
-reason = "The current proof passes validate. The rewrite flag forces write_proof_atomic even if no stamps were missing."
+file = "crates/aristo-cli/src/lib.rs"
+lines = "516-527"
+code_text_hash = "sha256:94386802797f8025a4ea9abedd6e20bfe8f9c166e48c11f625ebaae339aeb0bd"
+reason = "Graph accepts --out as a PathBuf with no directory or suffix restriction and defaults to mermaid."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "237-243"
-code_text_hash = "sha256:9da2e45afc41d46cf06e79c57c4952168beadf8e1365925921a22520985c8954"
-reason = "The writer serializes the in-memory proof and calls atomic_write with the original path."
+file = "crates/aristo-cli/src/lib.rs"
+lines = "1088-1104"
+code_text_hash = "sha256:61f62fd2dbf6b99de695d192e5beeaa7d2e8946fe9c0d3468d73418dd526af0b"
+reason = "Dispatch forwards out unchanged to graph::run."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/index.rs"
-lines = "273-275"
-code_text_hash = "sha256:40eb0a667f69a4b7dd099c957ad7e523a390d721f83dbdf241f4e57aa64545c3"
-reason = "Writing the temporary file and renaming it are separate filesystem operations."
+file = "crates/aristo-cli/src/commands/stamp.rs"
+lines = "812-817"
+code_text_hash = "sha256:eb73baf0f87395a3b0bbaa0fd414f6f0c3db9abbba4d9fb670fc1e0d6a7c230d"
+reason = "A missing proof does not block loading the source index."
 
 [[counterexample.violation.trigger_steps]]
 path = "0.1"
-claim = "While apply is paused, a second CLI process completes aristo rename alpha beta. It moves .aristo/proofs/alpha.proof to .aristo/proofs/beta.proof, leaving the old path absent and alpha.toml.tmp untouched."
+claim = "Graph writes a fenced Mermaid block to that path. Even if the lone intent is omitted as an orphan, rendering emits the header. No ProofFile parsing or validate call guards these output bytes."
 relation_to_parent = "decomposes"
 
 [[counterexample.violation.trigger_steps.grounds]]
@@ -69,35 +69,42 @@ path = "0.0"
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/rename.rs"
-lines = "36-48"
-code_text_hash = "sha256:b8e0d969b8895e6db2bb19eccddb303b84ab500f855e8ec74ec722cab789c82d"
-reason = "The rename command loads, plans and applies without acquiring the verify queue lock."
+file = "crates/aristo-cli/src/commands/graph/mod.rs"
+lines = "95-108"
+code_text_hash = "sha256:f043960e690ef87d45371476b714e3f1712680f9326fc2f6cc8b1b5719fb32dc"
+reason = "The graph is built and rendered even when standalone intents are filtered out."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/rename.rs"
-lines = "397-412"
-code_text_hash = "sha256:e50b4b5f569e7767f717717b6e1aad2a3a3177a95abf38a8ef273fad28caf60b"
-reason = "The plan includes the existing .proof under the new id, not the .toml.tmp file."
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "intent"
-id = "rename_writes_index_last_for_recoverable_partial_failure"
-at_text_hash = "sha256:a2b6ae1263bf389463d6cde699f4897761be70bb65960987f189c09b335f540a"
-relation = "instantiates"
-reason = "The source edit precedes the artifact move and the index write follows it."
+file = "crates/aristo-cli/src/commands/graph/mermaid.rs"
+lines = "12-17"
+code_text_hash = "sha256:62153999f41204a40336a7a6c26605817cbb5758c4c067261fb5c9263d504957"
+reason = "The output always starts with a Mermaid fence and flowchart TD."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/rename.rs"
-lines = "84-92"
-code_text_hash = "sha256:98dd32a3d3b82852afd96c2e24847a6ea7033bd6cafdd932a4fa9f61cec1a637"
-reason = "fs::rename moves the original to beta.proof, removing the alpha.proof directory entry."
+file = "crates/aristo-cli/src/commands/graph/mod.rs"
+lines = "110-127"
+code_text_hash = "sha256:0316055fb23be693360bd1fc11eb015361317ab39b62b1f19c6f8349bdad7d9f"
+reason = "Some(path) sends rendered text directly to atomic_write."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "273-295"
+code_text_hash = "sha256:6ef16ad7c5dd9b6ae1db20e642cb13f0db588058785aaf34462275cc3196ffb2"
+reason = "foo.proof is not a reserved staging name. The writer creates parent directories, writes a temporary file and renames it to the absent target without requiring it to exist."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "301-314"
+code_text_hash = "sha256:f89bcaf9e8dc7471296a0b86b0e901ef910f97d4ce9ba6187ac5a7f362095a18"
+reason = "The staging-name check compares the last four bytes with .tmp, so foo.proof passes; create_write_temp creates a separate staging file in its parent directory."
 
 [[counterexample.violation.trigger_steps]]
 path = "0.2"
-claim = "Resume apply. Its pending rename of alpha.toml.tmp to alpha.proof succeeds with no destination present. Both beta.proof and a newly created orphan alpha.proof now exist. This is creation by apply, not an in-place replacement."
+claim = "The resulting file is in the active proof set: apply enumerates it and decodes foo, then records a TOML parse error. Rejection at read time does not prevent the creation in the previous step."
 relation_to_parent = "decomposes"
 
 [[counterexample.violation.trigger_steps.grounds]]
@@ -106,14 +113,28 @@ path = "0.1"
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/index.rs"
-lines = "273-276"
-code_text_hash = "sha256:16e6e09555b4ac290beeab9c174b8c8fd2715a36d235a3880a7622dec253650e"
-reason = "The unconditional fs::rename installs the temp file at the original target even when that target no longer exists. There is no replace-only condition or fresh lookup of the id."
+file = "crates/aristo-cli/src/commands/verify/apply.rs"
+lines = "256-271"
+code_text_hash = "sha256:484ab771ba0ec4d6c86981958d63b6d6b0bacf1cf37ed163cc981c9942a0dba8"
+reason = "The collector selects regular files by the proof extension, irrespective of contents."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "intent"
+id = "proof_file_id_uses_colon_underscore_underscore"
+at_text_hash = "sha256:a3d155c4d0593856df81728cb65861745e7e2fc6bd6793140f68b5ac13bfcc81"
+relation = "instantiates"
+reason = "The plain stem foo decodes unchanged to the live id."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "73-84"
-code_text_hash = "sha256:9980ed8f3fc66923ff5e4f600985e20a45f1839090bae6b64178ee6db7efbcbe"
-reason = "After the write, apply records status against its original snapshot; it does not remove the newly created file."
+lines = "43-65"
+code_text_hash = "sha256:ab75ef7275bc998ae071895da6dd8490cf36ba72033674412143d2bdd42f4252"
+reason = "The reader records a parse error and continues before reaching validate; it does not remove the file."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-core/src/proof/mod.rs"
+lines = "62-66"
+code_text_hash = "sha256:7b1b388245525671762f57212a5057811646195ee4b20238b7b77daa1c9e0956"
+reason = "ProofFile::parse uses TOML, which cannot parse the opening Markdown fence."

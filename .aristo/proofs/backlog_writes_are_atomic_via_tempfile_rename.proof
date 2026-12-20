@@ -1,19 +1,18 @@
 [verdict]
-type = "counterexample"
+type = "verified"
 method = "neural"
-produced_at_text_hash = "sha256:ec6cfe5ca6cb32a394252526dccec1fe1dc6b48fdbe6703359b3ac707a662df0"
+produced_at_text_hash = "sha256:45a6dea2416dfab9ba0a522f97a85d11fafeec03be34bcb90b62e903b833c751"
 produced_at_body_hash = "sha256:f48ed768d54677c37cb8de8327949ed46b7005237e73a842dd45faf9b40be643"
 produced_by = "aristo-neural-verifier@v0.8.4"
 attempts = 2
 property_kind = "safety"
 
-[counterexample.violation]
-description = "The helper is called, but two pending decisions for the same kind share one temporary path. Between writer B truncating that file and writing its bytes, writer A can successfully rename it onto the backlog. A concurrent reader then sees an existing zero-byte file, not either complete serialization."
-violated_step_path = "0.2"
+[verified.proof]
+conclusion = "A backlog write publishes only a complete TOML snapshot at the per-kind path. Status counts, appends and drains parse that file when present, so publishing a prefix could cause a parse failure or omit deferred items. Snapshot visibility does not imply serialization of concurrent read-modify-write operations."
 
-[[counterexample.violation.trigger_steps]]
+[[verified.proof.steps]]
 path = "0"
-claim = "A local reader can see a truncated backlog even after a successful write returns."
+claim = "The writers serialize before publication, the rename isolates readers from in-progress bytes, and all three consumers use the published TOML."
 relation_to_parent = "decomposes"
 subgoal_paths = [
     "0.0",
@@ -21,134 +20,126 @@ subgoal_paths = [
     "0.2",
 ]
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "composition"
-reason = "Schedule two same-kind appends, interleave their writes to the common temporary file, then read the renamed file while the second writer is paused."
+reason = "The write path, atomic publication and consumer behavior together establish both the visibility guarantee and why a partial file would matter."
 
-[[counterexample.violation.trigger_steps]]
+[[verified.proof.steps]]
 path = "0.0"
-claim = "Start a test-review session with no backlog. Let pending decision A for a#0 finish its active-session update and pause in the backlog write before rename. Run pending decision B for b#1 in the same session. B can finish its own session update and read the still-missing backlog."
+claim = "Both deferral paths feed the same append and write functions, which pass a complete in-memory serialization to atomic_write."
 relation_to_parent = "decomposes"
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/tests/status_command.rs"
-lines = "104-118"
-code_text_hash = "sha256:a9da0bd03fb96e8977441963cda0d97b106617a3f1bc1cf9d3f8ec84b1a15477"
-reason = "These two pending commands are valid in one test-review session; interleave them rather than waiting for A to exit."
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/commands/session/decide.rs"
-lines = "60-62"
-code_text_hash = "sha256:6c9f63f9bf8fb51a239bb6445b6ecb36805149eb5c8f84eed3c05eee73c863c2"
-reason = "The active-session write finishes before each backlog append, so those session writes need not overlap."
-
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/session/decide.rs"
 lines = "76-88"
 code_text_hash = "sha256:c94a6b58fd96e41c9b43f2d8476c4f8dd49c5fdc8aabe61c8e84393c45ceaca7"
-reason = "Pending decisions append under the same session kind."
+reason = "A Pending decision appends its BacklogEntry for the session kind."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/session/backlog.rs"
-lines = "63-70"
-code_text_hash = "sha256:37e7500f048b3b514e7388d60e5e2bac5192026ecb80e4e515a620100e23ea25"
-reason = "Before A renames, the missing final path yields an empty backlog."
+file = "crates/aristo-cli/src/commands/session/exit.rs"
+lines = "47-68"
+code_text_hash = "sha256:d2a8284d81cff26ff3bdc618383204230633dbffc8fffc800e7c06a5203bd035"
+reason = "Deferring undecided items calls the same append_entry for each open item."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/session/backlog.rs"
 lines = "109-114"
 code_text_hash = "sha256:da9d5d83aef16b2c430f7b6d8544bfe072d4c764dcede90ac8442c58c5a4cfd9"
-reason = "Each append reads, pushes its own item, and calls write without serializing access across processes."
+reason = "Append reads the previous backlog, pushes the entry and calls write on the result."
 
-[[counterexample.violation.trigger_steps]]
-path = "0.1"
-claim = "A has finished writing test-review.toml.tmp. Before A renames it, B opens the same path with truncation inside fs::write. Pause B after open and before the first write syscall. The temporary file now has length zero."
-relation_to_parent = "decomposes"
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "prior-step"
-path = "0.0"
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/session/backlog.rs"
-lines = "56-58"
-code_text_hash = "sha256:873a6ce0ea75f50cfb628351af1c2677ab4a2e19c43d01e49b743c953546a256"
-reason = "The shared kind selects test-review.toml."
-
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/session/backlog.rs"
 lines = "89-97"
 code_text_hash = "sha256:345b2bd96c6208268d28f93bf521509a964bcb7d2b7d9ab8bad3ec2155b6d70d"
-reason = "Both writers serialize in memory and pass the same target to atomic_write."
+reason = "write creates the directory and serializes with toml::to_string; serialization failure returns before atomic_write and no bytes are written directly to the target."
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/session/backlog.rs"
-lines = "24-24"
-code_text_hash = "sha256:d732d0dabbd4ed83b52dc813bff8111710d353058fd9cdc5de37f0d3092fcdcd"
-reason = "The helper is the one in commands::index."
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/commands/index.rs"
-lines = "273-275"
-code_text_hash = "sha256:40eb0a667f69a4b7dd099c957ad7e523a390d721f83dbdf241f4e57aa64545c3"
-reason = "with_extension selects a fixed sibling path. std::fs::write creates or truncates before writing, not an exclusive create. A can be suspended between fs::write and the separate rename."
-
-[[counterexample.violation.trigger_steps]]
-path = "0.2"
-claim = "With B paused, resume A. Its rename succeeds and A returns Ok. Run status before B writes any bytes: it opens test-review.toml, reads the empty string, and omits the kind on parse failure. The reader has already observed incomplete content even if B later finishes writing through its open descriptor."
+[[verified.proof.steps]]
+path = "0.1"
+claim = "The target never names the in-progress serialization. A reader opening it across a replacement gets the old or new file, not a mixture; before first publication it can find no file."
 relation_to_parent = "decomposes"
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "prior-step"
-path = "0.1"
+[[verified.proof.steps.grounds]]
+kind = "intent"
+id = "atomic_write_via_tempfile_rename"
+at_text_hash = "sha256:0c10e0c886dff21fa103023271732a054b834c22785675ca63532cb681612d8d"
+relation = "instantiates"
+reason = "The per-kind .toml target uses the helper's exclusive same-directory staging and complete replacement protocol."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/session/backlog.rs"
+lines = "56-58"
+code_text_hash = "sha256:873a6ce0ea75f50cfb628351af1c2677ab4a2e19c43d01e49b743c953546a256"
+reason = "The published filename ends in .toml, not the reserved .tmp suffix."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "307-320"
+code_text_hash = "sha256:cb349947c4e872212c21d3c258a5bf72a94aabc2a4cd33b74594ed6b363acb81"
+reason = "with_file_name retains the parent; create_new exclusively opens a .toml.tmp file and retries collisions, so another writer cannot truncate that staging file."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "283-296"
+code_text_hash = "sha256:067f8eb89814b0fcab422e477c360898ced9d11f53445d33dc77148f0742e71a"
+reason = "write_all finishes and the handle is dropped before rename. The and_then skips rename on write failure; cleanup addresses the staging name, not the target. No writer continues writing to the published inode."
+
+[[verified.proof.steps.grounds]]
 kind = "assume"
 id = "posix_rename_is_atomic_on_local_filesystem"
 at_text_hash = "sha256:1352ccdb307e21ed758a042333198b50f2b0d334f50ff2e9ac305d584fdcca96"
-relation = "restricts"
-reason = "Use local POSIX rename: the name changes atomically, but it names the inode B already truncated, not a snapshot of A's bytes."
+relation = "excludes-counterexample"
+reason = "The sibling paths make this a same-directory replacement on the local workspace filesystem, so a successful rename changes the name atomically."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps]]
+path = "0.2"
+claim = "All three consumers parse the per-kind file. A prefix ending inside a quoted value would fail; one ending after just schema_version = 1 and a newline would decode as zero items, so a following append could replace the backlog without the earlier items."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/index.rs"
-lines = "274-276"
-code_text_hash = "sha256:5faba711e0e76cb4346ca7a98d0912e1ce9635bc9406527707d5993e7c200d31"
-reason = "A renames the current temporary path and returns success without checking its contents."
+file = "crates/aristo-cli/src/commands/status.rs"
+lines = "241-254"
+code_text_hash = "sha256:af5537ce30a03bd7301b9ee123410bcacc23482c5342ebcd8609441dddd18b7f"
+reason = "Status selects only names ending in .toml, not .toml.tmp, and reports positive successful counts only."
 
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/session/backlog.rs"
-lines = "48-54"
-code_text_hash = "sha256:dcafe19acd53156ce97cb32186f61e860a6b224275927e2ef1b5b578af63a934"
-reason = "BacklogFile requires schema_version, absent from an empty document."
-
-[[counterexample.violation.trigger_steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/session/backlog.rs"
-lines = "61-76"
-code_text_hash = "sha256:9c2058aa4d8b56c43100df919e66b408b3af528fb23221857286fc87aeafd06f"
-reason = "An existing zero-byte file reaches deserialization, not the missing-file branch."
-
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/session/backlog.rs"
 lines = "122-124"
 code_text_hash = "sha256:802028faea8f1c1547d58a93204c231545db65de2db86f3151882a542610a359"
-reason = "count propagates the read error."
+reason = "count obtains the length from read."
 
-[[counterexample.violation.trigger_steps.grounds]]
+[[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/status.rs"
-lines = "246-254"
-code_text_hash = "sha256:caff28096844b31e5b596b1b11dfa291ea05797c572357c1917d22d0b5345347"
-reason = "Status attempts to count the renamed .toml file and skips the kind when count fails."
+file = "crates/aristo-cli/src/session/backlog.rs"
+lines = "109-114"
+code_text_hash = "sha256:da9d5d83aef16b2c430f7b6d8544bfe072d4c764dcede90ac8442c58c5a4cfd9"
+reason = "append_entry uses read before updating and replacing the file; a parse error propagates instead."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/session/backlog.rs"
+lines = "141-150"
+code_text_hash = "sha256:d2b00394ee71131f5f81fc78350e02f99846c63e3273525a61b673e0e7eb570d"
+reason = "drain takes items from read before removing the same path; a read error stops deletion."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/session/backlog.rs"
+lines = "60-77"
+code_text_hash = "sha256:c5023b57cdc075624d4bd60e867249b1aece0fa963435a99510621bbc0b366d3"
+reason = "read opens the backlog_path with read_to_string, treats NotFound as empty, propagates other I/O errors and parses every successful read with toml::from_str."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/session/backlog.rs"
+lines = "48-54"
+code_text_hash = "sha256:dcafe19acd53156ce97cb32186f61e860a6b224275927e2ef1b5b578af63a934"
+reason = "BacklogFile requires schema_version but defaults a missing items vector to empty. Such a valid truncated prefix would give no indication of the missing entries."
