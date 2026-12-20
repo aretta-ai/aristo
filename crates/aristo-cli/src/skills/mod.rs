@@ -147,6 +147,27 @@ mod tests {
     }
 
     #[test]
+    fn bundled_descriptions_are_quoted_yaml_strings() {
+        // A plain scalar containing ": " silently drops a skill from Pi's catalogue.
+        for skill in bundled() {
+            let body = skill.resolved_content();
+            let description = body
+                .lines()
+                .skip(1)
+                .take_while(|line| *line != "---")
+                .find_map(|line| line.strip_prefix("description: "))
+                .expect("skill frontmatter needs a description");
+            let value: String = serde_json::from_str(description)
+                .unwrap_or_else(|e| panic!("{}: JSON-quote the description: {e}", skill.name));
+            assert!(
+                !value.trim().is_empty(),
+                "{}: empty description",
+                skill.name
+            );
+        }
+    }
+
+    #[test]
     fn authoring_skill_is_bundled() {
         assert!(find("aristo-authoring").is_some());
     }

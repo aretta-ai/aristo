@@ -1,6 +1,6 @@
 ---
 name: aristo-status
-description: Pretty-prints a friendly project verification readout. Runs the read-only commands — `aristo metrics --json` (counts, verification rate, tier, score), `aristo status` (full breakdown by kind / verify level / status, plus review backlog + canon/skill health), `aristo review --json` (intents awaiting review, new-this-session vs backlog), and `aristo nudge` (the engine's recommended next action) — and synthesizes them into one digest. Read-only; never mutates the workspace. Subject-only: it reports on the user's own annotations and code.
+description: "Pretty-prints a friendly project verification readout. Runs the read-only commands — `aristo metrics --json` (counts, verification rate, tier, score), `aristo status` (full breakdown by kind / verify level / status, plus review backlog + canon/skill health), `aristo review --json` (intents awaiting review, new-this-session vs backlog), and `aristo nudge` (the engine's recommended next action) — and synthesizes them into one digest. Read-only; never mutates the workspace. Subject-only: it reports on the user's own annotations and code."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -25,7 +25,7 @@ If `aristo metrics` reports there is no workspace (or the command errors with "n
 
 ## Step 2 — synthesize ONE digest
 
-Pretty-print a single readout. Use the ACTUAL values from the commands — don't recompute or guess. Suggested shape:
+Pretty-print a single readout. Use the ACTUAL values from the commands — don't recompute or guess. The first indexed TS/JS annotation (even an assumption) opts the whole family into coverage. Without one, scripts don't affect a Rust project's tier. Suggested shape:
 
 ```
 Aristo status — <project dir>
@@ -54,7 +54,7 @@ End with the single recommended next step. **Take it from `aristo nudge`'s reado
 - a win (tier/score up) → congratulate, briefly.
 - nothing fired / `aggressiveness = off` → just report; no nudge.
 
-If `aristo nudge` surfaced nothing, don't manufacture an action — a clean board is a good result; say so.
+If `aristo nudge` surfaced nothing, don't manufacture an action or infer that all claims are verified.
 
 ## What this skill does NOT do
 
