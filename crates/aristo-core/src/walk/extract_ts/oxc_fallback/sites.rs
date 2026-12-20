@@ -4,8 +4,9 @@ use super::super::names;
 use super::{error, slice, whitespace, ExtractError};
 use crate::index::CoveredRegion::{self, Function};
 use crate::walk::extract::AnnotationForm;
-use oxc_ast::ast::Comment;
-use oxc_span::Span;
+use oxc_ast::{ast::*, AstKind};
+use oxc_ast_visit::{walk, Visit};
+use oxc_span::{GetSpan, Span};
 use std::collections::HashMap;
 
 #[derive(Clone, PartialEq)]
@@ -79,6 +80,24 @@ impl<'s> Index<'s> {
         }
     }
 
+    // Use the original spelling, not the compiler's decoded identifier.
+    fn label(&self, span: Span) -> &'s str {
+        super::super::targets::unquote(slice(self.source, span).unwrap_or_default())
+    }
+
+    fn statement(&mut self, body: Span) {
+        let site = self.owner.clone().unwrap_or_else(|| "stmt".to_owned());
+        self.adjacent.insert(
+            body.start,
+            Target {
+                site,
+                body,
+                region: CoveredRegion::Statement,
+                form: AnnotationForm::Statement,
+            },
+        );
+    }
+
     fn item(&mut self, start: u32, site: String, region: CoveredRegion, body: Span) {
         if region == Function {
             self.owners.insert(body.start, site.clone());
@@ -94,6 +113,58 @@ impl<'s> Index<'s> {
             names::record(&mut self.names, name.to_owned(), local, target.clone());
         }
         self.adjacent.insert(start, target);
+    }
+}
+
+impl<'a> Visit<'a> for Index<'_> {
+    fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
+        self.blocks += 1;
+        walk::walk_block_statement(self, block);
+        self.blocks -= 1;
+    }
+
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        // Unbraced control-flow bodies aren't in a statements vector.
+        let span = statement.span();
+        if !self.adjacent.contains_key(&span.start) {
+            self.statement(span);
+        }
+        walk::walk_statement(self, statement);
+    }
+
+    fn visit_directive(&mut self, d: &Directive<'a>) {
+        self.statement(d.span);
+    }
+
+    fn enter_node(&mut self, node: AstKind<'a>) {
+        match node {
+            AstKind::Function(f) => {
+                if let (Some(id), Some(body)) = (&f.id, &f.body) {
+                    let name = self.label(id.span);
+                    self.owners
+                        .entry(body.span.start)
+                        .or_insert_with(|| format!("fn {name}"));
+                }
+            }
+            AstKind::Decorator(d) => {
+                self.decorators.insert(d.span.start, d.span.end);
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_template_literal(&mut self, t: &TemplateLiteral<'a>) {
+        self.templates.push(t.span);
+    }
+
+    fn visit_function_body(&mut self, b: &FunctionBody<'a>) {
+        let site = self
+            .owners
+            .remove(&b.span.start)
+            .unwrap_or_else(|| "fn anonymous".to_owned());
+        let prev = self.owner.replace(site);
+        walk::walk_function_body(self, b);
+        self.owner = prev;
     }
 }
 

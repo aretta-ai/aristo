@@ -4,8 +4,12 @@
 
 mod sites;
 
-use super::{error, ExtractError};
-use oxc_span::Span;
+use super::{directive, error, Annotations, ExtractError, TsDialect};
+use oxc_allocator::Allocator;
+use oxc_ast::ast::Comment;
+use oxc_ast_visit::Visit;
+use oxc_parser::Parser;
+use oxc_span::{SourceType, Span};
 use tree_sitter::Node;
 
 // Both Oxc's parser and its visitor recurse. Fail closed before sending a
@@ -52,6 +56,74 @@ pub(super) fn bounded(root: Node) -> bool {
     }
 }
 
+#[aristo::intent(
+    "A retry must be triggered by an error in or enclosing the target. \
+     Its clean result cannot discard the directive that triggered it.",
+    verify = "test",
+    id = "ts_fallback_retains_trigger"
+)]
+pub(super) fn extract(
+    root: Node,
+    failed: Node,
+    source: &str,
+    dialect: TsDialect,
+    line: usize,
+) -> Option<Result<Annotations, ExtractError>> {
+    if !failed.has_error()
+        && !std::iter::successors(Some(failed), Node::parent).any(|n| n.is_error())
+    {
+        return None;
+    }
+    let result = resolve(root, source, dialect)?;
+    // A recovered tree can even have the wrong comment stream. Never
+    // report success by silently losing the claim that triggered the retry.
+    if matches!(&result, Ok(found) if !found.rows.iter().any(|a| a.line == line)) {
+        return None;
+    }
+    Some(result)
+}
+
+pub(super) fn resolve(
+    root: Node,
+    source: &str,
+    dialect: TsDialect,
+) -> Option<Result<Annotations, ExtractError>> {
+    if !bounded(root) {
+        return None;
+    }
+    // Oxc parses and walks recursively; callers can have much smaller
+    // stacks than the CLI. A refused spawn or a parser panic fails closed.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, || parse(source, dialect))
+            .ok()?
+            .join()
+            .ok()?
+    })
+}
+
+#[aristo::intent(
+    "Only a diagnostic-free parse of the original file can replace a rejected \
+     target. Comments and body ranges must then come from that same parse.",
+    verify = "test",
+    id = "ts_fallback_requires_clean_parse"
+)]
+fn parse(source: &str, dialect: TsDialect) -> Option<Result<Annotations, ExtractError>> {
+    let source_type = match dialect {
+        TsDialect::TypeScript => SourceType::ts(),
+        TsDialect::Tsx => SourceType::tsx(),
+    };
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, source_type).parse();
+    if parsed.panicked || !parsed.errors.is_empty() {
+        return None;
+    }
+    let mut index = sites::Index::new(source, &parsed.program.comments);
+    index.visit_program(&parsed.program);
+    Some(annotations(index))
+}
+
 // ECMAScript permits a byte-order mark between tokens, not just at byte 0.
 fn whitespace(c: char) -> bool {
     c.is_whitespace() || c == '\u{feff}'
@@ -59,4 +131,58 @@ fn whitespace(c: char) -> bool {
 
 fn slice(source: &str, span: Span) -> Option<&str> {
     source.get(span.start as usize..span.end as usize)
+}
+
+fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
+    let source = index.source;
+    let comments = index.comments;
+    let mut found = Annotations::default();
+    let mut consumed = 0;
+    let mut line = 1;
+    let mut cursor = 0;
+    let text = |c: &Comment| Some(slice(source, c.span)?.strip_prefix("//")?.trim_start());
+    for (i, comment) in comments.iter().enumerate() {
+        let start = comment.span.start as usize;
+        if i < consumed || !comment.is_line() || index.in_template(comment.span) {
+            continue;
+        }
+        let Some(first) = text(comment).filter(|s| s.starts_with("@aristo")) else {
+            continue;
+        };
+        let gap = source
+            .get(cursor..start)
+            .ok_or_else(|| error(line, "invalid comment range"))?;
+        line += gap.matches('\n').count();
+        cursor = start;
+        let Some(d) = directive::parse_with(i, line, first, |last| {
+            let next = comments.get(last + 1)?;
+            let gap = source.get(comments[last].span.end as usize..next.span.start as usize)?;
+            (gap.trim_matches(whitespace).is_empty() && gap.matches('\n').count() == 1)
+                .then_some(())?;
+            Some((last + 1, text(next)?))
+        })?
+        else {
+            continue;
+        };
+        consumed = d.last + 1;
+        let target = match &d.site {
+            Some(name) => index.named(name, line)?,
+            None => index.adjacent(comments[d.last].span.end, line)?,
+        };
+        let body = slice(source, target.body)
+            .ok_or_else(|| error(line, "invalid @aristo target range"))?;
+        found.push(d, target.form, &target.site, target.region, body);
+    }
+    Ok(found)
+}
+
+#[test]
+fn retry_requires_an_intact_trigger() {
+    let src = "// @aristo assume(\"executes\")\nrun();";
+    let (_, tree) = super::parse_source(src, TsDialect::TypeScript).unwrap();
+    let root = tree.root_node();
+    assert!(extract(root, root, src, TsDialect::TypeScript, 1).is_none());
+    let result = resolve(root, src, TsDialect::TypeScript).unwrap().unwrap();
+    assert_eq!(result.bodies, ["run();"]);
+    assert!(parse("const x = ;", TsDialect::TypeScript).is_none());
 }

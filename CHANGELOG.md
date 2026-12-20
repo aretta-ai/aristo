@@ -68,6 +68,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: the compatibility parser for modern TypeScript does not raise the minimum Rust version.
 - core: excessive nesting is rejected before the recursive parser runs, even when syntax recovery flattens the tree.
 - core: the second parser ties selectors and adjacent claims to the same byte range, without crossing blank lines.
+- core: a retry cannot erase the triggering claim or combine comments and target ranges from different parses.
 
 ## [0.8.4] — 2026-10-19
 
