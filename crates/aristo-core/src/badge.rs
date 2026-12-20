@@ -166,6 +166,13 @@ pub fn score_to_visible_tier(score: f64) -> Tier {
 /// Empty index → `Tier::Aspirant` at score 0.0; the formula is
 /// total-order-preserving and any zero-intent project lands in the
 /// floor tier.
+#[aristo::intent(
+    "TypeScript and JavaScript enter the coverage denominator together, \
+     only when the index contains an annotation in either language. An \
+     assumption or documentation-only intent opts in without earning credit.",
+    verify = "test",
+    id = "ts_coverage_requires_indexed_annotation"
+)]
 pub fn compute_tier(
     index: &IndexFile,
     fn_counts: &BTreeMap<PathBuf, u32>,
@@ -179,7 +186,12 @@ pub fn compute_tier(
     // coverage_score denominator.
     let mut intents_by_file: BTreeMap<PathBuf, u32> = BTreeMap::new();
 
+    let mut include_ts = false;
     for (id, entry) in &index.entries {
+        include_ts |= is_ts_source(Path::new(match entry {
+            IndexEntry::Intent(e) => &e.file,
+            IndexEntry::Assume(e) => &e.file,
+        }));
         let IndexEntry::Intent(e) = entry else {
             // Assumes excluded entirely (A5).
             continue;
@@ -211,7 +223,7 @@ pub fn compute_tier(
     };
 
     // ─── coverage_score ──────────────────────────────────────────────
-    let coverage_score = compute_coverage_score(fn_counts, &intents_by_file);
+    let coverage_score = compute_coverage_score(fn_counts, &intents_by_file, include_ts);
 
     // ─── articulation_floor ──────────────────────────────────────────
     let articulation_floor = (verifiable.min(ART_CAP)) as f64 * ART_PER_INTENT;
@@ -238,12 +250,23 @@ pub fn compute_tier(
     }
 }
 
+fn is_ts_source(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .and_then(crate::walk::TsDialect::for_extension)
+        .is_some()
+}
+
 fn compute_coverage_score(
     fn_counts: &BTreeMap<PathBuf, u32>,
     intents_by_file: &BTreeMap<PathBuf, u32>,
+    include_ts: bool,
 ) -> f64 {
     let mut local_credits = Vec::new();
     for (module, &fn_count) in fn_counts {
+        if !include_ts && is_ts_source(module) {
+            continue;
+        }
         if fn_count == 0 {
             // Pure-type modules — no behavioural surface, skip
             // entirely from the denominator (D7 explicit).
@@ -614,6 +637,72 @@ mod tests {
     }
 
     // ─── coverage_score ──────────────────────────────────────────────
+
+    #[test]
+    fn ts_files_do_not_change_rust_score_or_tier_until_indexed() {
+        let mut index = make_index(vec![(
+            "rust",
+            intent(
+                "lib.rs",
+                VerifyLevel::Method(VerifyMethod::Test),
+                Status::Tested,
+                false,
+            ),
+        )]);
+        let score = |index: &IndexFile| {
+            let counts = fn_counts(&[("lib.rs", 1), ("client.ts", 1), ("vendor.js", 1)]);
+            compute_tier(index, &counts, None)
+        };
+        let before = compute_tier(&index, &fn_counts(&[("lib.rs", 1)]), None);
+        assert_eq!(before.tier, Tier::Ascendent);
+        let mixed = score(&index);
+        assert_eq!(mixed.coverage_score, before.coverage_score);
+        assert_eq!(mixed.visible_score, before.visible_score);
+        assert_eq!(mixed.tier, before.tier);
+
+        // Even an assume opts the whole family in, without earning any credit.
+        let IndexEntry::Assume(mut entry) = assume() else {
+            unreachable!()
+        };
+        entry.file = "client.ts".into();
+        index.entries.insert(
+            AnnotationId::parse("external").unwrap(),
+            IndexEntry::Assume(entry),
+        );
+        let opted_in = score(&index);
+        assert_eq!(opted_in.coverage_score, 1.0 / 3.0);
+        assert_eq!(opted_in.tier, Tier::Apprentice);
+
+        // Documentation-only intents have the same effect, in either dialect.
+        index.entries.insert(
+            AnnotationId::parse("external").unwrap(),
+            intent(
+                "vendor.js",
+                VerifyLevel::Bool(false),
+                Status::Unknown,
+                false,
+            ),
+        );
+        assert_eq!(score(&index).visible_score, opted_in.visible_score);
+    }
+
+    #[test]
+    fn ts_annotation_covers_its_own_module() {
+        let index = make_index(vec![(
+            "client",
+            intent(
+                "client.mjs",
+                VerifyLevel::Method(VerifyMethod::Test),
+                Status::Tested,
+                false,
+            ),
+        )]);
+        let counts = fn_counts(&[("client.mjs", 1), ("view.tsx", 1)]);
+        let score = compute_tier(&index, &counts, None);
+        assert_eq!(score.coverage_score, 0.5);
+        assert_eq!(score.visible_score, 0.4);
+        assert_eq!(score.tier, Tier::Adept);
+    }
 
     #[test]
     fn coverage_score_zero_when_no_fn_modules() {

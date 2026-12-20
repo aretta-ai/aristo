@@ -80,6 +80,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: regular scenarios check the TypeScript proof lifecycle from submission through whitespace edits and code drift.
 - cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
 - cli: the regular transcript checks every TypeScript item selector against the indexed directive line.
+- core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
 
 ## [0.8.4] — 2026-10-19
 
