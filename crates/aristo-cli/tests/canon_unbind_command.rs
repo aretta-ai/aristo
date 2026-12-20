@@ -142,6 +142,50 @@ fn unbind_after_accept_reverts_source_and_index() {
 }
 
 #[test]
+fn unbind_leaves_source_and_index_intact_on_malformed_cache() {
+    let ws = setup_workspace(SOURCE);
+    let fixture = ws.path().join("fixtures/canon");
+    write_match_fixture(&fixture);
+    assert!(aristo_in(ws.path())
+        .env("ARISTO_CANON_FIXTURE", &fixture)
+        .arg("stamp")
+        .status()
+        .unwrap()
+        .success());
+    assert!(aristo_in(ws.path())
+        .args([
+            "canon",
+            "accept",
+            "edit_page_cell_write_invariant",
+            "cell_written_exactly_once_per_page_edit",
+        ])
+        .status()
+        .unwrap()
+        .success());
+
+    let source = ws.path().join("src/lib.rs");
+    let index = ws.path().join(".aristo/index.toml");
+    let cache = ws.path().join(".aristo/canon-matches.toml");
+    let bound_source = std::fs::read_to_string(&source).unwrap();
+    let bound_index = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&cache, "[broken").unwrap();
+
+    let out = aristo_in(ws.path())
+        .args([
+            "canon",
+            "unbind",
+            "aristos:cell_written_exactly_once_per_page_edit",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("canon-matches.toml"));
+    assert_eq!(std::fs::read_to_string(source).unwrap(), bound_source);
+    assert_eq!(std::fs::read_to_string(index).unwrap(), bound_index);
+    assert_eq!(std::fs::read_to_string(cache).unwrap(), "[broken");
+}
+
+#[test]
 fn unbind_non_canon_bound_id_errors() {
     let ws = setup_workspace(SOURCE);
     let fixture = ws.path().join("fixtures/canon");
