@@ -124,6 +124,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
 - aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
 
 ## [0.8.4] — 2026-10-19
 
