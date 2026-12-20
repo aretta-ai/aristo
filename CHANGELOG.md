@@ -117,6 +117,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the getting-started guide shows how to catch drift and choose between strict freshness and required evidence.
 - docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
+- core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
 
 ## [0.8.4] — 2026-10-19
 

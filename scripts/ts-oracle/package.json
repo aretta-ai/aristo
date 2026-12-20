@@ -1,0 +1,9 @@
+{
+  "name": "aristo-ts-oracle",
+  "private": true,
+  "type": "module",
+  "description": "Differential oracle for Aristo's TypeScript and JavaScript extraction",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
