@@ -52,10 +52,9 @@ ok: 0 lint findings.
 $ aristo verify --strict
 ok: 0 annotations verified, 0 skipped (documentation-only).
 → 2 entries pending neural verification — enqueued under .aristo/verify-queue/pending/.
-  In Claude Code (or another agent with the aristo-verify skill installed), run:
-    /aristo-verify
-  to produce verdicts for each pending entry. The skill writes .aristo/proofs/<id>.proof
-  files; run `aristo verify --apply-verdicts` to validate and apply them to the index.
+  Run the aristo-verify skill in your agent to process the queue.
+  The SDK writes accepted verdicts to .aristo/proofs/<id>.proof on submission.
+  Run `aristo verify --apply-verdicts` to revalidate proofs and refresh the local cache.
 
 ```
 
