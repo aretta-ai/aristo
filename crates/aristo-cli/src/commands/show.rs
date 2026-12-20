@@ -1042,6 +1042,38 @@ mod load_index_tests {
     }
 
     #[test]
+    fn untagged_generated_index_only_carries_matching_critique_markers() {
+        let (_tmp, ws) = make_ws_no_index();
+        let source = ws.root.join("f.rs");
+        let initial = r#"#[aristo::intent("Returns true.", id = "truth")] fn f() -> bool { true }"#;
+        fs::write(&source, initial).unwrap();
+        let mut index = crate::commands::stamp::regenerate_index(&ws).unwrap();
+        let IndexEntry::Intent(entry) = index.entries.values_mut().next().unwrap() else {
+            panic!()
+        };
+        entry.last_critiqued_at_text_hash = Some(entry.text_hash.clone());
+        entry.last_critique_finding_count = Some(3);
+        entry.status = Status::Neural;
+        fs::write(ws.index_path(), toml::to_string(&index).unwrap()).unwrap();
+        for (new_source, expected_count) in [
+            (initial.replace("{ true }", "{ false }"), Some(3)),
+            (initial.replace("Returns true", "Always succeeds"), None),
+        ] {
+            fs::write(&source, new_source).unwrap();
+            let current = load_index(&ws).unwrap();
+            let IndexEntry::Intent(now) = current.entries.values().next().unwrap() else {
+                panic!()
+            };
+            assert_eq!(now.status, Status::Unknown);
+            assert_eq!(now.last_critique_finding_count, expected_count);
+            assert_eq!(
+                now.last_critiqued_at_text_hash,
+                expected_count.map(|_| now.text_hash.clone())
+            );
+        }
+    }
+
+    #[test]
     fn load_index_reads_local_cache_when_present() {
         // When a local index.toml cache is present, load_index reads it (fast
         // path). A "ghost" entry absent from source proves the cache was read,

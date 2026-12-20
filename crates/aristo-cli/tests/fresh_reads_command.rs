@@ -160,6 +160,69 @@ fn text_edit_invalidates_proof_and_reaches_lint_and_doc() {
 }
 
 #[test]
+fn removing_a_canon_match_clears_a_cached_binding() {
+    let dir = init();
+    let root = dir.path();
+    fs::write(
+        root.join("clamp.c"),
+        SOURCE.replace("clamp_zero", "aristos:clamp_zero"),
+    )
+    .unwrap();
+    let path = root.join(".aristo/canon-matches.toml");
+    fs::write(
+        &path,
+        r#"[__meta__]
+schema_version = 1
+
+["aristos:clamp_zero"]
+last_match_text_hash = "blake3:test"
+canon_fetched_at = "2026-05-24T00:00:00Z"
+
+[["aristos:clamp_zero".accepted_matches]]
+canon_id = "clamp_zero"
+version = "v0.1.0"
+canonical_text = "Negative inputs clamp to zero."
+canon_version = "v0.2.0"
+confidence = 0.95
+prefix_tier = "aristos:"
+accepted_at = "2026-05-24T00:00:00Z"
+bound_at = "2026-05-24T00:00:00Z"
+"#,
+    )
+    .unwrap();
+    output(root, &["stamp", "--skip-canon"]);
+    let show = || -> Value {
+        serde_json::from_str(&output(root, &["show", "aristos:clamp_zero", "--json"])).unwrap()
+    };
+    assert!(show()["linked"].as_str().unwrap().starts_with("arta_"));
+    fs::remove_file(path).unwrap();
+    assert!(show().get("linked").is_none());
+
+    // Stamp diagnoses orphaned bindings. An unchanged snapshot must not
+    // repeat that warning on every subsequent read.
+    cli(root)
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains("binding orphaned"));
+    cli(root)
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stderr("");
+}
+
+#[test]
+fn deleting_the_last_source_empties_the_list() {
+    let dir = verified();
+    let root = dir.path();
+    fs::remove_file(root.join("clamp.c")).unwrap();
+    let before = tree(root);
+    assert_eq!(list(root), json!([]));
+    assert_eq!(tree(root), before);
+}
+
+#[test]
 fn changing_a_ground_outside_the_source_walk_invalidates_the_proof() {
     let dir = verified();
     let root = dir.path();
@@ -173,4 +236,27 @@ fn deleting_only_the_proof_clears_verification() {
     let root = dir.path();
     fs::remove_file(root.join(".aristo/proofs/clamp_zero.proof")).unwrap();
     assert_eq!(list(root)[0]["status"], "unknown");
+}
+
+#[test]
+fn fresh_absent_and_corrupt_cache_give_identical_answers() {
+    let dir = verified();
+    let root = dir.path();
+    let path = root.join(".aristo/index.toml");
+    let answers = || [output(root, &["list", "--json"]), output(root, &["status"])];
+    let expected = answers();
+    let wrong = fs::read_to_string(&path)
+        .unwrap()
+        .replace("clamp_zero", "wrong_id");
+    fs::write(&path, wrong).unwrap();
+    assert_eq!(answers(), expected);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(answers(), expected);
+    assert_eq!(output(root, &["statusline"]), "");
+    assert!(!path.exists());
+    fs::write(path, "[broken").unwrap();
+    assert_eq!(output(root, &["statusline"]), "");
+    let before = tree(root);
+    assert_eq!(answers(), expected);
+    assert_eq!(tree(root), before);
 }
