@@ -93,6 +93,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: Aristo’s own Pi extension stays out of the index and score, even in nested packages. Neighbouring extensions still count.
 - skills: the worker guide explains TypeScript proof boundaries, copied hashes, validation and in-place retries.
 - skills: the authoring guide demonstrates two claims on one TypeScript function and explains when to use a name selector.
+- skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
 
 ## [0.8.4] — 2026-10-19
 
