@@ -62,6 +62,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
 - core: a statement inherits its enclosing function site, including across control flow. Top-level statements use `stmt`.
 - core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
+- core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
 
 ## [0.8.4] — 2026-10-19
 

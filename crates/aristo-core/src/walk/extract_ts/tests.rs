@@ -56,6 +56,26 @@ fn stacked_multiline_directives_keep_arguments_lines_and_body_bytes() {
 }
 
 #[test]
+fn site_overrides_adjacency_both_ways_in_directive_order() {
+    let anns = extract(
+        r#"// @aristo intent(site = "C.run", "first")
+// @aristo assume("second")
+function f() {
+    // @aristo intent(site = "C", "third")
+    return;
+}
+class C { run() {} }
+// @aristo intent(site = "f", "fourth")"#,
+    );
+    assert_eq!(
+        anns.iter()
+            .map(|a| (a.site.as_str(), a.line))
+            .collect::<Vec<_>>(),
+        [("fn C.run", 1), ("fn f", 2), ("class C", 4), ("fn f", 8)]
+    );
+}
+
+#[test]
 fn malformed_or_targetless_reports_directive_line() {
     for tail in [
         "intent(\"ok\")\n\nfunction f() {}",
@@ -336,6 +356,36 @@ fn statements_attach_in_the_innermost_function_across_control_flow() {
 }
 
 #[test]
+fn export_list_has_no_named_declaration() {
+    rejects(
+        "const x = 2;\n// @aristo intent(site = \"y\", \"alias\")\nexport { x as y };",
+        2,
+    );
+}
+
+#[test]
+fn file_and_module_names_take_precedence_over_locals() {
+    let anns = extract(
+        r#"function f() {
+    const run = 1;
+    const marker = 2;
+}
+export function run() { go(); }
+namespace M { export const marker = 'm'; }
+// @aristo intent(site = "run", "api")
+// @aristo intent(site = "marker", "exported")
+"#,
+    );
+    check(&anns[0], "fn run", Function, "{ go(); }");
+    check(
+        &anns[1],
+        "const marker",
+        Statement,
+        "export const marker = 'm';",
+    );
+}
+
+#[test]
 fn bodyless_ambient_module_covers_whole_statement() {
     let anns = extract("// @aristo assume(\"shim\")\ndeclare module '*.css';\n");
     check(&anns[0], "stmt", Statement, "declare module '*.css';");
@@ -399,6 +449,16 @@ export default {
 }
 
 #[test]
+fn selectors_cover_secondary_variable_bindings_by_name() {
+    let anns = extract(
+        r#"// @aristo intent(site = "second", "returns two")
+export const first = 1, second = () => 2;
+"#,
+    );
+    check(&anns[0], "fn second", Function, "2");
+}
+
+#[test]
 fn trailing_comment_can_start_a_directive_but_cannot_cross_a_closing_brace() {
     let anns = extract("function a() {} // @aristo intent(\"b\"\n// )\nfunction b() {}");
     check(&anns[0], "fn b", Function, "{}");
@@ -414,6 +474,47 @@ fn overload_implementation_does_not_hide_a_broken_signature() {
         "// @aristo intent(\"x\")\nfunction f(x: ): void;\nfunction f(x: any) {}",
         1,
     );
+}
+
+#[test]
+fn explicit_sites_reject_ambiguity_but_collapsed_overloads_have_one_target() {
+    for src in [
+        "function f() {} function f() {}",
+        "namespace A { function f() {} } namespace B { function f() {} }",
+        "function a() { const f = 1; } function b() { const f = 2; }",
+    ] {
+        rejects(
+            &format!("{src}\n// @aristo intent(site = \"f\", \"which?\")"),
+            2,
+        );
+    }
+    let anns = extract(
+        r#"function f(x: number): void;
+function f(x: string): void;
+function f(x: any) { use(x); }
+// @aristo intent(site = "f", "all overloads")"#,
+    );
+    check(&anns[0], "fn f", Function, "{ use(x); }");
+}
+
+#[test]
+fn nested_members_do_not_obscure_file_level_members() {
+    let anns = extract(
+        r#"function a() { const api = { run() { return 1; } }; }
+const api = { run() { return 2; } };
+// @aristo intent(site = "api.run", "public")"#,
+    );
+    check(&anns[0], "fn api.run", Function, "{ return 2; }");
+}
+
+#[test]
+fn selectors_ignore_block_local_shadows() {
+    let anns = extract(
+        r#"if (flag) { const run = 1; }
+function run() { tick(); }
+// @aristo intent(site = "run", "public")"#,
+    );
+    check(&anns[0], "fn run", Function, "{ tick(); }");
 }
 
 #[test]

@@ -9,9 +9,12 @@
 //! export function clamp(value: number, lo: number, hi: number): number { /* ... */ }
 //! ```
 //!
+//! The parse tree supplies both the comment stream and exact target byte
+//! ranges. Ordinary attachment needs only the comment's immediate context;
+//! the primary path indexes names only for explicit selectors.
 
 mod directive;
-
+mod names;
 mod statements;
 mod targets;
 
@@ -50,6 +53,12 @@ impl TsDialect {
 
 /// Parse one TypeScript / JavaScript source string and return every Aristo
 /// directive annotation in it, in source order.
+#[aristo::intent(
+    "Annotations follow directive order, not target order. A named target \
+     elsewhere in the file never moves a claim past its neighbours.",
+    verify = "test",
+    id = "ts_annotations_follow_directive_order"
+)]
 pub fn extract_from_ts_source(
     source: &str,
     dialect: TsDialect,
@@ -118,7 +127,7 @@ fn primary<'t>(
     fallback: impl Fn(Node<'t>, usize) -> Option<Result<Annotations, ExtractError>>,
 ) -> Result<Annotations, ExtractError> {
     let mut found = Annotations::default();
-
+    let mut names = None;
     let mut consumed = 0;
     for node in nodes(root).filter(|n| n.kind() == "comment") {
         if node.start_byte() < consumed {
@@ -132,7 +141,8 @@ fn primary<'t>(
         let retry =
             |failed, reason| fallback(failed, line).unwrap_or_else(|| Err(error(line, reason)));
         let target = if let Some(site) = &directive.site {
-            return Err(error(line, format!("unknown @aristo site {site}")));
+            let index = names.get_or_insert_with(|| names::index(root, source));
+            names::lookup(index, site, line)?.clone()
         } else {
             let next = directive.adjacent()?;
             let Some(target) = statements::adjacent(next, source) else {
