@@ -8,6 +8,12 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- tests: compare C# declaration claims and exact source bytes with the SDK's Roslyn parser in a scratch copy.
+- docs: walk through a C# claim, its hash boundary and the distinction between audit and verification.
+- cli: lang detects C# sources and solution files; init excludes bin and obj from new C# indexes.
+- badge: C# methods, constructors and local functions with bodies count toward coverage only after the first C# annotation.
+- core: C# claims can select an overload, cover a property, record, type, constructor or local function, or narrow drift to a statement.
+- core: stamp and freshness checks recognize C# method claims written with the same line comments as TypeScript.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.

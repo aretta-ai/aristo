@@ -187,11 +187,14 @@ pub fn compute_tier(
     let mut intents_by_file: BTreeMap<PathBuf, u32> = BTreeMap::new();
 
     let mut include_ts = false;
+    let mut include_cs = false;
     for (id, entry) in &index.entries {
-        include_ts |= is_ts_source(Path::new(match entry {
+        let path = Path::new(match entry {
             IndexEntry::Intent(e) => &e.file,
             IndexEntry::Assume(e) => &e.file,
-        }));
+        });
+        include_ts |= is_ts_source(path);
+        include_cs |= is_cs_source(path);
         let IndexEntry::Intent(e) = entry else {
             // Assumes excluded entirely (A5).
             continue;
@@ -223,7 +226,8 @@ pub fn compute_tier(
     };
 
     // ─── coverage_score ──────────────────────────────────────────────
-    let coverage_score = compute_coverage_score(fn_counts, &intents_by_file, include_ts);
+    let coverage_score =
+        compute_coverage_score(fn_counts, &intents_by_file, include_ts, include_cs);
 
     // ─── articulation_floor ──────────────────────────────────────────
     let articulation_floor = (verifiable.min(ART_CAP)) as f64 * ART_PER_INTENT;
@@ -257,14 +261,21 @@ fn is_ts_source(path: &Path) -> bool {
         .is_some()
 }
 
+fn is_cs_source(path: &Path) -> bool {
+    use crate::walk::fs::{language_for_extension, SourceLang};
+    language_for_extension(path.extension().and_then(|ext| ext.to_str()))
+        == Some(SourceLang::CSharp)
+}
+
 fn compute_coverage_score(
     fn_counts: &BTreeMap<PathBuf, u32>,
     intents_by_file: &BTreeMap<PathBuf, u32>,
     include_ts: bool,
+    include_cs: bool,
 ) -> f64 {
     let mut local_credits = Vec::new();
     for (module, &fn_count) in fn_counts {
-        if !include_ts && is_ts_source(module) {
+        if (!include_ts && is_ts_source(module)) || (!include_cs && is_cs_source(module)) {
             continue;
         }
         if fn_count == 0 {
@@ -690,6 +701,35 @@ mod tests {
             ),
         );
         assert_eq!(score(&index).visible_score, opted_in.visible_score);
+    }
+
+    #[test]
+    fn csharp_coverage_is_independent_of_typescript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for file in ["Api.cs", "Client.cs"] {
+            std::fs::write(
+                root.join(file),
+                "interface I { void F(); } class C { C(){} int F() { int G() => 1; return G(); } }",
+            )
+            .unwrap();
+        }
+        std::fs::write(root.join("app.ts"), "function f(){}").unwrap();
+        std::fs::write(root.join("lib.rs"), "fn g(){}").unwrap();
+        let counts = crate::walk::count_fns_per_module(root).unwrap();
+        assert_eq!(counts[Path::new("Client.cs")], 3);
+        let row = |file| {
+            intent(
+                file,
+                VerifyLevel::Method(VerifyMethod::Test),
+                Status::Tested,
+                false,
+            )
+        };
+        let rust = make_index(vec![("rust", row("lib.rs"))]);
+        assert_eq!(compute_tier(&rust, &counts, None).coverage_score, 1.0);
+        let mixed = make_index(vec![("rust", row("lib.rs")), ("api", row("Api.cs"))]);
+        assert_eq!(compute_tier(&mixed, &counts, None).coverage_score, 0.5);
     }
 
     #[test]

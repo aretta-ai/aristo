@@ -14,8 +14,10 @@
 //! its own focused tests for things like `target/` exclusion.
 
 pub mod count;
+mod directive;
 pub mod extract;
 pub mod extract_c;
+pub mod extract_csharp;
 pub mod extract_ts;
 pub mod fs;
 pub mod scan_ids;
@@ -30,6 +32,7 @@ pub use extract_c::{
     extract_c_expose_directives, extract_c_inspect_directives, extract_from_c_source,
     CExposeDirective, CInspectDirective,
 };
+pub use extract_csharp::extract_from_csharp_source;
 pub use extract_ts::{extract_from_ts_source, TsDialect};
 pub use fs::{
     walk_directory, walk_directory_with, walk_for_freshness, walk_for_freshness_with,

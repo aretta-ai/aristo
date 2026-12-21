@@ -85,6 +85,18 @@ from its directive by a doc-comment block. Resolves by name anywhere in the file
   line; whitespace in the text is normalized when hashed.
 ";
 
+const CSHARP_CHEAT_SHEET: &str = r#"# Aristo annotation syntax — C# (alpha)
+class Cart {
+    // @aristo assume("The quantity is initialized.")
+    // @aristo intent("Empty means a quantity of zero.", verify = "neural", id = "empty_is_zero")
+    bool Empty(int quantity) => quantity == 0;
+}
+
+Use consecutive // lines with no blank before the declaration or statement.
+For a named target put site = "Cart.Empty(int)" before the claim text.
+Use explicit stable ids for overloads. A partial type claim covers one declaration.
+"#;
+
 const TYPESCRIPT_CHEAT_SHEET: &str = r#"# Aristo annotation syntax — TypeScript
 
 ## Directive form (a `//` line comment directly above the item)
@@ -158,7 +170,8 @@ pub(crate) fn run(file: Option<PathBuf>) -> CliResult<()> {
     Ok(())
 }
 
-enum Lang {
+pub(super) enum Lang {
+    CSharp { detected_via: String },
     Rust { manifest: PathBuf },
     C { detected_via: String },
     TypeScript { detected_via: String },
@@ -174,7 +187,7 @@ const C_MANIFESTS: &[&str] = &[
     "compile_commands.json",
 ];
 
-fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
+pub(super) fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
     let cargo_toml = cwd.join("Cargo.toml");
     if cargo_toml.is_file() {
         return Ok(Lang::Rust {
@@ -186,6 +199,11 @@ fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
             detected_via: signal.to_string(),
         });
     }
+    if let Some(signal) = detect_csharp_dir_signal(cwd) {
+        return Ok(Lang::CSharp {
+            detected_via: signal,
+        });
+    }
     if let Some(signal) = detect_c_dir_signal(cwd) {
         return Ok(Lang::C {
             detected_via: signal,
@@ -194,9 +212,19 @@ fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
     Err(unsupported_error(None))
 }
 
-/// Init and lang must agree about which manifest wins in a mixed project.
-pub(super) fn is_typescript_project(cwd: &Path) -> bool {
-    matches!(detect_for_dir(cwd), Ok(Lang::TypeScript { .. }))
+fn detect_csharp_dir_signal(cwd: &Path) -> Option<String> {
+    std::fs::read_dir(cwd)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            matches!(
+                p.extension().and_then(|s| s.to_str()),
+                Some("csproj" | "sln" | "slnx" | "cs")
+            ) && p.is_file()
+        })
+        .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
+        .min()
 }
 
 fn detect_ts_dir_signal(cwd: &Path) -> Option<&'static str> {
@@ -248,6 +276,9 @@ fn detect_for_file(path: &Path) -> CliResult<Lang> {
         Some("rs") => Ok(Lang::Rust {
             manifest: path.to_path_buf(),
         }),
+        Some("cs") => Ok(Lang::CSharp {
+            detected_via: path.display().to_string(),
+        }),
         Some("c") | Some("h") => Ok(Lang::C {
             detected_via: path.display().to_string(),
         }),
@@ -282,6 +313,11 @@ fn emit_cheat_sheet(lang: Lang) {
             );
             println!();
             print!("{RUST_CHEAT_SHEET}");
+        }
+        Lang::CSharp { detected_via } => {
+            println!("Detected language: C# (from {detected_via})");
+            println!();
+            print!("{CSHARP_CHEAT_SHEET}");
         }
         Lang::C { detected_via } => {
             println!("Detected language: C (from {detected_via})");

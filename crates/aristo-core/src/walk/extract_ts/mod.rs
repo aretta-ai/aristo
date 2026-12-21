@@ -15,7 +15,7 @@
 //! rejected target overlapping a syntax error, an independent Oxc parse
 //! may supply the entire result, but only if it reports no diagnostics.
 
-mod directive;
+use super::directive;
 mod names;
 mod oxc_fallback;
 mod statements;
@@ -141,7 +141,7 @@ fn primary<'t>(
         if node.start_byte() < consumed {
             continue;
         }
-        let Some(directive) = directive::parse(node, source)? else {
+        let Some(directive) = directive::parse(node, source).map_err(ExtractError::TsParse)? else {
             continue;
         };
         let line = directive.line;
@@ -152,7 +152,7 @@ fn primary<'t>(
             let index = names.get_or_insert_with(|| names::index(root, source));
             names::lookup(index, site, line)?.clone()
         } else {
-            let next = directive.adjacent()?;
+            let next = directive.adjacent().map_err(ExtractError::TsParse)?;
             let Some(target) = statements::adjacent(next, source) else {
                 return retry(next, "no supported @aristo target");
             };

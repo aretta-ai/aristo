@@ -1,14 +1,17 @@
 //! Only parser-confirmed line comments can start or continue a directive.
 //! Keep C's argument parser, including the leading site selector, but
-//! surface its errors: there is no TS macro expansion to diagnose them.
+//! let each front-end wrap diagnostics with the source language.
 
 use proc_macro2::{TokenStream, TokenTree};
 use tree_sitter::Node;
 
-use super::{error, text};
 use crate::index::AnnotationKind;
-use crate::walk::extract::{AnnotationArgs, ExtractError};
+use crate::walk::extract::AnnotationArgs;
 use crate::walk::extract_c::{strip_keyword, CArgs};
+
+fn error(line: usize, reason: impl std::fmt::Display) -> String {
+    format!("line {line}: {reason}")
+}
 
 pub(super) struct Directive<N> {
     pub kind: AnnotationKind,
@@ -26,13 +29,18 @@ fn following(node: Node) -> Option<Node> {
 
 fn comment<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     (node.kind() == "comment").then_some(())?;
-    Some(text(node, source)?.strip_prefix("//")?.trim_start())
+    Some(
+        source
+            .get(node.byte_range())?
+            .strip_prefix("//")?
+            .trim_start(),
+    )
 }
 
 pub(super) fn parse<'t>(
     first: Node<'t>,
     source: &str,
-) -> Result<Option<Directive<Node<'t>>>, ExtractError> {
+) -> Result<Option<Directive<Node<'t>>>, String> {
     let Some(text) = comment(first, source) else {
         return Ok(None);
     };
@@ -55,7 +63,7 @@ pub(super) fn parse_with<'s, N: Copy>(
     line: usize,
     text: &str,
     next_line: impl Fn(N) -> Option<(N, &'s str)>,
-) -> Result<Option<Directive<N>>, ExtractError> {
+) -> Result<Option<Directive<N>>, String> {
     let Some(rest) = text.strip_prefix("@aristo") else {
         return Ok(None);
     };
@@ -134,7 +142,7 @@ impl<'t> Directive<Node<'t>> {
         verify = "test",
         id = "ts_blank_lines_detach_across_decorators"
     )]
-    pub fn adjacent(&self) -> Result<Node<'t>, ExtractError> {
+    pub fn adjacent(&self) -> Result<Node<'t>, String> {
         let blank = || {
             let kind = match self.kind {
                 AnnotationKind::Intent => "intent",

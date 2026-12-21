@@ -4,7 +4,7 @@
 //! Sister to [`crate::walk::fs`]; reuses the same root-walk skip set
 //! (`target/`, `.git/`, `.aristo/`, `node_modules/`) and exclude-glob
 //! filter so an `aristo badge` invocation sees the same source tree that
-//! `aristo stamp` would index. Rust uses `syn`; TypeScript and JavaScript
+//! `aristo stamp` would index. Rust uses `syn`; C#, TypeScript and JavaScript
 //! use tree-sitter. No extraction, no hashing. C is not counted.
 //!
 //! Counting rules (per `docs/decisions/badge-tier-scheme.md` D7):
@@ -20,6 +20,7 @@
 //! - Closures, async blocks, macro-generated fns → excluded (the syn
 //!   AST never sees the post-macro form, so this is automatic).
 //!
+//! - C# constructors, methods and local functions with bodies count.
 //! - TypeScript / JavaScript declarations, methods and named function
 //!   values with bodies count. Signatures, callbacks and test files do
 //!   not. The tier formula gates this surface on indexed annotations.
@@ -50,7 +51,7 @@ use crate::walk::TsDialect;
 /// runs and machines.
 pub type FnCountByModule = BTreeMap<PathBuf, u32>;
 
-/// Walk `root`, parse Rust and TypeScript / JavaScript, and count behaviour-bearing
+/// Walk `root`, parse Rust, C# and TypeScript / JavaScript, and count behaviour-bearing
 /// functions per file. See module docs for the inclusion rules.
 pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError> {
     count_fns_per_module_with(root, &WalkOptions::none())
@@ -88,7 +89,26 @@ pub fn count_fns_per_module_with(
             }
             Some(SourceLang::TypeScript(dialect)) if !skip_ts_file(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
-                count_ts_fns(&mut parser, dialect, &source)
+                let language = match dialect {
+                    TsDialect::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+                    TsDialect::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
+                };
+                count_tree_fns(&mut parser, language.into(), &source, ts_function_body)
+            }
+            Some(SourceLang::CSharp) => {
+                let source = std::fs::read(&abs).map_err(io_error)?;
+                count_tree_fns(
+                    &mut parser,
+                    tree_sitter_c_sharp::LANGUAGE.into(),
+                    &source,
+                    |n| {
+                        if super::extract_csharp::callable(n) {
+                            n.child_by_field_name("body")
+                        } else {
+                            None
+                        }
+                    },
+                )
             }
             _ => continue,
         };
@@ -105,12 +125,13 @@ fn skip_ts_file(rel: &Path) -> bool {
         || rel.iter().any(|part| part == "__tests__")
 }
 
-fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[u8]) -> u32 {
-    let language = match dialect {
-        TsDialect::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        TsDialect::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
-    };
-    if parser.set_language(&language.into()).is_err() {
+fn count_tree_fns(
+    parser: &mut tree_sitter::Parser,
+    language: tree_sitter::Language,
+    source: &[u8],
+    body_of: fn(tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>>,
+) -> u32 {
+    if parser.set_language(&language).is_err() {
         return 0;
     }
     let Some(tree) = parser.parse(source, None) else {
@@ -122,7 +143,7 @@ fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[
     let mut cursor = tree.walk();
     let mut count = 0;
     loop {
-        if ts_function_body(cursor.node()).is_some_and(|body| !body.is_missing()) {
+        if body_of(cursor.node()).is_some_and(|body| !body.is_missing()) {
             count += 1;
         }
         if !cursor.goto_first_child() {

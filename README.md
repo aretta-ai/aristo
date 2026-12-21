@@ -33,6 +33,9 @@ knows" — has to become a first-class artifact now.
 > [book a quick call](https://calendly.com/sushant-aretta/30min). No sales, no pressure — we want to
 > understand your problem so we can make Aristo better.
 
+For C# projects, see [C# source claims (alpha)](./docs/csharp.md). The same CLI
+reads comment directives in `.cs` files without a runtime dependency.
+
 ## How it works
 
 Aristo is agent-native. Your coding agent writes and verifies intent
