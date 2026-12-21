@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- badge: C# methods, constructors and local functions with bodies count toward coverage only after the first C# annotation.
 - core: C# claims can select an overload, cover a property, record, type, constructor or local function, or narrow drift to a statement.
 - core: stamp and freshness checks recognize C# method claims written with the same line comments as TypeScript.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).

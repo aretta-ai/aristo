@@ -132,7 +132,7 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modul
 /// extension. Each dispatches to its own front-end but produces the same
 /// [`ExtractedAnnotation`] records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceLang {
+pub(crate) enum SourceLang {
     Rust,
     C,
     CSharp,
@@ -157,7 +157,7 @@ impl SourceLang {
     verify = "test",
     id = "source_language_extension_set_is_single_authority"
 )]
-pub(super) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
+pub(crate) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
     match ext? {
         "rs" => Some(SourceLang::Rust),
         "cs" => Some(SourceLang::CSharp),
