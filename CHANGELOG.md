@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: lang detects C# sources and solution files; init excludes bin and obj from new C# indexes.
 - badge: C# methods, constructors and local functions with bodies count toward coverage only after the first C# annotation.
 - core: C# claims can select an overload, cover a property, record, type, constructor or local function, or narrow drift to a statement.
 - core: stamp and freshness checks recognize C# method claims written with the same line comments as TypeScript.

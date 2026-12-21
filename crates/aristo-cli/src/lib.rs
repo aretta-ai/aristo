@@ -79,7 +79,7 @@ enum Commands {
 
     /// Print a syntax cheat sheet for the detected language.
     Lang {
-        /// Detect by file extension: Rust (.rs), C (.c, .h), or
+        /// Detect by file extension: Rust (.rs), C (.c, .h), C# (.cs), or
         /// TypeScript/JavaScript (.ts, .mts, .cts, .tsx, .js, .jsx, .mjs, .cjs).
         #[arg(long)]
         file: Option<PathBuf>,
