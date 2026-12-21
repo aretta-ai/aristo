@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- docs: walk through a C# claim, its hash boundary and the distinction between audit and verification.
 - cli: lang detects C# sources and solution files; init excludes bin and obj from new C# indexes.
 - badge: C# methods, constructors and local functions with bodies count toward coverage only after the first C# annotation.
 - core: C# claims can select an overload, cover a property, record, type, constructor or local function, or narrow drift to a statement.
