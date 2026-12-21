@@ -160,7 +160,8 @@ fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
             (gap.trim_matches(whitespace).is_empty() && gap.matches('\n').count() == 1)
                 .then_some(())?;
             Some((last + 1, text(next)?))
-        })?
+        })
+        .map_err(ExtractError::TsParse)?
         else {
             continue;
         };

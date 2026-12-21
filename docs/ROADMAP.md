@@ -6,6 +6,12 @@
 
 **Phase 2** opens here.
 
+## C# front-end (alpha)
+
+First support source-local claims in .cs files with the existing directive grammar,
+hashes and freshness checks. Exercise attachment and drift on Accretion. Follow with
+CLI discovery and coverage. Roslyn, instrumentation and a runtime SDK are out of scope.
+
 ## How this roadmap relates to CLAUDE.md
 
 CLAUDE.md is the source of truth for **how we work** (commit size, semantic messages, test-first, full-check gating, plan-driven, annotation discipline, release cadence). This roadmap is the source of truth for **what we build, in what order**. When they disagree, CLAUDE.md wins.

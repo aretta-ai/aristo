@@ -1,4 +1,4 @@
-//! Filesystem walker — extract annotations from Rust, C and TypeScript /
+//! Filesystem walker — extract annotations from Rust, C, C# and TypeScript /
 //! JavaScript source files under a project root.
 //!
 //! Built-in ignore set excludes the directories that are never source: build
@@ -135,6 +135,7 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modul
 pub(super) enum SourceLang {
     Rust,
     C,
+    CSharp,
     TypeScript(TsDialect),
 }
 
@@ -142,6 +143,7 @@ impl SourceLang {
     fn extract(self, source: &str) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
         match self {
             SourceLang::Rust => extract_from_source(source),
+            SourceLang::CSharp => super::extract_from_csharp_source(source),
             SourceLang::C => extract_from_c_source(source),
             SourceLang::TypeScript(dialect) => extract_from_ts_source(source, dialect),
         }
@@ -158,6 +160,7 @@ impl SourceLang {
 pub(super) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
     match ext? {
         "rs" => Some(SourceLang::Rust),
+        "cs" => Some(SourceLang::CSharp),
         "c" | "h" => Some(SourceLang::C),
         ext => TsDialect::for_extension(ext).map(SourceLang::TypeScript),
     }
@@ -351,6 +354,33 @@ mod tests {
         assert_eq!(found[1].file, PathBuf::from("src/b.rs"));
         assert_eq!(found[0].annotation.text, "from a");
         assert_eq!(found[1].annotation.text, "from b");
+    }
+
+    #[test]
+    fn csharp_method_uses_the_same_bytes_in_both_walks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = concat!(
+            "namespace Shop;\r\npartial class Cart {\r\n",
+            "// @aristo intent(\"empty\",\r\n// id = \"empty_cart\")\r\n",
+            "// @aristo assume(\"initialized\")\r\n",
+            "[Pure] bool Empty() {\r\n  return n == 0;\r\n} }"
+        );
+        write(root, "Cart.cs", source);
+        write(root, "Other.CS", source);
+        assert_eq!(walk_for_freshness(root).unwrap(), [root.join("Cart.cs")]);
+        let rows = walk_directory(root).unwrap();
+        assert_eq!(rows.len(), 2);
+        let first = &rows[0].annotation;
+        assert_eq!(first.line, 3);
+        assert_eq!(first.site, "fn Shop.Cart.Empty()");
+        assert_eq!(first.id.as_deref(), Some("empty_cart"));
+        assert_eq!(first.text_hash, crate::hash::text_hash("empty"));
+        assert_eq!(
+            first.body_hash,
+            crate::hash::body_hash("{\r\n  return n == 0;\r\n}")
+        );
+        assert_eq!(first.body_hash, rows[1].annotation.body_hash);
     }
 
     #[test]
