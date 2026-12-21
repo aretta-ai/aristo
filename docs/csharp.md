@@ -68,3 +68,24 @@ symbols, follow project references, run generators or retry with Roslyn. Don't r
 conditional compilation to hide claims. No C# instrumentation or verification runner
 ships with this front-end. See the [fixture](../crates/aristo-core/tests/fixtures/csharp/targets.cs)
 and [drift test](../crates/aristo-cli/tests/csharp.rs).
+
+## Optional compiler comparison
+
+Use the .NET 8 SDK (its bundled Roslyn assemblies), Python 3.11+ and a clean tree
+with no existing Aristo directives. From the Aristo repository:
+
+```sh
+cargo build -p aristo-cli
+scratch=$(mktemp -d)
+dotnet run --project scripts/csharp-oracle -- /path/to/clean/source "$scratch/probe"
+bin="$PWD/target/debug/aristo"
+(cd "$scratch/probe" && "$bin" stamp --skip-canon)
+python3 -I scripts/csharp-oracle/check.py "$scratch/probe"
+```
+
+The compiler parses source without building it. The probe inserts comments in a
+scratch copy before methods, constructors, local functions, properties and types.
+It reparses that copy to account for nested insertions, then checks directive
+lines, filenames and both hashes, plus decoys in strings and comments. No
+statement probes, preprocessor matrix, symbol resolution or behavioral verification.
+On super1iminal/accretion at 8da4037: 371/371 matches, zero unexpected claims.

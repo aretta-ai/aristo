@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- tests: compare C# declaration claims and exact source bytes with the SDK's Roslyn parser in a scratch copy.
 - docs: walk through a C# claim, its hash boundary and the distinction between audit and verification.
 - cli: lang detects C# sources and solution files; init excludes bin and obj from new C# indexes.
 - badge: C# methods, constructors and local functions with bodies count toward coverage only after the first C# annotation.
