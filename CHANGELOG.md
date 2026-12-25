@@ -101,6 +101,10 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
 - skills: suggestions use the right syntax for each language and keep edits to comment directives explicit.
 - skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
+- cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
+- core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
+- cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
+- cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 
 ## [0.8.4] — 2026-10-19
 

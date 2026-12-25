@@ -186,12 +186,8 @@ pub fn compute_tier(
     // coverage_score denominator.
     let mut intents_by_file: BTreeMap<PathBuf, u32> = BTreeMap::new();
 
-    let mut include_ts = false;
+    let include_ts = has_ts_annotation(index);
     for (id, entry) in &index.entries {
-        include_ts |= is_ts_source(Path::new(match entry {
-            IndexEntry::Intent(e) => &e.file,
-            IndexEntry::Assume(e) => &e.file,
-        }));
         let IndexEntry::Intent(e) = entry else {
             // Assumes excluded entirely (A5).
             continue;
@@ -248,6 +244,17 @@ pub fn compute_tier(
         arete_gate_met,
         tier,
     }
+}
+
+/// Whether `index` holds an annotation in a TypeScript or JavaScript file:
+/// the one condition that puts that family in the coverage denominator.
+fn has_ts_annotation(index: &IndexFile) -> bool {
+    index.entries.values().any(|entry| {
+        is_ts_source(Path::new(match entry {
+            IndexEntry::Intent(e) => &e.file,
+            IndexEntry::Assume(e) => &e.file,
+        }))
+    })
 }
 
 fn is_ts_source(path: &Path) -> bool {
@@ -321,6 +328,18 @@ pub fn count_fns_for_root(
     opts: &crate::walk::WalkOptions,
 ) -> Result<BTreeMap<PathBuf, u32>, crate::walk::FsWalkError> {
     crate::walk::count_fns_per_module_with(root, opts)
+}
+
+/// The fn-count walk for `index`: the denominator [`compute_tier`] scores it
+/// against. TypeScript and JavaScript files are opened only when the index
+/// holds an annotation in one, so a Rust or C project does not parse the
+/// JavaScript that [`compute_tier`] would then leave out.
+pub fn count_fns_for_index(
+    index: &IndexFile,
+    root: &Path,
+    opts: &crate::walk::WalkOptions,
+) -> Result<BTreeMap<PathBuf, u32>, crate::walk::FsWalkError> {
+    crate::walk::count::count_fns_per_module_scoped(root, opts, has_ts_annotation(index))
 }
 
 #[cfg(test)]
@@ -690,6 +709,49 @@ mod tests {
             ),
         );
         assert_eq!(score(&index).visible_score, opted_in.visible_score);
+    }
+
+    #[test]
+    fn ts_files_are_not_read_for_the_count_until_indexed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (file, source) in [
+            ("lib.rs", "fn x() {}"),
+            ("client.ts", "function x() {}"),
+            ("vendor.js", "function x() {}"),
+        ] {
+            std::fs::write(root.join(file), source).unwrap();
+        }
+        let mut index = make_index(vec![(
+            "rust",
+            intent(
+                "lib.rs",
+                VerifyLevel::Method(VerifyMethod::Test),
+                Status::Tested,
+                false,
+            ),
+        )]);
+        let counted = |index: &IndexFile| -> Vec<PathBuf> {
+            count_fns_for_index(index, root, &crate::walk::WalkOptions::none())
+                .unwrap()
+                .into_keys()
+                .collect()
+        };
+        assert_eq!(counted(&index), [PathBuf::from("lib.rs")]);
+
+        // One annotation in either dialect brings the whole family in.
+        let IndexEntry::Assume(mut entry) = assume() else {
+            unreachable!()
+        };
+        entry.file = "client.ts".into();
+        index.entries.insert(
+            AnnotationId::parse("external").unwrap(),
+            IndexEntry::Assume(entry),
+        );
+        assert_eq!(
+            counted(&index),
+            ["client.ts", "lib.rs", "vendor.js"].map(PathBuf::from)
+        );
     }
 
     #[test]
