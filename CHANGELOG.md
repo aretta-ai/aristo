@@ -126,6 +126,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
 - cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
 - core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
+- core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
+- core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 
