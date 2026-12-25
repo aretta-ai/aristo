@@ -284,6 +284,26 @@ fn a_current_counterexample_is_refuted_not_stale() {
 }
 
 #[test]
+fn a_counterexample_for_another_method_is_refuted_and_never_called_obsolete() {
+    let p = refuted_project();
+    p.source(
+        &SOURCE
+            .replace("return 0", "return 1")
+            .replace("\"neural\"", "\"test\""),
+    );
+    let result = p
+        .run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stdout(contains("stale: 0, refuted: 1"))
+        .stderr(contains("refuted: zero — counterexample on record"))
+        .stderr(contains(
+            "1 freshness problem(s): 1 refuted. Fix the code or the claim.",
+        ));
+    // Removing it would be reported as a deleted proof, so never advise that.
+    assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains("obsolete proof"));
+}
+
+#[test]
 fn statusline_keeps_refutations_distinct_in_the_cached_snapshot() {
     let p = refuted_project();
     p.run(&["verify", "--apply-verdicts"]).success();
@@ -514,6 +534,25 @@ esac
         audit(&p, "--require-evidence", "empty")
             .success()
             .stdout(contains("unknown (unverified): 0"));
+    }
+
+    #[test]
+    fn a_proof_that_is_not_utf8_does_not_retire() {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        // The base commit tracked this proof with one corrupted byte.
+        let mut base = fs::read(p.path().join(PROOF)).unwrap();
+        let key = b"produced_by = \"";
+        let at = base.windows(key.len()).position(|w| w == key).unwrap() + key.len();
+        base[at] = 0xff;
+        fs::write(p.path().join("base.proof"), base).unwrap();
+        p.source(&SOURCE.replace("\"neural\"", "\"test\""));
+        fs::remove_file(p.path().join(PROOF)).unwrap();
+        for flag in ["--strict", "--require-evidence"] {
+            audit(&p, flag, "zero")
+                .code(1)
+                .stderr(contains("deleted proof: zero"));
+        }
     }
 }
 

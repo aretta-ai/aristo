@@ -133,5 +133,11 @@ fn git(ws: &Workspace, args: &[&str]) -> io::Result<String> {
     if !out.status.success() {
         return Err(io::Error::other("Git audit base unavailable"));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    // Read a proof exactly: lossy decoding would repair a corrupted one.
+    match args.first() {
+        Some(&"show") => {
+            String::from_utf8(out.stdout).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        }
+        _ => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+    }
 }
