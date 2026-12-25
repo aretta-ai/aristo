@@ -79,7 +79,7 @@ Inside a function block the statement rule takes precedence, even for local decl
 
 Pass the selected source slice to `make_annotation`. The text hash trims and collapses whitespace in the claim. The body hash uses verbatim source bytes through the last code token, preserving CRLF. Exclude the trailing `;` delimiter from class and interface member ranges. The attaching directive, intervening comments and a trailing `//` comment after the last token (including a closing brace) are outside the range. Whitespace and comments **between** tokens inside the range still count. Changing a parameter type outside a function block alone won't invalidate its body hash. A statement claim narrows that boundary further.
 
-Without the substring `@aristo`, extraction returns an empty list without parsing. Otherwise emit annotations in source order, even for explicit targets. Tolerate unrelated tree-sitter `ERROR` / `MISSING` nodes. If an error encloses or overlaps the target, require a clean parse or report `TsParse` at the directive. For decorators, a clean reparse without the decorators must preserve the site, region and exact body range. Never hash a guessed boundary. No input should panic the walker.
+Without the substring `@aristo`, extraction returns an empty list without parsing. Otherwise emit annotations in source order, even for explicit targets. Tolerate unrelated tree-sitter `ERROR` / `MISSING` nodes. If an error encloses or overlaps the target, require a clean parse or report `TsParse` at the directive. Recovery can also read a directive as text, for example below an unclosed JSX expression or a missing backtick. If a line spells a directive that the recovered tree has no comment for, require a clean parse or report `TsParse` at that line. For decorators, a clean reparse without the decorators must preserve the site, region and exact body range. Never hash a guessed boundary. No input should panic the walker.
 
 ### Coverage and CLI
 
@@ -108,13 +108,15 @@ Choose stable ids up front and edit directives in source. Automatic comment rewr
 
 TS developers still need Cargo to install `aristo-cli`. A thin npm launcher selecting a version-matched prebuilt binary per platform would remove that hurdle without forking the verification logic. That's a proposal, not a package available today.
 
-## Open questions for maintainers
+## Follow-ups
 
-- **CI policy:** When, if ever, should `aristo verify --audit --require-evidence` become the default? Existing projects need a path to cover unverified neural claims, and CI needs history for the [proof deletion check](./index-as-local-cache.md#4-wiring).
-- **Rewrites:** How should `rename` and `lint --fix` edit C and TS/JS comments without changing unrelated bytes or breaking multiline arguments?
-- **Distribution:** Should we ship the npm launcher? Which platforms and how should it track the Cargo release?
-- **Default method:** How should [PR #122](https://github.com/aretta-ai/aristo/pull/122) align dispatch and proof validation? With a neural project default, `verify = true` can dispatch a neural check but the validator rejects a method-bound proof for a boolean entry. Use `verify = "neural"` explicitly for now.
-- **Registry:** Where should dialect selection and the project-wide coverage opt-in live when the registry lands? Can the same golden cases run in the compatibility corpus?
+None of these blocks this change. Each records today's behaviour and the next step.
+
+- **CI policy:** `aristo verify --audit --strict` keeps v0.8.4 behaviour and adds the [proof deletion check](./index-as-local-cache.md#4-wiring), which needs full history in CI. `--require-evidence` stays opt-in until existing projects have a path to cover unverified neural claims.
+- **Rewrites:** `rename` and `lint --fix` don't edit C or TS/JS comment directives. Edit those claims in source.
+- **Distribution:** Installing needs Cargo. The proposed next step is a thin npm launcher that picks a version-matched prebuilt binary per platform and follows the Cargo release.
+- **Default method:** Write `verify = "neural"` explicitly until [PR #122](https://github.com/aretta-ai/aristo/pull/122) aligns dispatch and proof validation. With a neural project default, `verify = true` dispatches a neural check that the validator then rejects for a boolean entry.
+- **Registry:** When the source-language registry ([PR #124](https://github.com/aretta-ai/aristo/pull/124)) lands, TypeScript/JavaScript becomes one row: dialect selection and the coverage opt-in move there, and the golden cases join its compatibility corpus.
 
 ## Appendix: `aristo lang` — TypeScript / JavaScript
 

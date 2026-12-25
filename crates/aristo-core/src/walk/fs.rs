@@ -99,12 +99,10 @@ impl WalkOptions {
     /// which has its own file-iteration loop) can apply the same
     /// filter consistently.
     #[aristo::intent(
-        "Path components are joined with forward slashes before glob \
-         matching, so the same aristo.toml exclude list works on POSIX \
-         and Windows. A `rel.to_str()` shortcut would feed `\\`-separated \
-         paths into globset on Windows and silently make patterns like \
-         `**/tests/ui/**` never match — failing open, not closed, which \
-         would index files the user thought were excluded.",
+        "Before glob matching, the walker joins relative path components \
+         with `/`. The same forward-slash exclude list in aristo.toml \
+         matches the same component sequence on POSIX and Windows, even \
+         when separators between components are repeated.",
         verify = "neural",
         id = "walk_excludes_normalize_to_forward_slash"
     )]
@@ -166,13 +164,19 @@ impl SourceLang {
 }
 
 /// Whether bytes that are not UTF-8 could still spell a directive: they
-/// contain the marker, or they start with a UTF-16 byte-order mark, the one
-/// other encoding TypeScript reads, in which the marker's bytes differ.
+/// contain the marker, either as it is or in the UTF-16 their byte-order
+/// mark announces, the one other encoding TypeScript reads.
 fn may_spell_ts_directive(bytes: &[u8]) -> bool {
-    let marker = super::extract_ts::DIRECTIVE_MARKER.as_bytes();
-    bytes.starts_with(&[0xFF, 0xFE])
-        || bytes.starts_with(&[0xFE, 0xFF])
-        || bytes.windows(marker.len()).any(|window| window == marker)
+    let marker = super::extract_ts::DIRECTIVE_MARKER;
+    let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+    let utf16_marker =
+        |unit: fn(u16) -> [u8; 2]| -> Vec<u8> { marker.encode_utf16().flat_map(unit).collect() };
+    contains(marker.as_bytes())
+        || match bytes {
+            [0xFF, 0xFE, ..] => contains(&utf16_marker(u16::to_le_bytes)),
+            [0xFE, 0xFF, ..] => contains(&utf16_marker(u16::to_be_bytes)),
+            _ => false,
+        }
 }
 
 #[aristo::intent(
@@ -416,6 +420,14 @@ mod tests {
         );
     }
 
+    /// `text` as UTF-16 behind a byte-order mark, in the byte order of `unit`.
+    fn utf16_with_bom(text: &str, unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
+        std::iter::once(0xFEFF)
+            .chain(text.encode_utf16())
+            .flat_map(unit)
+            .collect()
+    }
+
     #[test]
     fn ts_file_that_is_not_text_is_skipped_unless_it_could_hold_a_directive() {
         let tmp = tempfile::tempdir().unwrap();
@@ -431,6 +443,15 @@ mod tests {
         );
         // A script in Latin-1 with no directive.
         write_bytes("vendor/legacy.js", b"// caf\xE9\nfunction f() {}\n");
+        // Scripts in UTF-16 with no directive, in both byte orders.
+        write_bytes(
+            "vendor/wide-le.js",
+            &utf16_with_bom("function f() {}\n", u16::to_le_bytes),
+        );
+        write_bytes(
+            "vendor/wide-be.ts",
+            &utf16_with_bom("export const g = 1;\n", u16::to_be_bytes),
+        );
         write(
             tmp.path(),
             "src/a.ts",
@@ -441,21 +462,18 @@ mod tests {
         assert_eq!(found[0].file, Path::new("src/a.ts"));
 
         // A directive is never dropped with its file: the marker in bytes
-        // that are not UTF-8, or UTF-16 that would hide it, fails the walk.
-        let utf16: Vec<u8> = [0xFF, 0xFE]
-            .into_iter()
-            .chain(
-                "// @aristo intent(\"x\")\n"
-                    .encode_utf16()
-                    .flat_map(u16::to_le_bytes),
-            )
-            .collect();
+        // that are not UTF-8, or in the UTF-16 that spells it differently,
+        // fails the walk.
+        let directive = "// @aristo intent(\"x\")\n";
+        let utf16_le = utf16_with_bom(directive, u16::to_le_bytes);
+        let utf16_be = utf16_with_bom(directive, u16::to_be_bytes);
         for (rel, bytes) in [
             (
                 "src/latin1.js",
                 &b"// @aristo intent(\"caf\xE9\")\nfunction f() {}\n"[..],
             ),
-            ("src/utf16.ts", &utf16[..]),
+            ("src/utf16-le.ts", &utf16_le[..]),
+            ("src/utf16-be.js", &utf16_be[..]),
         ] {
             write_bytes(rel, bytes);
             assert!(
@@ -662,6 +680,18 @@ mod tests {
     }
 
     // ─── WalkOptions / exclude globs ─────────────────────────────────────
+
+    #[test]
+    fn exclude_globs_match_native_components_and_repeated_separators() {
+        let opts = WalkOptions::from_index_config(&IndexConfig {
+            exclude: vec!["**/tests/ui/**".into()],
+        })
+        .unwrap();
+        let native = PathBuf::from_iter(["tests", "ui", "fail", "empty_text.rs"]);
+        assert!(opts.excludes_path(&native));
+        assert!(opts.excludes_path(Path::new("tests//ui/fail/empty_text.rs")));
+        assert!(!opts.excludes_path(Path::new("tests/unit/fail/empty_text.rs")));
+    }
 
     #[test]
     fn exclude_glob_skips_matching_files() {

@@ -8,8 +8,16 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so queuing or completing one cannot replace or drop the other's task.
+- cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
+- cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
+- cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
+- cli: Aristo refuses to atomically write a file whose name ends in `.tmp`, so a target can never alias one of its staging files on case-insensitive or Windows file systems.
+- cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
+- cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
+- cli: the backlog write claim no longer lists every way a partial file could fail.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
 - cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
 - cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
@@ -101,8 +109,27 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
 - skills: suggestions use the right syntax for each language and keep edits to comment directives explicit.
 - skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
+- cli: the claim that applying a proof never consumes a requested rerun stays neurally verified, as it was before the rerun fix.
+- core: clarified how forward-slash exclude patterns match across POSIX and Windows, including paths with repeated separators.
+- cli: `aristo verify --apply-verdicts` now exits non-zero and names any proof backup it cannot remove, without consuming queued reruns.
+- docs: the README shows how to annotate a TypeScript project and check a proof locally.
+- docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
+- docs: the getting-started guide shows how to catch drift and choose between strict freshness and required evidence.
+- docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
+- docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
+- core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
+- core: the TypeScript oracle injects claims and directive decoys into real code and checks that the injection changes no target.
+- cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
+- docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
+- ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
+- aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
+- ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- aristo: re-anchored the three self proofs whose cited lines moved when the stack was merged again, so strict audit reports 9 fresh, 0 stale and 2 refuted.
+- cli: a verify or critique task queued for a canon-bound id such as `kanon:zero` before this update is still claimed after it, under its own id, instead of being dropped as removed from source.
 - cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
 - core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
+- core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
+- core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 

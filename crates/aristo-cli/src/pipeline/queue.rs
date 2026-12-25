@@ -21,6 +21,7 @@
 //! (`reap_stale_claims`) moves entries older than a threshold back to
 //! `pending/` for re-dispatch.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -69,10 +70,29 @@ impl QueueDir {
         Ok(())
     }
 
+    #[aristo::intent(
+        "Distinct ids get distinct task files, even where the file system \
+         ignores case. Lowercase letters, digits and `_` are kept and every \
+         other byte is written as `%XX` in uppercase hex; ids never contain \
+         `%`, so the mapping is reversible. An id that would spell a Windows \
+         device name such as `aux` has its first letter escaped.",
+        verify = "test",
+        id = "queue_task_files_are_one_per_id"
+    )]
     fn task_filename(id: &AnnotationId) -> String {
-        // Same convention as `.aristo/proofs/<id>.proof`: `:` is illegal
-        // in filenames on some hosts, so we use `__`.
-        format!("{}.toml", id.as_str().replace(':', "__"))
+        let mut stem = String::new();
+        for b in id.as_str().bytes() {
+            if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' {
+                stem.push(char::from(b));
+            } else {
+                let _ = write!(stem, "%{b:02X}");
+            }
+        }
+        if is_windows_device_name(&stem) {
+            let first = stem.remove(0);
+            stem.insert_str(0, &format!("%{:02X}", u32::from(first)));
+        }
+        format!("{stem}.toml")
     }
 
     pub(crate) fn pending_path(&self, id: &AnnotationId) -> PathBuf {
@@ -175,7 +195,7 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
                 Err(_) => continue,
             };
             let src = entry.path();
-            if !src.is_file() {
+            if !src.is_file() || !is_task_file(&entry.file_name()) {
                 continue;
             }
             saw_any = true;
@@ -186,12 +206,16 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
             match fs::rename(&src, &dst) {
                 Ok(()) => {
                     let content = fs::read_to_string(&dst)?;
-                    let id = parse_id_from_filename(fname.to_string_lossy().as_ref())?;
-                    return Ok(Some(ClaimedTask {
-                        id,
-                        path: dst,
-                        content,
-                    }));
+                    let fname = fname.to_string_lossy();
+                    let (id, path) = match id_queued_under_old_name(&content, &fname) {
+                        Some(id) => {
+                            let path = qdir.claimed_path(&id);
+                            fs::rename(&dst, &path)?;
+                            (id, path)
+                        }
+                        None => (parse_id_from_filename(&fname)?, dst),
+                    };
+                    return Ok(Some(ClaimedTask { id, path, content }));
                 }
                 Err(e) if e.kind() == ErrorKind::NotFound => continue, // lost the race; try next
                 Err(e) => return Err(e.into()),
@@ -280,7 +304,7 @@ pub(crate) fn reap_stale_claims(
     for entry in fs::read_dir(&claimed)? {
         let entry = entry?;
         let path = entry.path();
-        if !path.is_file() {
+        if !path.is_file() || !is_task_file(&entry.file_name()) {
             continue;
         }
         let mtime = entry.metadata()?.modified()?;
@@ -305,6 +329,19 @@ pub(crate) fn queue_status(qdir: &QueueDir) -> CliResult<QueueStatus> {
     })
 }
 
+#[aristo::intent(
+    "Only `<name>.toml` files whose name doesn't start with `.` are tasks. \
+     Atomic-write staging files and other stray files in a queue directory \
+     are never claimed, reaped or counted, so a pop cannot move a writer's \
+     staging file.",
+    verify = "test",
+    id = "queue_ignores_non_task_files"
+)]
+fn is_task_file(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.ends_with(".toml") && !name.starts_with('.')
+}
+
 fn count_files(dir: &PathBuf) -> CliResult<usize> {
     if !dir.is_dir() {
         return Ok(0);
@@ -312,7 +349,7 @@ fn count_files(dir: &PathBuf) -> CliResult<usize> {
     let mut n = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.path().is_file() {
+        if entry.path().is_file() && is_task_file(&entry.file_name()) {
             n += 1;
         }
     }
@@ -321,11 +358,57 @@ fn count_files(dir: &PathBuf) -> CliResult<usize> {
 
 fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
     let stem = fname.strip_suffix(".toml").unwrap_or(fname);
-    let id_str = stem.replace("__", ":");
-    AnnotationId::parse(&id_str).map_err(|e| CliError::Other {
-        message: format!("queue file {fname:?} is not a valid annotation id: {e}"),
+    let id_str = decode_task_stem(stem);
+    let invalid = |reason: String| CliError::Other {
+        message: format!("queue file {fname:?} is not a valid annotation id: {reason}"),
         exit_code: 1,
-    })
+    };
+    let id_str = id_str.ok_or_else(|| invalid("bad escape".into()))?;
+    AnnotationId::parse(&id_str).map_err(|e| invalid(e.to_string()))
+}
+
+#[aristo::intent(
+    "A task file named by an earlier release, the id with `:` written as \
+     `__`, is claimed for the id its body names, and the claim is filed \
+     under that id's current name, so submitting it clears the claim. By \
+     name alone, a `kanon:zero` task queued before an update pops as the \
+     local id `kanon__zero`: critique drops it as removed from source, and \
+     verify never clears its claim.",
+    verify = "test",
+    id = "queue_claims_tasks_queued_under_old_names"
+)]
+fn id_queued_under_old_name(content: &str, fname: &str) -> Option<AnnotationId> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        id: String,
+    }
+    let id = AnnotationId::parse(&toml::from_str::<Head>(content).ok()?.id).ok()?;
+    let old_name = format!("{}.toml", id.as_str().replace(':', "__"));
+    (old_name == fname && QueueDir::task_filename(&id) != fname).then_some(id)
+}
+
+fn is_windows_device_name(stem: &str) -> bool {
+    let b = stem.as_bytes();
+    matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (b.len() == 4
+            && (stem.starts_with("com") || stem.starts_with("lpt"))
+            && b[3].is_ascii_digit())
+}
+
+fn decode_task_stem(encoded: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(encoded.len());
+    let mut rest = encoded.as_bytes();
+    while let Some((&b, tail)) = rest.split_first() {
+        if b == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(b);
+            rest = tail;
+        }
+    }
+    String::from_utf8(bytes).ok()
 }
 
 #[cfg(test)]
@@ -389,6 +472,70 @@ mod tests {
         submit_done(&qdir, &task.id).unwrap();
         assert!(!qdir.claimed_path(&task.id).is_file());
         assert_eq!(queue_status(&qdir).unwrap().claimed, 0);
+    }
+
+    #[test]
+    fn namespaced_and_local_ids_get_distinct_task_files() {
+        let (_tmp, qdir) = fresh_qdir();
+        let (kanon, local) = (id("kanon:zero"), id("kanon__zero"));
+        assert_ne!(qdir.pending_path(&kanon), qdir.pending_path(&local));
+        enqueue(&qdir, &kanon, "x").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.id, kanon);
+        submit_done(&qdir, &local).unwrap();
+        assert!(qdir.claimed_path(&kanon).is_file());
+    }
+
+    #[test]
+    fn task_queued_under_an_old_name_is_claimed_for_the_id_in_its_body() {
+        let (_tmp, qdir) = fresh_qdir();
+        let (kanon, local, mixed) = (id("kanon:zero"), id("kanon__zero"), id("aret_AbCd"));
+        // Earlier releases named the file after the id with `:` written as `__`.
+        let old_name = qdir.pending_dir().join("kanon__zero.toml");
+        fs::write(&old_name, "id = \"kanon:zero\"\n").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.id, kanon);
+        assert_eq!(task.path, qdir.claimed_path(&kanon));
+        submit_done(&qdir, &kanon).unwrap();
+        assert_eq!(queue_status(&qdir).unwrap().claimed, 0);
+
+        // The same name holding the local id's own task still belongs to that id.
+        fs::write(&old_name, "id = \"kanon__zero\"\n").unwrap();
+        assert_eq!(pop_next(&qdir).unwrap().unwrap().id, local);
+
+        // So does a name the current scheme would escape.
+        let old_name = qdir.pending_dir().join("aret_AbCd.toml");
+        fs::write(&old_name, "id = \"aret_AbCd\"\n").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.path, qdir.claimed_path(&mixed));
+        assert_eq!(task.id, mixed);
+    }
+
+    #[test]
+    fn task_files_differ_beyond_ascii_case_and_round_trip() {
+        let ids = [
+            "aret_AbCd",
+            "aret_abcd",
+            "kanon:zero",
+            "kanon__zero",
+            "aux",
+            "com1",
+            "foo",
+        ];
+        let names: Vec<String> = ids
+            .iter()
+            .map(|s| QueueDir::task_filename(&id(s)))
+            .collect();
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert!(!a.eq_ignore_ascii_case(b), "{a} aliases {b}");
+            }
+            assert_eq!(parse_id_from_filename(a).unwrap(), id(ids[i]));
+        }
+        assert_eq!(names[2], "kanon%3Azero.toml");
+        assert_eq!(names[4], "%61ux.toml");
+        assert_eq!(names[6], "foo.toml");
+        assert!(parse_id_from_filename("%4.toml").is_err());
     }
 
     #[test]
@@ -468,5 +615,25 @@ mod tests {
         assert_eq!(reaped[0].as_str(), "foo");
         assert!(qdir.pending_path(&id("foo")).is_file());
         assert!(!qdir.claimed_path(&id("foo")).is_file());
+    }
+
+    #[test]
+    fn pop_reap_and_status_ignore_staging_files() {
+        let (_tmp, qdir) = fresh_qdir();
+        enqueue(&qdir, &id("foo"), "x").unwrap();
+        let staging = qdir.pending_dir().join(".aristo-1-0.toml.tmp");
+        fs::write(&staging, "").unwrap();
+        fs::write(qdir.claimed_dir().join(".aristo-2-0.toml.tmp"), "").unwrap();
+        assert_eq!(
+            queue_status(&qdir).unwrap(),
+            QueueStatus {
+                pending: 1,
+                claimed: 0
+            }
+        );
+        assert_eq!(pop_next(&qdir).unwrap().unwrap().id, id("foo"));
+        assert!(pop_next(&qdir).unwrap().is_none());
+        assert!(staging.is_file());
+        assert!(reap_stale_claims(&qdir, Duration::ZERO).unwrap() == vec![id("foo")]);
     }
 }

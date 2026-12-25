@@ -13,26 +13,36 @@ root idea behind the project — and the name of the top badge tier.
 **Aristos** (ἄριστος) — The Greek superlative: the best, the finest.
 The source of the product name.
 
-**Aristo** — The open-source SDK: the annotation macros, the CLI, the
-index format, and the verification orchestration. MIT-licensed. What
-you install with `cargo install aristo-cli`.
+**Aristo** — The open-source SDK: the CLI, the Rust annotation macros,
+the index format, and the verification orchestration. MIT-licensed.
+Install the CLI with `cargo install aristo-cli`.
 
 **Aretta** — The company behind Aristo. Maintains the SDK and runs the
 paid backend for deeper machine-checking and hosted solutions.
 
 ## The practice
 
-**Annotation** — A natural-language claim written above a function,
-stating what it's supposed to do. You or your agent writes it; you
+**Annotation** — A natural-language claim attached to code, often a
+function, type or statement. You or your agent writes it; you
 exercise judgment about which claims are worth making and accept them
 into the codebase. The human-readable artifact — and the one place
 your thinking still does the work.
 
-**Intent** — An annotation attached with `#[aristo::intent("…")]`: a
-claim about what a function does. The common case.
+**Directive** — A `// @aristo` line comment that attaches an
+annotation to code in C, TypeScript or JavaScript. The CLI reads it;
+your program doesn't. No npm package needed. For example, in TypeScript:
 
-**Assumption** — An annotation attached with `#[aristo::assume("…")]`:
-a condition the function relies on rather than guarantees.
+```ts
+// @aristo intent("Reading the next item leaves it in the queue.", id = "peek_preserves_queue")
+export const peek = (queue: string[]) => queue[0];
+```
+
+**Intent** — A claim about what the code does. The common case.
+Write `#[aristo::intent("…")]` in Rust or `// @aristo intent("…")`
+in C, TypeScript or JavaScript.
+
+**Assumption** — A condition the code relies on rather than guarantees.
+Write `#[aristo::assume("…")]` or `// @aristo assume("…")`.
 Documentation-only by design — assumptions are recorded, never
 verified.
 
@@ -55,15 +65,23 @@ annotation:
   server does the best check it can, escalating from tests up to full
   formal proofs.
 
-**Staleness** — When a function body changes after its claim was last
-verified, the claim is no longer trustworthy. Aristo detects this by
-hashing the function body; when the hash drifts, a verified claim's
-status flips to *stale*.
+**Staleness** — A proof no longer validates against the current
+source. For example, editing a claim's words or its covered body
+changes a hash recorded in the proof. *Stale* means re-check the
+claim, not that it's false. A claim without a proof is *unknown*.
 
-**The index** — `.aristo/index.toml`, a regenerable local cache (gitignored,
-not committed). The machine-readable record of every annotation (id, hash,
-verify mode, current status), rebuilt on demand from your source and the
-recorded proofs by every read command.
+**The index** — An inventory of annotations, including their ids,
+hashes, verification methods and statuses. `.aristo/index.toml` is
+a gitignored local cache. `aristo status` can rebuild the inventory
+in memory without a prior stamp. The statusline's
+**`cached (may be stale)`** label means its counts come from a
+snapshot, not a fresh read of source and proofs.
+
+**Audit** — An offline check of proofs against source, not a new
+verification. `aristo verify --audit --strict` protects existing
+evidence. `aristo verify --audit --require-evidence` also gates
+unverified neural claims and missing Git history. See
+[choosing a CI policy](./GETTING-STARTED.md#choosing-a-ci-policy).
 
 ## Trust signals
 

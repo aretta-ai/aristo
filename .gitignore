@@ -80,3 +80,8 @@
 # after every `cargo test` run.
 crates/aristo-cli/tests/cmd/active/*.in/docs/
 crates/aristo-cli/tests/cmd/active/*.in/.aristo/verify-queue/
+
+# TypeScript oracle: `npm ci` output. Its corpora and scores go to target/.
+scripts/ts-oracle/node_modules/
+# Names of your own, private corpora.
+scripts/ts-oracle/corpora.local.json

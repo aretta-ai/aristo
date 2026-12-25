@@ -9,6 +9,7 @@
 //! mechanical (see `validator.rs`).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use aristo_core::hash::body_hash;
@@ -37,6 +38,7 @@ pub(crate) fn run_apply_verdicts(
     let mut updates: Vec<(AnnotationId, Status)> = Vec::new();
     let mut rejections: Vec<(PathBuf, ValidatorReport)> = Vec::new();
     let mut parse_errors: Vec<(PathBuf, String)> = Vec::new();
+    let mut backup_errors = Vec::new();
 
     for path in collect_proof_files(&proofs_dir)? {
         let id = match id_from_filename(&path) {
@@ -85,13 +87,15 @@ pub(crate) fn run_apply_verdicts(
             "Applying a valid proof retires its backup but never consumes a \
              pending or claimed rerun. The proof may predate that task; only \
              successful submission completes it.",
-            verify = "test",
+            verify = "neural",
             id = "apply_sweeps_queue_stragglers_after_accept"
         );
         for (id, _) in &updates {
             let bak = super::pending::proof_bak_path_for(ws, id);
-            if bak.is_file() {
-                let _ = fs::remove_file(&bak);
+            match fs::remove_file(&bak) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => backup_errors.push((bak, e)),
             }
         }
     }
@@ -104,7 +108,14 @@ pub(crate) fn run_apply_verdicts(
         eprintln!("error: {}: {}", path.display(), rep.render());
     }
 
-    if rejected > 0 || !parse_errors.is_empty() {
+    for (path, err) in &backup_errors {
+        eprintln!(
+            "error: cannot remove proof backup {}: {err}",
+            path.display()
+        );
+    }
+
+    if rejected > 0 || !parse_errors.is_empty() || !backup_errors.is_empty() {
         Err(CliError::Silent { exit_code: 1 })
     } else {
         Ok(())
