@@ -293,6 +293,10 @@ fn ci_flag_writes_lite_workflow_only() {
         "lite gate runs via the shared action; got:\n{content}"
     );
     assert!(
+        content.contains("uses: actions/checkout@v4\n        with:\n          fetch-depth: 0"),
+        "the proof deletion audit needs the pull-request or push base; got:\n{content}"
+    );
+    assert!(
         content.contains("checks: audit, lint, doc"),
         "lite gate runs audit/lint/doc; got:\n{content}"
     );

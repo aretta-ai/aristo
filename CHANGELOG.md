@@ -8,8 +8,39 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
+- cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
+- cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
+- cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
+- cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.
+- cli: reads recover from a corrupt or missing index and notice canon changes and deleted files.
+- cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
+- cli: nudge captures the session score and the review window from one inventory so they cannot disagree about new claims.
+- cli: statusline labels cached counts as potentially stale instead of showing a green verification signal.
+- cli: submit and apply identify which original claim or code hash changed and show how to fetch a new task.
+- cli: reruns leave the previous proof available to audit. A successful submission backs it up before replacement.
+- cli: applying an existing proof no longer consumes pending or claimed work for the same id.
+- cli: a mixed selection with an unavailable runner fails before migration, enqueue or server dispatch.
+- cli: a waiting submit or apply sees intervening edits. Queue status and pop do not require an index walk.
+- cli: concurrent dispatch and pop leave one worker per id. A broad rerun does not take a current task away from its worker.
+- cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
+- cli: critique and review see current claim text without a stamp, even for work queued before an edit.
+- cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
+- cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
+- cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
+- cli: `verify --audit --require-evidence` implies strict mode and fails on unverified neural claims or unavailable history. Unverified test claims await a runner.
+- cli: Git fixtures cover shallow history, lost proofs, project defaults and opt-outs in both audit modes.
+- skills: verification now teaches scoped dispatch to the per-id queue rather than the retired single-file request.
+- docs: the index decision records when reads re-check source, which proofs strict audit requires and how shallow history affects CI.
+- cli: strict audit no longer warns outside Git. Required evidence still needs history, and a shallow checkout still warns.
+- cli: new audit workflows fetch the full history needed to check for deleted proofs.
+- cli: the cached statusline counts counterexamples as refuted, not stale.
+- cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
+- docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
+- cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
 
 ## [0.8.4] — 2026-10-19
 

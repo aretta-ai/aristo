@@ -16,7 +16,7 @@ use std::fs;
 use aristo_core::canon::cache::CanonMatchesFile;
 use aristo_core::index::{
     AnnotationId, AssumeEntry, BindingState, IdNamespace, IndexEntry, IndexFile, IntentEntry,
-    ParentLink, Status, VerifyLevel, VerifyMethod,
+    ParentLink, Sha256, Status, VerifyLevel, VerifyMethod,
 };
 use serde::Serialize;
 
@@ -113,6 +113,10 @@ fn parse_selector(raw: &str) -> Selector {
 // ─── Index loading ─────────────────────────────────────────────────────────
 
 pub(crate) fn read_index(path: &std::path::Path) -> CliResult<IndexFile> {
+    read_cache(path).map(|(index, _)| index)
+}
+
+fn read_cache(path: &std::path::Path) -> CliResult<(IndexFile, String)> {
     if !path.is_file() {
         return Err(CliError::Other {
             message: format!(
@@ -124,31 +128,118 @@ pub(crate) fn read_index(path: &std::path::Path) -> CliResult<IndexFile> {
         });
     }
     let text = fs::read_to_string(path).map_err(CliError::Io)?;
-    toml::from_str(&text).map_err(|e| CliError::Other {
+    let index = toml::from_str(&text).map_err(|e| CliError::Other {
         message: format!("parsing {}: {e}", path.display()),
         exit_code: 1,
-    })
+    })?;
+    Ok((index, text))
 }
 
-/// Load the annotation index. Prefers a present `.aristo/index.toml` (the
-/// optional local cache); otherwise regenerates it in memory from source +
-/// `.aristo/proofs/`. Never errors merely because the index file is absent —
-/// the index is a derived, optional cache (index-as-local-cache / Option B).
-/// Read commands call this instead of `read_index` so they keep working when
-/// `aristo stamp` has not run.
+#[aristo::intent(
+    "A generated index cannot keep a claim verified after its source or \
+     proof changes. Readers use the current source and proof files without \
+     repairing or creating the on-disk cache.",
+    verify = "test",
+    id = "reads_use_current_source_and_proofs"
+)]
 pub(crate) fn load_index(ws: &Workspace) -> CliResult<IndexFile> {
-    // The index is a derived, gitignored cache. If a local `index.toml` cache is
-    // present, read it (fast path); otherwise — the normal case on a fresh
-    // clone where the gitignored cache is absent — regenerate from source +
-    // `.aristo/proofs/`. A stale local cache is no worse than the old committed
-    // index was (re-run `aristo stamp` to refresh it); a missing one is not an
-    // error. Never hard-errors merely because the file is absent.
-    let path = ws.index_path();
-    if path.is_file() {
-        read_index(&path)
-    } else {
-        crate::commands::stamp::regenerate_index(ws)
+    let Ok((mut cached, raw)) = read_cache(&ws.index_path()) else {
+        return super::stamp::regenerate_index(ws);
+    };
+
+    if source_is_current(ws, &raw) {
+        // The key covers source and canon, never verification. Even files
+        // outside the walk can be cited grounds. A missing proof must leave
+        // Unknown, not the verdict from the last stamp.
+        for entry in cached.entries.values_mut() {
+            super::stamp::set_status(entry, Status::Unknown);
+        }
+        super::stamp::merge_status_from_proofs(&mut cached.entries, ws)?;
+        return Ok(cached);
     }
+
+    // Preserve explicit, hand-authored inventories (index-as-local-cache,
+    // as-built slices 3–7). These have entries but no generation metadata.
+    // All SDK writers populate it, including pre-fingerprint stamp and init.
+    if !raw.starts_with(CACHE_TAG)
+        && cached.meta.schema_version == 1
+        && cached.meta.generated_by.is_none()
+        && cached.meta.generated_at.is_none()
+        && cached.meta.source_root.is_none()
+        && !cached.entries.is_empty()
+    {
+        return Ok(cached);
+    }
+
+    let mut current = super::stamp::regenerate_index(ws)?;
+    // Only critique/apply knows which findings were accepted. Its skip hint
+    // belongs to an id and exact claim hash, not to the implementation body.
+    for (id, entry) in &mut current.entries {
+        if let (IndexEntry::Intent(now), Some(IndexEntry::Intent(old))) =
+            (entry, cached.entries.get(id))
+        {
+            if old.last_critiqued_at_text_hash.as_ref() == Some(&now.text_hash) {
+                now.last_critiqued_at_text_hash
+                    .clone_from(&old.last_critiqued_at_text_hash);
+                now.last_critique_finding_count = old.last_critique_finding_count;
+            }
+        }
+    }
+    Ok(current)
+}
+
+const CACHE_TAG: &str = "# aristo-source-v1 ";
+
+#[aristo::intent(
+    "Source cache identity covers config, canon, and every included path and its bytes. \
+     Replacing contents without changing length or modification time \
+     invalidates the cache just as adding or removing a file does.",
+    verify = "test",
+    id = "source_cache_covers_paths_and_contents"
+)]
+pub(super) fn source_key(ws: &Workspace) -> Option<Sha256> {
+    let opts = super::index::walk_options_from_workspace(ws).ok()?;
+    let mut files = aristo_core::walk::walk_for_freshness_with(&ws.root, &opts).ok()?;
+    files.push(ws.config_path());
+    let canon = ws.canon_matches_path();
+    if canon.try_exists().ok()? {
+        files.push(canon);
+    }
+    let mut manifest = env!("CARGO_PKG_VERSION").as_bytes().to_vec();
+    // The walker supplies deterministic order. NUL cannot occur in a path
+    // and each content digest is fixed width; never join lossy path strings.
+    for path in files {
+        let rel = path.strip_prefix(&ws.root).ok()?;
+        manifest.push(0);
+        manifest.extend_from_slice(rel.as_os_str().as_encoded_bytes());
+        manifest.push(0);
+        let digest = Sha256::from_bytes(&fs::read(&path).ok()?);
+        manifest.extend_from_slice(digest.as_str().as_bytes());
+    }
+    Some(Sha256::from_bytes(&manifest))
+}
+
+fn cache_header(key: &Sha256, toml: &str) -> String {
+    format!("{CACHE_TAG}{key} {}", Sha256::from_bytes(toml.as_bytes()))
+}
+
+/// Keep the hint and its payload in one atomic write. A TOML comment
+/// preserves the schema; other writers can safely omit it to force a miss.
+pub(super) fn tag_cache(ws: &Workspace, before: Option<Sha256>, toml: String) -> String {
+    match before {
+        Some(key) if source_key(ws).as_ref() == Some(&key) => {
+            format!("{}\n{toml}", cache_header(&key, &toml))
+        }
+        _ => toml,
+    }
+}
+
+fn source_is_current(ws: &Workspace, raw: &str) -> bool {
+    let Some((header, toml)) = raw.split_once('\n') else {
+        return false;
+    };
+    header.starts_with(CACHE_TAG)
+        && source_key(ws).is_some_and(|key| header == cache_header(&key, toml))
 }
 
 // ─── Lookup paths ──────────────────────────────────────────────────────────
@@ -916,6 +1007,70 @@ mod load_index_tests {
         assert!(read_index(&ws.index_path()).is_err());
         let idx = load_index(&ws).expect("load_index must not error on a missing index");
         assert_eq!(idx.entries.len(), 0);
+    }
+
+    #[test]
+    fn a_fresh_generated_cache_skips_extraction_but_not_proofs() {
+        let (_tmp, ws) = make_ws_no_index();
+        let source = ws.root.join("f.rs");
+        fs::write(
+            &source,
+            r#"#[aristo::intent("The result is true.", id = "truth")] fn f() -> bool { true }"#,
+        )
+        .unwrap();
+        let mut index = crate::commands::stamp::regenerate_index(&ws).unwrap();
+        index.meta.generated_by = Some("aristo stamp".into());
+        let IndexEntry::Intent(entry) = index.entries.values_mut().next().unwrap() else {
+            panic!("expected intent")
+        };
+        entry.status = Status::Neural;
+        let key = source_key(&ws);
+        let raw = tag_cache(&ws, key.clone(), toml::to_string(&index).unwrap());
+        fs::write(ws.index_path(), &raw).unwrap();
+        let loaded = load_index(&ws).unwrap();
+        assert_eq!(loaded.meta.generated_by, index.meta.generated_by);
+        assert_eq!(
+            entry_status(loaded.entries.values().next().unwrap()),
+            Status::Unknown
+        );
+
+        fs::remove_file(source).unwrap();
+        assert!(load_index(&ws).unwrap().entries.is_empty());
+        // Do not bless a cache if the tree changed during the writer's walk.
+        let plain = toml::to_string(&index).unwrap();
+        assert_eq!(tag_cache(&ws, key, plain.clone()), plain);
+    }
+
+    #[test]
+    fn untagged_generated_index_only_carries_matching_critique_markers() {
+        let (_tmp, ws) = make_ws_no_index();
+        let source = ws.root.join("f.rs");
+        let initial = r#"#[aristo::intent("Returns true.", id = "truth")] fn f() -> bool { true }"#;
+        fs::write(&source, initial).unwrap();
+        let mut index = crate::commands::stamp::regenerate_index(&ws).unwrap();
+        let IndexEntry::Intent(entry) = index.entries.values_mut().next().unwrap() else {
+            panic!()
+        };
+        entry.last_critiqued_at_text_hash = Some(entry.text_hash.clone());
+        entry.last_critique_finding_count = Some(3);
+        entry.status = Status::Neural;
+        fs::write(ws.index_path(), toml::to_string(&index).unwrap()).unwrap();
+        for (new_source, expected_count) in [
+            (initial.replace("{ true }", "{ false }"), Some(3)),
+            (initial.replace("Returns true", "Always succeeds"), None),
+        ] {
+            fs::write(&source, new_source).unwrap();
+            let current = load_index(&ws).unwrap();
+            let IndexEntry::Intent(now) = current.entries.values().next().unwrap() else {
+                panic!()
+            };
+            assert_eq!(now.status, Status::Unknown);
+            assert_eq!(now.last_critique_finding_count, expected_count);
+            assert_eq!(
+                now.last_critiqued_at_text_hash,
+                expected_count.map(|_| now.text_hash.clone())
+            );
+        }
     }
 
     #[test]

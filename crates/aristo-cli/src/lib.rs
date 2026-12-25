@@ -251,14 +251,18 @@ enum Commands {
         /// Treat warn-severity verification outcomes as failure too.
         #[arg(long)]
         strict: bool,
-        /// Audit mode: regenerate the index in memory and validate every
-        /// `.aristo/proofs/<id>.proof` against current source. Reports
-        /// fresh / stale / refuted / orphan counts; with `--strict`, exits
-        /// non-zero on any stale, counterexample, or orphan proof. The CI
-        /// freshness gate (replaces `aristo stamp --check`) — no dispatch,
-        /// no network, no token.
+        /// Check proofs against current source without dispatch or network access.
+        /// With `--strict`, fail on stale, refuted or orphan proofs and on
+        /// tracked proofs deleted from live claims. Unverified claims are
+        /// reported, not failures. Missing Git history warns and skips the
+        /// deletion check (in CI, use `fetch-depth: 0`).
         #[arg(long = "audit")]
         audit: bool,
+        /// With `--audit`, imply `--strict` and also fail on unverified neural
+        /// claims (including the project default) or unavailable Git history.
+        /// Unverified test claims await a test runner and do not fail.
+        #[arg(long, requires = "audit", conflicts_with = "view")]
+        require_evidence: bool,
         /// Apply pending verdict files in `.aristo/proofs/` to the
         /// index. Reads every `<id>.proof`, runs the mechanical
         /// validator, and (if it passes) flips the entry's status.
@@ -1011,6 +1015,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             rerun,
             strict,
             audit,
+            require_evidence,
             apply_verdicts,
             rewrite_hashes,
             submit_verdict,
@@ -1030,6 +1035,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             rerun,
             strict,
             audit,
+            require_evidence,
             apply_verdicts,
             rewrite_hashes,
             submit_verdict,

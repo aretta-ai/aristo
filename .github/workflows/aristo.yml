@@ -3,6 +3,8 @@
 # A consumer repo needs just two steps:
 #
 #   - uses: actions/checkout@v4
+#     with:
+#       fetch-depth: 0 # Compare tracked proofs with the PR or push base.
 #   - uses: aretta-ai/aristo-action@v1
 #     with: { checks: audit, lint, doc }
 #
@@ -20,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Compare tracked proofs with the PR or push base.
       # The one SDK-self deviation: install THIS commit's binary, not crates.io.
       # Consumers omit this and let the action install the published crate.
       - name: install in-tree aristo (this commit)

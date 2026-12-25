@@ -11,15 +11,14 @@
 
 use std::collections::BTreeMap;
 
-use aristo_core::badge::{compute_tier, TierComputation};
 use aristo_core::index::{
     AssumeEntry, IndexEntry, IndexFile, IntentEntry, Status, VerifyLevel, VerifyMethod,
 };
-use aristo_core::walk::{count_fns_per_module_with, WalkOptions};
 
 use crate::commands::index::workspace_or_error;
+use crate::commands::metrics::compute_project_tier;
 use crate::commands::show::{load_index, status_label};
-use crate::{CliError, CliResult};
+use crate::CliResult;
 
 pub(crate) fn run() -> CliResult<()> {
     let ws = workspace_or_error()?;
@@ -283,26 +282,6 @@ fn format_rate(verified: usize, total: usize) -> String {
         let pct = (verified as f64 / total as f64) * 100.0;
         format!("{pct:.1}%")
     }
-}
-
-#[aristo::intent(
-    "Status's tier computation routes through `aristo_core::badge::compute_tier` \
-     with the same `count_fns_per_module_with(WalkOptions::none())` denominator \
-     that `aristo badge` uses. Drift between the two would produce a project \
-     where the badge SVG and `aristo status` report different tiers — a \
-     contradiction the user can't reconcile. Sharing the call site (not the \
-     formula) is the load-bearing invariant.",
-    verify = "test",
-    id = "status_tier_call_matches_badge_command_call"
-)]
-fn compute_project_tier(ws: &crate::Workspace, index: &IndexFile) -> CliResult<TierComputation> {
-    let fn_counts =
-        count_fns_per_module_with(&ws.root, &WalkOptions::none()).map_err(|e| CliError::Other {
-            message: format!("failed to walk source for tier computation: {e}"),
-            exit_code: 1,
-        })?;
-    let default_method = ws.load_config().verify.default_method;
-    Ok(compute_tier(index, &fn_counts, default_method))
 }
 
 fn default_verify_for_display(ws: &crate::Workspace) -> String {

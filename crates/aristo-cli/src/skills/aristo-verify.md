@@ -1,6 +1,6 @@
 ---
 name: aristo-verify
-description: Drives the whole aristo verification loop. Opens with a scope × mode menu (Changed·neural is the default; full/both run server proofs and need sign-in), dispatches the neural arm via local one-shot workers (`.aristo/pending-neural.toml` → `aristo verify --pop-next` → `aristo verify --submit-verdict` → `aristo verify --apply-verdicts`; the SDK is the sole writer of `.proof` files) and the full arm as a background server session (`aristo verify --wait/--view/--tags`), then reviews results card-by-card (subject-only failure + success cards; server sessions may be summary-only until the server attaches per-annotation results — see step 2B) inside a proof-review session. Fix-or-waive via `aristo verify --accept --because`.
+description: "Verify Aristo intents and review verdicts. Choose scope and mode (Changed · neural by default), dispatch local one-shot workers or a signed-in server session, and walk subject-only results in proof review. The SDK writes local proofs at submission, before review."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -12,11 +12,11 @@ This skill drives the **whole** verify loop: choose a scope and a mode, dispatch
 
 ## Step 0 — check for an active review session (FIRST, BEFORE ANY WORK)
 
-Run `aristo session active`. Three cases:
+Run `aristo session active`. If it prints an id, run `aristo session status` for the kind and subject. Three cases:
 
 - **Empty stdout** → no active session; proceed normally.
-- **Stdout shows a session id with `kind: proof-review`** → there is a prior proof-review session in flight (e.g., from a previous turn that didn't reach exit). Resume it: jump to the results review (step 3) with that session id; do NOT enqueue new tasks or spawn workers, because the user has unfinished triage to handle first.
-- **Stdout shows a session id with a different `kind` (e.g., `critique-review`)** → REFUSE. Print: "an aristo `<kind>` session is currently active (id=<id>, subject=<subject>). Exit it first with `aristo session exit` (or `aristo session exit --defer-undecided` to park open items), then re-invoke `/aristo-verify`." Stop here. Do not enqueue, spawn, or touch state.
+- **Status shows `kind: proof-review`** → there is a prior proof-review session in flight (e.g., from a previous turn that didn't reach exit). Resume it: jump to the results review (step 3) with that session id; do NOT enqueue new tasks or spawn workers, because the user has unfinished triage to handle first.
+- **Status shows a different `kind` (e.g., `critique-review`)** → REFUSE. Print: "an aristo `<kind>` session is currently active (id=<id>, subject=<subject>). Exit it first with `aristo session exit` (or `aristo session exit --defer-undecided` to park open items), then re-invoke `/aristo-verify`." Stop here. Do not enqueue, spawn, or touch state.
 
 This check is Layer 3 of the three-layer enforcement (Layer 1 is the SDK pre-check that refuses `aristo verify` while a session is active; Layer 2 is the `UserPromptSubmit` hook that reminds you every turn). The skill body discipline matters because some agents bypass the SDK check by going directly to a worker subagent — the body refusal in this step is the last line of defense.
 
@@ -35,40 +35,39 @@ Options:
 
 **Mode → flags mapping:**
 - **Changed (incremental)** is `aristo verify`'s default — it skips clean-verified entries automatically. Nothing extra needed.
-- **Everything** = `aristo verify --rerun` (force re-check of clean-verified entries too).
+- **Everything** adds `--rerun` to the scoped command. Use `aristo verify --rerun` alone only if every entry is in scope and supported.
 - **Filter…** = `aristo verify --filter <key=value>` — `id=`, `file=`, `parent=`, `status=`; repeatable, ANDed. Ask a follow-up for the filter clause(s).
-- **neural** = the local one-shot worker flow (step 2A) — free, no sign-in.
-- **full** = the server canon-verify session (step 2B) — paid; needs an `arta_*` token + the GitHub App + canon coverage.
+- **neural** = the local one-shot worker flow (step 2A) — no sign-in. Use this for local TS/JS claims. A valid directive alone doesn't establish server coverage.
+- **full** = the server canon-verify session (step 2B) — needs an `arta_*` token + the GitHub App + canon coverage.
 - **both** = run the neural arm locally AND kick the full arm in the background.
 
-**Mode gating (sign-in):** `full` / `both` require a live `arta_*` token. Check with `aristo auth status` (or proceed and let the SDK report). If not signed in, say so and offer: run `aristo auth login --server https://<org>.aretta.ai` first (the org host is your Aretta dashboard's hostname), or fall back to **neural** for now. Never block — neural always works offline.
+**Mode gating (sign-in):** `full` / `both` require a live `arta_*` token. Check with `aristo auth status` (or proceed and let the SDK report). If not signed in, say so and offer: run `aristo auth login --server https://<org>.aretta.ai` first (the org host is your Aretta dashboard's hostname), or fall back to **neural** for now. The menu selects matching claims; it does not override `verify` in source.
 
 ## Step 2 — dispatch
 
 ### Step 2A — neural arm (local one-shot workers)
 
-The SDK enqueues each annotation needing neural verification as a task file at `.aristo/verify-queue/pending/<id>.toml` (it also records pending neural requests in `.aristo/pending-neural.toml`). Workers atomically pop one task at a time via `aristo verify --pop-next`.
+**Check for an existing dispatch first.** `aristo verify --queue-status` prints two counts, `pending:` and `claimed:`. Resume only a queue matching the requested scope. Workers pop from a shared queue; stop on unrelated work, never enqueue an id already pending or claimed.
 
-Quick queue check:
+**For a new run, enqueue before looking for work.** Use `aristo list --json` with the chosen filters. Select intents with explicit `verify = "neural"`. Flag `true` or omitted modes separately: they dispatch by project default, but this validator requires an explicit method for local proofs. If none qualify, say so. Otherwise run `aristo verify --filter id=<neural-ids>` (comma-separated; add `--rerun` for Everything). For example:
 
 ```bash
-ls .aristo/verify-queue/pending/ 2>/dev/null | wc -l
+aristo verify --filter id=retry_delay_capped
+aristo verify --queue-status
 ```
 
-If empty (or the directory doesn't exist) and no full arm is running, report "no pending neural verifications" and skip to step 3 only if a full session is in flight; otherwise stop. Do not invent work.
+The SDK writes one task per id under `.aristo/verify-queue/pending/`. Report dispatch errors; don't treat them as an empty queue. If both counts are zero, report skips, then continue to 2B if requested. A stranded claim blocks completion. Only after confirming the worker has stopped, offer to reclaim that one id with `aristo verify --rerun --filter id=<id>`; never race a live worker.
 
-**Read the index once.** Before spawning any worker, load the index. `.aristo/index.toml` is a gitignored regenerable cache, so if it is absent run `aristo stamp` once to materialize it (outside any active session), then read it and keep it loaded. Workers look up cited intent / assume ids in it — they **must not** make up ids or recall them from memory. Pass the full index content into every worker prompt so it can grep without an extra file read.
+Give workers the workspace root. Keep source stable until apply; use targeted `aristo show <id> --json` lookups instead of copying a whole index into every prompt.
 
 **Continuous dispatch with one-shot workers (max N=5 in flight).** Each worker claims EXACTLY ONE task, processes it, submits, and exits — it does not loop. Verification is context-heavy (deep code reads, proof-tree construction, ground citations); reusing a worker would let one verification's context pollute the next, silently degrading proof quality. Dispatch is continuous, not wave-based: keep up to **N=5** background workers in flight; as soon as ANY finishes, spawn its replacement (if the queue still has work). Use Claude Code's `Agent(run_in_background=true)` so completions notify the orchestrator — no polling, no waiting on the slowest sibling.
 
 ```
 in_flight = 0   # orchestrator-side counter; tracks live background workers
 
-# 1. Initial fill: spawn workers until in_flight == 5 OR queue empty
-loop:
-    status = aristo verify --queue-status   # peek
-    if in_flight >= 5: break
-    if status.pending == 0: break
+# 1. Fill up to five slots; pending includes tasks not yet popped by new workers.
+status = aristo verify --queue-status
+repeat min(5, status.pending) times:
     spawn Agent(run_in_background=true, model="opus", prompt=worker_prompt)
     in_flight += 1
 
@@ -78,7 +77,8 @@ on_worker_complete(result):
     in_flight -= 1
     record result for the final summary
     status = aristo verify --queue-status
-    if status.pending > 0:
+    launches_not_yet_claimed = max(0, in_flight - status.claimed)
+    if status.pending > launches_not_yet_claimed:
         spawn Agent(run_in_background=true, model="opus", prompt=worker_prompt)
         in_flight += 1
 

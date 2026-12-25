@@ -19,7 +19,7 @@
 //! the backlog). The ambient user-facing surface is `aristo statusline`.
 //!
 //! The union function [`build_inputs`] is the COMPUTE join the scorer reads:
-//! the index-derived [`Metrics`] plus the runtime facts only the cli can see
+//! the index-derived [`aristo_core::metrics::Metrics`] plus runtime facts only the cli can see
 //! (reviewed map, proof-reviewed map, edit-window baseline, sign-in). It is
 //! read-only and never fails the caller on missing pieces — a nudge surface
 //! must degrade quietly, never break a workflow.
@@ -27,14 +27,14 @@
 use std::io::Read;
 
 use aristo_core::config::{Aggressiveness, ConfigFile};
-use aristo_core::metrics::Metrics;
-use aristo_core::walk::{count_fns_per_module_with, WalkOptions};
 
 use crate::commands::index::workspace_or_error;
+use crate::commands::metrics::project_metrics;
 use crate::commands::show::load_index;
+use crate::nudge::intents::{authored_intents, AuthoredIntent};
 use crate::nudge::state::{Baseline, NudgeState, STATE_FILENAME};
 use crate::nudge::{score, throttle, Audience, Decision, EngineInputs};
-use crate::{CliError, CliResult, Workspace};
+use crate::{CliResult, Workspace};
 
 /// Which Claude Code hook event this invocation is serving (or `None` for the
 /// human introspection readout).
@@ -66,7 +66,7 @@ pub(crate) fn run(event: Option<String>) -> CliResult<()> {
     // a human and may surface an error).
     let Some(raw) = event else {
         let state = NudgeState::load(&ws.aristo_dir().join(STATE_FILENAME));
-        let inputs = build_inputs(&ws, &config, &state)?;
+        let (inputs, _) = build_inputs(&ws, &config, &state)?;
         let decision = score(&inputs, aggressiveness);
         print_readout(&inputs, aggressiveness, &decision);
         return Ok(());
@@ -78,6 +78,12 @@ pub(crate) fn run(event: Option<String>) -> CliResult<()> {
     Ok(())
 }
 
+#[aristo::intent(
+    "At session start the baseline score and the review window use the \
+     same annotation inventory. A second load could see a later edit.",
+    verify = "test",
+    id = "session_baseline_uses_one_claim_snapshot"
+)]
 fn emit_for_event(
     ws: &Workspace,
     config: &ConfigFile,
@@ -132,7 +138,7 @@ fn emit_for_event(
             if aggressiveness.is_off() {
                 return Ok(());
             }
-            let inputs = build_inputs(ws, config, &state)?;
+            let (inputs, _) = build_inputs(ws, config, &state)?;
             let decision = score(&inputs, aggressiveness);
             let cleared: Vec<crate::nudge::Fired> = decision
                 .human
@@ -166,21 +172,12 @@ fn emit_for_event(
             // Compute-only: capture the edit-window baseline + reset the edit
             // counter. Surface NOTHING — the next UserPromptSubmit carries the
             // backlog (SessionStart surfacing is premature + once-only).
-            let inputs = build_inputs(ws, config, &state)?;
+            let (inputs, intents) = build_inputs(ws, config, &state)?;
             state.baseline = Some(Baseline {
                 score: inputs.metrics.visible_score,
                 tier: inputs.metrics.tier.label().to_string(),
             });
-            // Snapshot the authored-intent id-set so #7 can split the review
-            // backlog into new-this-session vs carried-over. Best-effort: if
-            // the index can't be read, leave the window uncaptured (the split
-            // is then suppressed, not guessed).
-            state.window_intent_ids = load_index(ws).ok().map(|idx| {
-                crate::nudge::intents::authored_intents(&idx)
-                    .into_iter()
-                    .map(|i| i.id)
-                    .collect()
-            });
+            state.window_intent_ids = Some(intents.into_iter().map(|i| i.id).collect());
             state.edits_since_annotation = 0;
             let _ = state.save(&state_path);
         }
@@ -219,28 +216,23 @@ fn stdin_tool_is_edit() -> bool {
     id = "nudge_union_is_read_only_and_tolerant"
 )]
 /// Join the index-derived metrics with the cli-resident runtime signals into
-/// the [`EngineInputs`] the scorer consumes. Read-only; tolerant of missing
+/// the [`EngineInputs`] the scorer consumes. Return the same authored intents
+/// for session-start bookkeeping. Read-only; tolerant of missing
 /// state (the engine simply sees more as unreviewed / no baseline).
 pub(crate) fn build_inputs(
     ws: &Workspace,
     config: &ConfigFile,
     state: &NudgeState,
-) -> CliResult<EngineInputs> {
+) -> CliResult<(EngineInputs, Vec<AuthoredIntent>)> {
     let index = load_index(ws)?;
 
-    // Coverage denominator for the tier formula (read-only walk, as in badge).
-    let fn_counts =
-        count_fns_per_module_with(&ws.root, &WalkOptions::none()).map_err(|e| CliError::Other {
-            message: format!("failed to walk source for metrics coverage: {e}"),
-            exit_code: 1,
-        })?;
-    let metrics = Metrics::from_index(&index, &fn_counts, config.verify.default_method);
+    let metrics = project_metrics(ws, &index, config)?;
 
     // Unreviewed authored intents: every index intent the reviewed map doesn't
     // currently vouch for (absent, unmarked, or hash-drifted). The same
     // `authored_intents` enumeration `aristo review` reads, so the engine and
     // the review surface can never report a different backlog.
-    let intents = crate::nudge::intents::authored_intents(&index);
+    let intents = authored_intents(&index);
     let unreviewed_intents = state.unreviewed_count(
         intents
             .iter()
@@ -269,7 +261,7 @@ pub(crate) fn build_inputs(
         0
     };
 
-    Ok(EngineInputs {
+    let inputs = EngineInputs {
         metrics,
         edits_since_annotation: state.edits_since_annotation,
         unreviewed_intents,
@@ -278,7 +270,8 @@ pub(crate) fn build_inputs(
         prior_score,
         tier_increased,
         signed_in,
-    })
+    };
+    Ok((inputs, intents))
 }
 
 /// Count `.aristo/proofs/<id>.proof` files whose verdict the proof-reviewed
