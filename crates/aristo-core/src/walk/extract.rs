@@ -81,6 +81,8 @@ pub enum ExtractError {
     Parse(#[from] syn::Error),
     #[error("source did not parse as C: {0}")]
     CParse(String),
+    #[error("source did not parse as TypeScript/JavaScript: {0}")]
+    TsParse(String),
     /// One or more `// @aristo inspect(...)` directives are malformed (bad
     /// args, or a field the struct doesn't declare). The message lists each
     /// problem with its line — a codegen input error the author must fix, since

@@ -4,8 +4,8 @@
 //! Sister to [`crate::walk::fs`]; reuses the same root-walk skip set
 //! (`target/`, `.git/`, `.aristo/`, `node_modules/`) and exclude-glob
 //! filter so an `aristo badge` invocation sees the same source tree that
-//! `aristo stamp` would index. The counter only reads each `.rs` file
-//! and parses it with `syn`; no extraction, no hashing.
+//! `aristo stamp` would index. Rust uses `syn`; TypeScript and JavaScript
+//! use tree-sitter. No extraction, no hashing. C is not counted.
 //!
 //! Counting rules (per `docs/decisions/badge-tier-scheme.md` D7):
 //!
@@ -19,6 +19,10 @@
 //!   production behaviour, not test scaffolding.
 //! - Closures, async blocks, macro-generated fns → excluded (the syn
 //!   AST never sees the post-macro form, so this is automatic).
+//!
+//! - TypeScript / JavaScript declarations, methods and named function
+//!   values with bodies count. Signatures, callbacks and test files do
+//!   not. The tier formula gates this surface on indexed annotations.
 //!
 //! Output is `BTreeMap<PathBuf, u32>` keyed by walk-root-relative path,
 //! so iteration order is deterministic.
@@ -37,13 +41,16 @@ use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
 use crate::walk::extract::ExtractError;
-use crate::walk::fs::{walk_for_freshness_with, FsWalkError, WalkOptions};
+use crate::walk::fs::{
+    language_for_extension, walk_for_freshness_with, FsWalkError, SourceLang, WalkOptions,
+};
+use crate::walk::TsDialect;
 
 /// Per-module fn count. `BTreeMap` for deterministic ordering across
 /// runs and machines.
 pub type FnCountByModule = BTreeMap<PathBuf, u32>;
 
-/// Walk `root`, parse every `.rs` file, and count behaviour-bearing
+/// Walk `root`, parse Rust and TypeScript / JavaScript, and count behaviour-bearing
 /// functions per file. See module docs for the inclusion rules.
 pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError> {
     count_fns_per_module_with(root, &WalkOptions::none())
@@ -51,44 +58,129 @@ pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError>
 
 /// Same as [`count_fns_per_module`] but honors `opts` (the same exclude
 /// globs `aristo stamp` applies).
-#[aristo::intent(
-    "The fn-counter parses each file as Rust with `syn`, so it processes \
-     ONLY `.rs` files — even though `walk_for_freshness_with` also returns \
-     `.c`/`.h` (which it must, for the freshness preflight to drift-check C \
-     source). Feeding a `.c` file into the Rust parser here is a hard error, \
-     so tier/metrics computation would blow up on any mixed Rust+C repo. The \
-     `.rs` filter must stay until this counter learns to count C functions \
-     too; widening the walk without re-narrowing here re-breaks it.",
-    verify = "test",
-    id = "count_fns_processes_rust_files_only"
-)]
 pub fn count_fns_per_module_with(
     root: &Path,
     opts: &WalkOptions,
 ) -> Result<FnCountByModule, FsWalkError> {
-    if !root.is_dir() {
-        return Err(FsWalkError::BadRoot(root.to_path_buf()));
-    }
-    let paths = walk_for_freshness_with(root, opts)?;
+    count_fns_per_module_scoped(root, opts, true)
+}
 
+/// Same as [`count_fns_per_module_with`], but TypeScript and JavaScript
+/// files are opened only when `include_ts` is set. A caller that leaves
+/// them out of its score passes `false` and does not pay for parsing them.
+#[aristo::intent(
+    "Only Rust files reach the Rust parser. TypeScript and JavaScript \
+     count implementations, never signatures or test files; parse errors \
+     elsewhere in the file do not invalidate that count. C sources and \
+     headers participate in freshness checks but not function counts.",
+    verify = "test",
+    id = "count_fns_processes_rust_files_only"
+)]
+pub(crate) fn count_fns_per_module_scoped(
+    root: &Path,
+    opts: &WalkOptions,
+    include_ts: bool,
+) -> Result<FnCountByModule, FsWalkError> {
     let mut out = FnCountByModule::new();
-    for abs in paths {
-        // The freshness walk includes `.c`/`.h`; the fn-counter is Rust-only.
-        if abs.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&abs).map_err(|source| FsWalkError::Io {
+    let mut parser = tree_sitter::Parser::new();
+    for abs in walk_for_freshness_with(root, opts)? {
+        let rel = abs.strip_prefix(root).unwrap_or(&abs);
+        let io_error = |source| FsWalkError::Io {
             path: abs.clone(),
             source,
-        })?;
-        let count = count_fns_in_source(&source).map_err(|source| FsWalkError::Parse {
-            path: abs.clone(),
-            source,
-        })?;
-        let rel = abs.strip_prefix(root).unwrap_or(&abs).to_path_buf();
-        out.insert(rel, count);
+        };
+        let count = match language_for_extension(abs.extension().and_then(|s| s.to_str())) {
+            Some(SourceLang::Rust) => {
+                let source = std::fs::read_to_string(&abs).map_err(io_error)?;
+                count_fns_in_source(&source).map_err(|source| FsWalkError::Parse {
+                    path: abs.clone(),
+                    source,
+                })?
+            }
+            Some(SourceLang::TypeScript(dialect)) if include_ts && !skip_ts_file(rel) => {
+                let source = std::fs::read(&abs).map_err(io_error)?;
+                // Not text, so not a script: `.ts` is also a video container,
+                // and recovering a parse from binary data takes minutes.
+                if std::str::from_utf8(&source).is_err() {
+                    continue;
+                }
+                count_ts_fns(&mut parser, dialect, &source)
+            }
+            _ => continue,
+        };
+        out.insert(rel.to_path_buf(), count);
     }
     Ok(out)
+}
+
+fn skip_ts_file(rel: &Path) -> bool {
+    let name = rel.file_name().unwrap_or_default().to_string_lossy();
+    name.ends_with(".d.ts")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || rel.iter().any(|part| part == "__tests__")
+}
+
+fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[u8]) -> u32 {
+    let language = match dialect {
+        TsDialect::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        TsDialect::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
+    };
+    if parser.set_language(&language.into()).is_err() {
+        return 0;
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return 0;
+    };
+
+    // Traverse iteratively: minified JS can nest far deeper than the stack.
+    // A recoverable error elsewhere in the tree must not discard valid sites.
+    let mut cursor = tree.walk();
+    let mut count = 0;
+    loop {
+        if ts_function_body(cursor.node()).is_some_and(|body| !body.is_missing()) {
+            count += 1;
+        }
+        if !cursor.goto_first_child() {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return count;
+                }
+            }
+        }
+    }
+}
+
+fn ts_function_body(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    // Inspect function expressions at their binding: callbacks and IIFEs
+    // have no independent site. Signatures have no body.
+    let mut value = match node.kind() {
+        "function_declaration" | "generator_function_declaration" | "method_definition" => {
+            return node.child_by_field_name("body");
+        }
+        "variable_declarator" | "public_field_definition" | "pair" | "export_statement" => {
+            node.child_by_field_name("value")?
+        }
+        _ => return None,
+    };
+    loop {
+        match value.kind() {
+            "arrow_function" | "function_expression" | "generator_function" => {
+                return value.child_by_field_name("body");
+            }
+            "parenthesized_expression"
+            | "as_expression"
+            | "satisfies_expression"
+            | "non_null_expression"
+            | "type_assertion" => {
+                let mut cursor = value.walk();
+                value = value
+                    .named_children(&mut cursor)
+                    .find(|n| !n.is_extra() && n.kind() != "type_arguments")?;
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Pure-function counter on a single Rust source string. Exposed for unit
@@ -398,6 +490,129 @@ mod tests {
         let counts = count_fns_per_module_with(tmp.path(), &opts).unwrap();
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get(&PathBuf::from("src/lib.rs")), Some(&1));
+    }
+
+    #[test]
+    fn ts_counts_implementations_not_overloads_or_callbacks() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "api.ts",
+            r#"
+            declare function external(): number;
+            interface API { fetch(): void; }
+            export function parse(x: number): number;
+            export function parse(x: string): number;
+            export function parse(x: string | number) { return Number(x); }
+            export async function* stream() { yield 1; }
+            const add = (a: number, b: number) => a + b;
+            const sub = function (a: number, b: number) { return a - b; };
+            const wrap = (() => 42) satisfies () => number;
+            [1].map(n => n + 1).forEach(function consume() {});
+        "#,
+        );
+        write(
+            tmp.path(),
+            "store.mts",
+            r#"
+            abstract class Store {
+                abstract read(): string;
+                constructor() {}
+                get size() { return 0; }
+                set size(n: number) {}
+                static async save() {}
+                #private() {}
+                reset = () => 0;
+                flush = function() {};
+                name = "x";
+            }
+        "#,
+        );
+        write(
+            tmp.path(),
+            "view.jsx",
+            "export default function() { return <div/>; }",
+        );
+        write(tmp.path(), "types.ts", "type Callback = () => void;");
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        for (file, expected) in [
+            ("api.ts", 5),
+            ("store.mts", 7),
+            ("view.jsx", 1),
+            ("types.ts", 0),
+        ] {
+            assert_eq!(counts.get(Path::new(file)), Some(&expected), "{file}");
+        }
+    }
+
+    #[test]
+    fn ts_named_values_survive_type_assertions_and_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "wrapped.ts",
+            r#"
+            type Fn = () => number;
+            const id = (/* pure */ () => 1) as Fn;
+            const get = <Fn>function() { return 2; };
+            const value = (() => 3)();
+        "#,
+        );
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(counts.get(Path::new("wrapped.ts")), Some(&2));
+    }
+
+    #[test]
+    fn ts_counter_skips_files_that_are_not_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "app.ts", "function a() {}");
+        // `.ts` is also a video container: an MPEG transport stream.
+        fs::write(tmp.path().join("clip.ts"), [0x47, 0x40, 0x00, 0x10, 0xFF]).unwrap();
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(
+            counts.into_keys().collect::<Vec<_>>(),
+            [Path::new("app.ts")]
+        );
+    }
+
+    #[test]
+    fn ts_counter_skips_declarations_tests_and_excluded_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        for file in [
+            "app.test.ts",
+            "app.spec.jsx",
+            "app.test.unit.js",
+            "src/__tests__/helper.mts",
+            "lib.d.ts",
+            "dist/app.js",
+            "node_modules/lib.js",
+            "example.TS",
+            "src/contest.cjs",
+            "src/views.tsx",
+            "src/handler.cts",
+            "src/util.mjs",
+        ] {
+            write(tmp.path(), file, "const f = () => 1;");
+        }
+        let opts = WalkOptions::from_patterns(&["**/dist/**"]).unwrap();
+        let counts = count_fns_per_module_with(tmp.path(), &opts).unwrap();
+        assert_eq!(counts.len(), 4);
+        for file in [
+            "src/contest.cjs",
+            "src/views.tsx",
+            "src/handler.cts",
+            "src/util.mjs",
+        ] {
+            assert_eq!(counts.get(Path::new(file)), Some(&1), "{file}");
+        }
+    }
+
+    #[test]
+    fn ts_parse_errors_do_not_lose_unrelated_functions() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "broken.js", "function keep() {}\nconst bad = ;");
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(counts.get(Path::new("broken.js")), Some(&1));
     }
 
     #[test]

@@ -31,8 +31,61 @@ fn file_flag_with_unsupported_extension_errors_with_planned_list() {
         .failure()
         .code(2)
         .stderr(contains("Cannot detect a supported language"))
-        .stderr(contains("Aristo supports: Rust"))
-        .stderr(contains("Planned: Python, Go, TypeScript"));
+        .stderr(contains("scripts/setup.py"))
+        .stderr(contains("Aristo supports: Rust, C, TypeScript/JavaScript."))
+        .stderr(contains("Planned: Python, Go."));
+}
+
+#[test]
+fn file_without_an_extension_reports_the_requested_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path())
+        .args(["lang", "--file", "scripts/setup"])
+        .assert()
+        .code(2)
+        .stderr(contains("scripts/setup"))
+        .stderr(contains("Aristo supports: Rust, C, TypeScript/JavaScript."));
+}
+
+#[test]
+fn file_help_lists_supported_languages_and_extensions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = aristo_in(tmp.path())
+        .args(["lang", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("Rust (.rs)"))
+        .stdout(contains("C (.c, .h)"))
+        .stdout(contains("TypeScript/JavaScript"));
+    let text = String::from_utf8_lossy(&help.get_output().stdout);
+    for ext in [".ts", ".mts", ".cts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] {
+        assert!(text.contains(ext), "missing {ext} in {text}");
+    }
+}
+
+#[test]
+fn typescript_cheat_sheet_examples_work_together_as_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = aristo_in(tmp.path())
+        .args(["lang", "--file", "example.ts"])
+        .assert()
+        .success();
+    let sheet = std::str::from_utf8(&help.get_output().stdout).unwrap();
+    // The indented examples before the target table are copyable code.
+    let (examples, _) = sheet.split_once("## Targets").unwrap();
+    let source = examples
+        .lines()
+        .filter(|line| line.starts_with("  ") || line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    std::fs::write(tmp.path().join("aristo.toml"), "").unwrap();
+    std::fs::write(tmp.path().join("example.ts"), source).unwrap();
+    aristo_in(tmp.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("4 annotations  (3 intent / 1 assume)"));
 }
 
 #[test]

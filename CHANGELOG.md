@@ -38,9 +38,70 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: new audit workflows fetch the full history needed to check for deleted proofs.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- core: TypeScript and JSX can use the same tree-sitter runtime as C.
+- core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
+- core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
+- core: mixed-extension fixtures distinguish statement claims from directive lookalikes in text.
+- core: a hand-written reference records claim order, arguments and body text instead of parser offsets.
+- core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
+- cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
+- cli: malformed, detached and unclosed directives must identify their source line.
+- cli: the audit scenarios distinguish claim whitespace from a changed function body.
+- cli: a TypeScript claim must survive the queue, submission and offline audit.
+- cli: the inventory scenario pins both item selectors and directive line lookups.
+- cli: the project cheat sheet includes parent linkage, verification levels and notes.
+- cli: the same syntax guide must work for TSX and JavaScript inside a Rust project.
+- cli: the init scenario expects build excludes and no Rust setup advice.
+- cli: the package fixture separates authored code from dependencies and nested build output.
+- core: TypeScript accepts the same leading site selector as C, even when the claim spans comment lines.
+- core: only line comments in code start claims. A blank line before the target detaches a claim, even after a decorator.
+- core: a function target keeps its outer declaration separate from the block covered by a proof.
+- core: function claims record the directive line and hash the block without trailing comments.
+- core: type aliases cover their value, classes and modules their block.
+- core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
+- core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
+- core: a statement inherits its enclosing function site, including across control flow. Top-level statements use `stmt`.
+- core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
+- core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
+- core: valid targets survive unrelated parse errors. Retrying a decorated declaration must preserve its exact proof boundary.
+- core: all 64 reference claims and seven rejection fixtures now run in the regular suite.
+- core: the compatibility parser for modern TypeScript does not raise the minimum Rust version.
+- core: excessive nesting is rejected before the recursive parser runs, even when syntax recovery flattens the tree.
+- core: the second parser ties selectors and adjacent claims to the same byte range, without crossing blank lines.
+- core: a retry cannot erase the triggering claim or combine comments and target ranges from different parses.
+- core: the fallback records exact import types, variance annotations and overload bodies from the original file.
+- core: the fallback preserves bound arrows, object methods and computed brackets without inventing targets in multi-variable statements.
+- core: class expressions, accessors and enum members retain their owner and exclude delimiter semicolons on retry.
+- core: only a rejected target can trigger a second parse. Modern syntax no longer hides claims in otherwise valid files.
+- core: the corpus and unit tests now compare exact covered bytes, claim metadata and rejection lines across parsers.
+- core: stamping and freshness checks now visit the same eight TypeScript and JavaScript extensions, including declaration files.
+- cli: the regular suite checks TSX body hashes and links between Rust, C and TypeScript.
+- cli: all three malformed or detached directive cases run on every CLI test pass.
+- cli: regular scenarios check the TypeScript proof lifecycle from submission through whitespace edits and code drift.
+- cli: the TypeScript whitespace scenario runs in a sandbox, so a shallow CI checkout no longer adds a Git history warning to its audit output.
+- cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
+- cli: the regular transcript checks every TypeScript item selector against the indexed directive line.
+- core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
+- core: coverage counts named functions, methods and bound arrows, not overload signatures or callback expressions.
+- core: coverage tests distinguish asserted function values from calls and skip declarations, tests and generated files.
+- cli: TypeScript regression tests cover files added after a stamp and project exclusions on all four score surfaces.
+- cli: `aristo lang` detects TypeScript and JavaScript and lists them as supported, not planned. Unsupported-file errors name the requested path.
+- cli: project and per-file guides now run as byte-for-byte CLI scenarios.
+- cli: `lang --help` lists the supported extensions and the TypeScript examples can be copied into one source file.
+- cli: `aristo init` excludes dist, build, out, .next and coverage trees when creating a TypeScript project configuration.
+- cli: CI checks generated configuration and verifies that vendored and built copies do not duplicate authored claims.
+- docs: the TypeScript front-end decision explains attachment, selectors, hash boundaries and the choice of a validated fallback.
+- docs: the TypeScript decision record covers the language front-end only; the Pi agent target is a separate proposal.
+- docs: CLAUDE.md section 12 records the maintainer sign-off for listing TypeScript and JavaScript as supported in the unsupported-language scenario.
 - cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
 - docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
 - cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
+- cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
+- core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
+- core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
+- core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
+- cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
+- cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 
 ## [0.8.4] — 2026-10-19
 

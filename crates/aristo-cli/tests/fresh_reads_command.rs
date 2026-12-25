@@ -214,6 +214,32 @@ fn text_edit_invalidates_proof_and_reaches_lint_and_doc() {
 }
 
 #[test]
+fn new_typescript_source_and_changed_excludes_are_visible() {
+    let dir = init();
+    let root = dir.path();
+    output(root, &["stamp", "--skip-canon"]);
+    fs::write(
+        root.join("answer.ts"),
+        r#"// @aristo intent("The answer is forty-two.", id = "answer")
+export const answer = () => 42;
+"#,
+    )
+    .unwrap();
+    let rows = list(root);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["id"], "answer");
+    output(root, &["stamp", "--skip-canon"]);
+    fs::write(
+        root.join("aristo.toml"),
+        "[index]\nexclude = ['answer.ts']\n",
+    )
+    .unwrap();
+    let rows = list(root);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["id"], "clamp_zero");
+}
+
+#[test]
 fn removing_a_canon_match_clears_a_cached_binding() {
     let dir = init();
     let root = dir.path();

@@ -1,5 +1,5 @@
-//! Filesystem walker — find every source file (`.rs`, and `.c`/`.h` for the
-//! C front-end) under a project root and extract annotations from each.
+//! Filesystem walker — extract annotations from Rust, C and TypeScript /
+//! JavaScript source files under a project root.
 //!
 //! Built-in ignore set excludes the directories that are never source: build
 //! output (`target/`), version control (`.git/`), Aristo state
@@ -20,6 +20,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use crate::config::IndexConfig;
 use crate::walk::extract::{extract_from_source, ExtractError, ExtractedAnnotation};
 use crate::walk::extract_c::extract_from_c_source;
+use crate::walk::extract_ts::{extract_from_ts_source, TsDialect};
 
 /// One annotation discovered during a filesystem walk. Wraps
 /// [`ExtractedAnnotation`] with the file path (relative to the walk root)
@@ -131,39 +132,71 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modul
 /// extension. Each dispatches to its own front-end but produces the same
 /// [`ExtractedAnnotation`] records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SourceLang {
+pub(super) enum SourceLang {
     Rust,
     C,
+    TypeScript(TsDialect),
 }
 
 impl SourceLang {
+    /// Read `path` as source text; `None` when the file can hold no
+    /// annotation. Only TypeScript and JavaScript skip that way: `.ts` is
+    /// also a video container and a script need not be UTF-8, so a file
+    /// that is not text fails the walk only if it could spell a directive.
+    fn read(self, path: &Path) -> std::io::Result<Option<String>> {
+        let SourceLang::TypeScript(_) = self else {
+            return std::fs::read_to_string(path).map(Some);
+        };
+        match String::from_utf8(std::fs::read(path)?) {
+            Ok(source) => Ok(Some(source)),
+            Err(e) if may_spell_ts_directive(e.as_bytes()) => {
+                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     fn extract(self, source: &str) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
         match self {
             SourceLang::Rust => extract_from_source(source),
             SourceLang::C => extract_from_c_source(source),
+            SourceLang::TypeScript(dialect) => extract_from_ts_source(source, dialect),
         }
     }
 }
 
+/// Whether bytes that are not UTF-8 could still spell a directive: they
+/// contain the marker, either as it is or in the UTF-16 their byte-order
+/// mark announces, the one other encoding TypeScript reads.
+fn may_spell_ts_directive(bytes: &[u8]) -> bool {
+    let marker = super::extract_ts::DIRECTIVE_MARKER;
+    let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+    let utf16_marker =
+        |unit: fn(u16) -> [u8; 2]| -> Vec<u8> { marker.encode_utf16().flat_map(unit).collect() };
+    contains(marker.as_bytes())
+        || match bytes {
+            [0xFF, 0xFE, ..] => contains(&utf16_marker(u16::to_le_bytes)),
+            [0xFE, 0xFF, ..] => contains(&utf16_marker(u16::to_be_bytes)),
+            _ => false,
+        }
+}
+
 #[aristo::intent(
-    "Both the annotation walk and the freshness preflight route their \
-     extension check through this one function, so they can never disagree \
-     on which files count as source. Filtering `.c`/`.h` in here but not in \
-     the freshness walk would silently stop drift detection for C files — \
-     they would be indexed once but never re-checked for staleness. `.h` is \
-     treated as C.",
+    "The annotation walk and freshness preflight recognize exactly the same \
+     source extensions. Headers are C; all TypeScript and JavaScript dialects \
+     participate in drift detection even before their first annotation.",
     verify = "test",
     id = "source_language_extension_set_is_single_authority"
 )]
-fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
-    match ext {
-        Some("rs") => Some(SourceLang::Rust),
-        Some("c") | Some("h") => Some(SourceLang::C),
-        _ => None,
+pub(super) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
+    match ext? {
+        "rs" => Some(SourceLang::Rust),
+        "c" | "h" => Some(SourceLang::C),
+        ext => TsDialect::for_extension(ext).map(SourceLang::TypeScript),
     }
 }
 
-/// Walk `root` recursively, parse every `.rs` file, and collect the
+/// Walk `root` recursively, parse every source file, and collect the
 /// annotations they contain.
 ///
 /// Errors during file IO or parse abort the walk and surface the offending
@@ -223,10 +256,13 @@ pub fn walk_directory_with(
         if opts.excludes_path(rel_for_glob) {
             continue;
         }
-        let source = std::fs::read_to_string(abs_path).map_err(|source| FsWalkError::Io {
+        let Some(source) = lang.read(abs_path).map_err(|source| FsWalkError::Io {
             path: abs_path.to_path_buf(),
             source,
-        })?;
+        })?
+        else {
+            continue;
+        };
         let annotations = lang.extract(&source).map_err(|source| FsWalkError::Parse {
             path: abs_path.to_path_buf(),
             source,
@@ -255,7 +291,7 @@ pub fn walk_directory_with(
     Ok(out)
 }
 
-/// Lightweight walk: collect every `.rs` file path under `root` honoring
+/// Lightweight walk: collect every source file path under `root` honoring
 /// the same skip set as [`walk_directory`], but WITHOUT reading or
 /// parsing the files. Used by the J5 freshness preflight, where only
 /// filesystem metadata (mtime) matters and parsing every file would be
@@ -351,6 +387,123 @@ mod tests {
         assert_eq!(found[1].file, PathBuf::from("src/b.rs"));
         assert_eq!(found[0].annotation.text, "from a");
         assert_eq!(found[1].annotation.text, "from b");
+    }
+
+    #[test]
+    fn ts_annotation_and_freshness_walks_agree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = "// @aristo intent(\"from ts\")\nexport const f = () => 1;";
+        let mut expected = Vec::new();
+        for ext in ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"] {
+            let file = format!("src/a.{ext}");
+            write(root, &file, source);
+            expected.push(PathBuf::from(file));
+        }
+        write(
+            root,
+            "src/types.d.ts",
+            "// @aristo assume(\"external\")\ndeclare function f(): void;",
+        );
+        expected.push(PathBuf::from("src/types.d.ts"));
+        for file in ["node_modules/a.js", "dist/a.js", "src/b.TS", "src/c.ts.map"] {
+            write(root, file, source);
+        }
+        let opts = WalkOptions::from_patterns(&["**/dist/**"]).unwrap();
+        let fresh = walk_for_freshness_with(root, &opts).unwrap();
+        assert_eq!(
+            fresh,
+            expected.iter().map(|p| root.join(p)).collect::<Vec<_>>()
+        );
+        let found = walk_directory_with(root, &opts).unwrap();
+        assert_eq!(
+            found.into_iter().map(|a| a.file).collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    /// `text` as UTF-16 behind a byte-order mark, in the byte order of `unit`.
+    fn utf16_with_bom(text: &str, unit: fn(u16) -> [u8; 2]) -> Vec<u8> {
+        std::iter::once(0xFEFF)
+            .chain(text.encode_utf16())
+            .flat_map(unit)
+            .collect()
+    }
+
+    #[test]
+    fn ts_file_that_is_not_text_is_skipped_unless_it_could_hold_a_directive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write_bytes = |rel: &str, bytes: &[u8]| {
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        // `.ts` is also a video container: an MPEG transport stream.
+        write_bytes(
+            "assets/clip.ts",
+            &[0x47, 0x40, 0x11, 0x10, 0xFF, 0xFE, 0x00],
+        );
+        // A script in Latin-1 with no directive.
+        write_bytes("vendor/legacy.js", b"// caf\xE9\nfunction f() {}\n");
+        // Scripts in UTF-16 with no directive, in both byte orders.
+        write_bytes(
+            "vendor/wide-le.js",
+            &utf16_with_bom("function f() {}\n", u16::to_le_bytes),
+        );
+        write_bytes(
+            "vendor/wide-be.ts",
+            &utf16_with_bom("export const g = 1;\n", u16::to_be_bytes),
+        );
+        write(
+            tmp.path(),
+            "src/a.ts",
+            "// @aristo intent(\"from ts\")\nexport const f = () => 1;",
+        );
+        let found = walk_directory(tmp.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].file, Path::new("src/a.ts"));
+
+        // A directive is never dropped with its file: the marker in bytes
+        // that are not UTF-8, or in the UTF-16 that spells it differently,
+        // fails the walk.
+        let directive = "// @aristo intent(\"x\")\n";
+        let utf16_le = utf16_with_bom(directive, u16::to_le_bytes);
+        let utf16_be = utf16_with_bom(directive, u16::to_be_bytes);
+        for (rel, bytes) in [
+            (
+                "src/latin1.js",
+                &b"// @aristo intent(\"caf\xE9\")\nfunction f() {}\n"[..],
+            ),
+            ("src/utf16-le.ts", &utf16_le[..]),
+            ("src/utf16-be.js", &utf16_be[..]),
+        ] {
+            write_bytes(rel, bytes);
+            assert!(
+                matches!(
+                    walk_directory(tmp.path()),
+                    Err(FsWalkError::Io { path, source })
+                        if path == tmp.path().join(rel)
+                            && source.kind() == std::io::ErrorKind::InvalidData
+                ),
+                "{rel} must fail the walk"
+            );
+            std::fs::remove_file(tmp.path().join(rel)).unwrap();
+        }
+    }
+
+    #[test]
+    fn ts_directive_errors_name_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            tmp.path(),
+            "src/bad.tsx",
+            "// @aristo intent(\nconst broken = 1;",
+        );
+        assert!(matches!(
+            walk_directory(tmp.path()),
+            Err(FsWalkError::Parse { path, source: ExtractError::TsParse(_) })
+                if path == tmp.path().join("src/bad.tsx")
+        ));
     }
 
     #[test]
