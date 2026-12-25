@@ -206,12 +206,16 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
             match fs::rename(&src, &dst) {
                 Ok(()) => {
                     let content = fs::read_to_string(&dst)?;
-                    let id = parse_id_from_filename(fname.to_string_lossy().as_ref())?;
-                    return Ok(Some(ClaimedTask {
-                        id,
-                        path: dst,
-                        content,
-                    }));
+                    let fname = fname.to_string_lossy();
+                    let (id, path) = match id_queued_under_old_name(&content, &fname) {
+                        Some(id) => {
+                            let path = qdir.claimed_path(&id);
+                            fs::rename(&dst, &path)?;
+                            (id, path)
+                        }
+                        None => (parse_id_from_filename(&fname)?, dst),
+                    };
+                    return Ok(Some(ClaimedTask { id, path, content }));
                 }
                 Err(e) if e.kind() == ErrorKind::NotFound => continue, // lost the race; try next
                 Err(e) => return Err(e.into()),
@@ -363,6 +367,26 @@ fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
     AnnotationId::parse(&id_str).map_err(|e| invalid(e.to_string()))
 }
 
+#[aristo::intent(
+    "A task file named by an earlier release, the id with `:` written as \
+     `__`, is claimed for the id its body names, and the claim is filed \
+     under that id's current name, so submitting it clears the claim. By \
+     name alone, a `kanon:zero` task queued before an update pops as the \
+     local id `kanon__zero`: critique drops it as removed from source, and \
+     verify never clears its claim.",
+    verify = "test",
+    id = "queue_claims_tasks_queued_under_old_names"
+)]
+fn id_queued_under_old_name(content: &str, fname: &str) -> Option<AnnotationId> {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        id: String,
+    }
+    let id = AnnotationId::parse(&toml::from_str::<Head>(content).ok()?.id).ok()?;
+    let old_name = format!("{}.toml", id.as_str().replace(':', "__"));
+    (old_name == fname && QueueDir::task_filename(&id) != fname).then_some(id)
+}
+
 fn is_windows_device_name(stem: &str) -> bool {
     let b = stem.as_bytes();
     matches!(stem, "con" | "prn" | "aux" | "nul")
@@ -460,6 +484,31 @@ mod tests {
         assert_eq!(task.id, kanon);
         submit_done(&qdir, &local).unwrap();
         assert!(qdir.claimed_path(&kanon).is_file());
+    }
+
+    #[test]
+    fn task_queued_under_an_old_name_is_claimed_for_the_id_in_its_body() {
+        let (_tmp, qdir) = fresh_qdir();
+        let (kanon, local, mixed) = (id("kanon:zero"), id("kanon__zero"), id("aret_AbCd"));
+        // Earlier releases named the file after the id with `:` written as `__`.
+        let old_name = qdir.pending_dir().join("kanon__zero.toml");
+        fs::write(&old_name, "id = \"kanon:zero\"\n").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.id, kanon);
+        assert_eq!(task.path, qdir.claimed_path(&kanon));
+        submit_done(&qdir, &kanon).unwrap();
+        assert_eq!(queue_status(&qdir).unwrap().claimed, 0);
+
+        // The same name holding the local id's own task still belongs to that id.
+        fs::write(&old_name, "id = \"kanon__zero\"\n").unwrap();
+        assert_eq!(pop_next(&qdir).unwrap().unwrap().id, local);
+
+        // So does a name the current scheme would escape.
+        let old_name = qdir.pending_dir().join("aret_AbCd.toml");
+        fs::write(&old_name, "id = \"aret_AbCd\"\n").unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!(task.path, qdir.claimed_path(&mixed));
+        assert_eq!(task.id, mixed);
     }
 
     #[test]
