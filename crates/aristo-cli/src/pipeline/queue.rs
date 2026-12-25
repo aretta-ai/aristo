@@ -175,7 +175,7 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
                 Err(_) => continue,
             };
             let src = entry.path();
-            if !src.is_file() {
+            if !src.is_file() || !is_task_file(&entry.file_name()) {
                 continue;
             }
             saw_any = true;
@@ -280,7 +280,7 @@ pub(crate) fn reap_stale_claims(
     for entry in fs::read_dir(&claimed)? {
         let entry = entry?;
         let path = entry.path();
-        if !path.is_file() {
+        if !path.is_file() || !is_task_file(&entry.file_name()) {
             continue;
         }
         let mtime = entry.metadata()?.modified()?;
@@ -305,6 +305,19 @@ pub(crate) fn queue_status(qdir: &QueueDir) -> CliResult<QueueStatus> {
     })
 }
 
+#[aristo::intent(
+    "Only `<name>.toml` files whose name doesn't start with `.` are tasks. \
+     Atomic-write staging files and other stray files in a queue directory \
+     are never claimed, reaped or counted, so a pop cannot move a writer's \
+     staging file.",
+    verify = "test",
+    id = "queue_ignores_non_task_files"
+)]
+fn is_task_file(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.ends_with(".toml") && !name.starts_with('.')
+}
+
 fn count_files(dir: &PathBuf) -> CliResult<usize> {
     if !dir.is_dir() {
         return Ok(0);
@@ -312,7 +325,7 @@ fn count_files(dir: &PathBuf) -> CliResult<usize> {
     let mut n = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.path().is_file() {
+        if entry.path().is_file() && is_task_file(&entry.file_name()) {
             n += 1;
         }
     }
@@ -468,5 +481,25 @@ mod tests {
         assert_eq!(reaped[0].as_str(), "foo");
         assert!(qdir.pending_path(&id("foo")).is_file());
         assert!(!qdir.claimed_path(&id("foo")).is_file());
+    }
+
+    #[test]
+    fn pop_reap_and_status_ignore_staging_files() {
+        let (_tmp, qdir) = fresh_qdir();
+        enqueue(&qdir, &id("foo"), "x").unwrap();
+        let staging = qdir.pending_dir().join(".aristo-1-0.toml.tmp");
+        fs::write(&staging, "").unwrap();
+        fs::write(qdir.claimed_dir().join(".aristo-2-0.toml.tmp"), "").unwrap();
+        assert_eq!(
+            queue_status(&qdir).unwrap(),
+            QueueStatus {
+                pending: 1,
+                claimed: 0
+            }
+        );
+        assert_eq!(pop_next(&qdir).unwrap().unwrap().id, id("foo"));
+        assert!(pop_next(&qdir).unwrap().is_none());
+        assert!(staging.is_file());
+        assert!(reap_stale_claims(&qdir, Duration::ZERO).unwrap() == vec![id("foo")]);
     }
 }
