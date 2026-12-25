@@ -1,17 +1,17 @@
 # ADR: TypeScript / JavaScript front-end
 
 **Status:** Implemented (Alpha), contract v1.1. See the [slice plan](../ROADMAP.md#typescript--javascript-front-end).
-**Driver:** Run the author → verify → change → audit loop on a snapshot of Shipyard, including TSX and plain JavaScript, without changing how the application builds.
+**Driver:** Run the author → verify → change → audit loop on a snapshot of an internal TypeScript app, including TSX and plain JavaScript, without changing how the application builds.
 
 ## Context
 
-A claim on a component, an async handler or a store method should go stale when its implementation changes. Before this change, Aristo could track the Rust half of a feature but not the TypeScript driving it. Shipyard gives us real source, generated output and test files against which to check attachment, false positives, drift and the cost of a walk.
+A claim on a component, an async handler or a store method should go stale when its implementation changes. Before this change, Aristo could track the Rust half of a feature but not the TypeScript driving it. That app gives us real source, generated output and test files against which to check attachment, false positives, drift and the cost of a walk.
 
 Three precedents matter:
 
 - C already uses tree-sitter to attach `// @aristo` comments to source (`crates/aristo-core/src/walk/extract_c.rs`). The rest of the pipeline sees the same annotations as it gets from Rust macros.
 - Harsh Deshpande's [Rust/C compatibility corpus (#107)](https://github.com/aretta-ai/aristo/pull/107) and [language registry (#124)](https://github.com/aretta-ai/aristo/pull/124) are a separate stack, not a dependency of this change. Keep one TS/JS provider with an extension-to-dialect mapping. When the registry lands, that's one row, not eight providers or a second registry.
-- `aretta-code/packages/server/src/specgraph/anchor.ts` uses `web-tree-sitter` to anchor ranges in `.ts` and `.rs`. It canonicalizes syntax and hashes signatures separately. Reuse the idea of selecting a syntax node, **not** those hash semantics: Aristo already has a proof format and a drift rule.
+- An internal tool uses `web-tree-sitter` to anchor ranges in `.ts` and `.rs`. It canonicalizes syntax and hashes signatures separately. Reuse the idea of selecting a syntax node, **not** those hash semantics: Aristo already has a proof format and a drift rule.
 
 The [archived roadmap (K3)](https://github.com/aretta-ai/aristo/blob/3ed1c903498717e412534172f5fd509c04f65260/docs/ROADMAP.md#L163) envisaged a sibling `aristo-typescript` SDK. The [README](../../README.md) says other SDKs shell out to this CLI. A language front-end and an SDK are different decisions: implement the former here and leave any future wrapper a single CLI to call.
 
