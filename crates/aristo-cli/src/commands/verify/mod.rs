@@ -13,8 +13,10 @@
 //! `--require-evidence` also gates unverified neural claims and missing history.
 
 use aristo_core::config::ConfigFile;
-use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Status, VerifyLevel, VerifyMethod};
-use aristo_core::proof::ProofFile;
+use aristo_core::index::{
+    AnnotationId, IndexEntry, IndexFile, IntentEntry, Status, VerifyLevel, VerifyMethod,
+};
+use aristo_core::proof::{ProofFile, VerdictBody};
 
 use crate::commands::index::workspace_or_error;
 use crate::commands::show::load_index;
@@ -271,6 +273,28 @@ fn preflight_methods(
 
 type ProofOwners<'a> = std::collections::BTreeMap<std::path::PathBuf, &'a AnnotationId>;
 
+fn proof_on_disk(ws: &Workspace, id: &AnnotationId) -> Option<ProofFile> {
+    std::fs::read_to_string(pending::proof_path_for(ws, id))
+        .ok()
+        .and_then(|raw| ProofFile::parse(&raw).ok())
+}
+
+/// Whether the proof on disk is a counterexample for the claim and code as
+/// they are now, produced by a method the claim no longer requests.
+fn stands_as_counterexample(
+    ws: &Workspace,
+    id: &AnnotationId,
+    entry: &IntentEntry,
+    method: VerifyMethod,
+) -> bool {
+    proof_on_disk(ws, id).is_some_and(|pf| {
+        pf.verdict.method != method
+            && pf.verdict.produced_at_text_hash == entry.text_hash
+            && pf.verdict.produced_at_body_hash == entry.body_hash
+            && matches!(pf.body(), Ok(VerdictBody::Counterexample(_)))
+    })
+}
+
 #[aristo::intent(
     "Strict audit fails on stale, refuted or orphan proofs and tracked \
      proof loss on live claims, not on never-verified claims. Requiring \
@@ -298,6 +322,11 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
             continue; // documentation only
         };
         match e.status {
+            // A counterexample about the current claim and code stands even
+            // when the claim now asks for another method.
+            Status::Stale if stands_as_counterexample(ws, id, e, method) => {
+                refuted.push(id.as_str().to_string());
+            }
             Status::Stale => stale.push((id, e, method)),
             Status::Counterexample => refuted.push(id.as_str().to_string()),
             s if s.is_terminal_clean() => fresh += 1,
@@ -364,12 +393,13 @@ fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<
         );
     }
     for (id, entry, method) in &stale {
-        let proof = std::fs::read_to_string(pending::proof_path_for(ws, id))
-            .ok()
-            .and_then(|raw| ProofFile::parse(&raw).ok());
-        let reason = match proof {
+        let reason = match proof_on_disk(ws, id) {
             // Re-verifying cannot help: the claim asks for another method.
-            Some(pf) if pf.verdict.method != *method => {
+            // Only a verified proof retires, so only that one is removable.
+            Some(pf)
+                if pf.verdict.method != *method
+                    && matches!(pf.body(), Ok(VerdictBody::Verified(_))) =>
+            {
                 eprintln!(
                     "  • stale: {id} — claim no longer requests {} verification; remove the obsolete proof",
                     method_name(pf.verdict.method)

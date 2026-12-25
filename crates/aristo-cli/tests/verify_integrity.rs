@@ -284,6 +284,26 @@ fn a_current_counterexample_is_refuted_not_stale() {
 }
 
 #[test]
+fn a_counterexample_for_another_method_is_refuted_and_never_called_obsolete() {
+    let p = refuted_project();
+    p.source(
+        &SOURCE
+            .replace("return 0", "return 1")
+            .replace("\"neural\"", "\"test\""),
+    );
+    let result = p
+        .run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stdout(contains("stale: 0, refuted: 1"))
+        .stderr(contains("refuted: zero — counterexample on record"))
+        .stderr(contains(
+            "1 freshness problem(s): 1 refuted. Fix the code or the claim.",
+        ));
+    // Removing it would be reported as a deleted proof, so never advise that.
+    assert!(!String::from_utf8_lossy(&result.get_output().stderr).contains("obsolete proof"));
+}
+
+#[test]
 fn statusline_keeps_refutations_distinct_in_the_cached_snapshot() {
     let p = refuted_project();
     p.run(&["verify", "--apply-verdicts"]).success();
