@@ -58,6 +58,16 @@ pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError>
 
 /// Same as [`count_fns_per_module`] but honors `opts` (the same exclude
 /// globs `aristo stamp` applies).
+pub fn count_fns_per_module_with(
+    root: &Path,
+    opts: &WalkOptions,
+) -> Result<FnCountByModule, FsWalkError> {
+    count_fns_per_module_scoped(root, opts, true)
+}
+
+/// Same as [`count_fns_per_module_with`], but TypeScript and JavaScript
+/// files are opened only when `include_ts` is set. A caller that leaves
+/// them out of its score passes `false` and does not pay for parsing them.
 #[aristo::intent(
     "Only Rust files reach the Rust parser. TypeScript and JavaScript \
      count implementations, never signatures or test files; parse errors \
@@ -66,9 +76,10 @@ pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError>
     verify = "test",
     id = "count_fns_processes_rust_files_only"
 )]
-pub fn count_fns_per_module_with(
+pub(crate) fn count_fns_per_module_scoped(
     root: &Path,
     opts: &WalkOptions,
+    include_ts: bool,
 ) -> Result<FnCountByModule, FsWalkError> {
     let mut out = FnCountByModule::new();
     let mut parser = tree_sitter::Parser::new();
@@ -86,8 +97,13 @@ pub fn count_fns_per_module_with(
                     source,
                 })?
             }
-            Some(SourceLang::TypeScript(dialect)) if !skip_ts_file(rel) => {
+            Some(SourceLang::TypeScript(dialect)) if include_ts && !skip_ts_file(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
+                // Not text, so not a script: `.ts` is also a video container,
+                // and recovering a parse from binary data takes minutes.
+                if std::str::from_utf8(&source).is_err() {
+                    continue;
+                }
                 count_ts_fns(&mut parser, dialect, &source)
             }
             _ => continue,
@@ -544,6 +560,19 @@ mod tests {
         );
         let counts = count_fns_per_module(tmp.path()).unwrap();
         assert_eq!(counts.get(Path::new("wrapped.ts")), Some(&2));
+    }
+
+    #[test]
+    fn ts_counter_skips_files_that_are_not_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "app.ts", "function a() {}");
+        // `.ts` is also a video container: an MPEG transport stream.
+        fs::write(tmp.path().join("clip.ts"), [0x47, 0x40, 0x00, 0x10, 0xFF]).unwrap();
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(
+            counts.into_keys().collect::<Vec<_>>(),
+            [Path::new("app.ts")]
+        );
     }
 
     #[test]

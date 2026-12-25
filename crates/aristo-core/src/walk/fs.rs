@@ -137,6 +137,23 @@ pub(super) enum SourceLang {
 }
 
 impl SourceLang {
+    /// Read `path` as source text; `None` when the file can hold no
+    /// annotation. Only TypeScript and JavaScript skip that way: `.ts` is
+    /// also a video container and a script need not be UTF-8, so a file
+    /// that is not text fails the walk only if it could spell a directive.
+    fn read(self, path: &Path) -> std::io::Result<Option<String>> {
+        let SourceLang::TypeScript(_) = self else {
+            return std::fs::read_to_string(path).map(Some);
+        };
+        match String::from_utf8(std::fs::read(path)?) {
+            Ok(source) => Ok(Some(source)),
+            Err(e) if may_spell_ts_directive(e.as_bytes()) => {
+                Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
     fn extract(self, source: &str) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
         match self {
             SourceLang::Rust => extract_from_source(source),
@@ -144,6 +161,16 @@ impl SourceLang {
             SourceLang::TypeScript(dialect) => extract_from_ts_source(source, dialect),
         }
     }
+}
+
+/// Whether bytes that are not UTF-8 could still spell a directive: they
+/// contain the marker, or they start with a UTF-16 byte-order mark, the one
+/// other encoding TypeScript reads, in which the marker's bytes differ.
+fn may_spell_ts_directive(bytes: &[u8]) -> bool {
+    let marker = super::extract_ts::DIRECTIVE_MARKER.as_bytes();
+    bytes.starts_with(&[0xFF, 0xFE])
+        || bytes.starts_with(&[0xFE, 0xFF])
+        || bytes.windows(marker.len()).any(|window| window == marker)
 }
 
 #[aristo::intent(
@@ -221,10 +248,13 @@ pub fn walk_directory_with(
         if opts.excludes_path(rel_for_glob) {
             continue;
         }
-        let source = std::fs::read_to_string(abs_path).map_err(|source| FsWalkError::Io {
+        let Some(source) = lang.read(abs_path).map_err(|source| FsWalkError::Io {
             path: abs_path.to_path_buf(),
             source,
-        })?;
+        })?
+        else {
+            continue;
+        };
         let annotations = lang.extract(&source).map_err(|source| FsWalkError::Parse {
             path: abs_path.to_path_buf(),
             source,
@@ -382,6 +412,61 @@ mod tests {
             found.into_iter().map(|a| a.file).collect::<Vec<_>>(),
             expected
         );
+    }
+
+    #[test]
+    fn ts_file_that_is_not_text_is_skipped_unless_it_could_hold_a_directive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write_bytes = |rel: &str, bytes: &[u8]| {
+            let path = tmp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        // `.ts` is also a video container: an MPEG transport stream.
+        write_bytes(
+            "assets/clip.ts",
+            &[0x47, 0x40, 0x11, 0x10, 0xFF, 0xFE, 0x00],
+        );
+        // A script in Latin-1 with no directive.
+        write_bytes("vendor/legacy.js", b"// caf\xE9\nfunction f() {}\n");
+        write(
+            tmp.path(),
+            "src/a.ts",
+            "// @aristo intent(\"from ts\")\nexport const f = () => 1;",
+        );
+        let found = walk_directory(tmp.path()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].file, Path::new("src/a.ts"));
+
+        // A directive is never dropped with its file: the marker in bytes
+        // that are not UTF-8, or UTF-16 that would hide it, fails the walk.
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "// @aristo intent(\"x\")\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        for (rel, bytes) in [
+            (
+                "src/latin1.js",
+                &b"// @aristo intent(\"caf\xE9\")\nfunction f() {}\n"[..],
+            ),
+            ("src/utf16.ts", &utf16[..]),
+        ] {
+            write_bytes(rel, bytes);
+            assert!(
+                matches!(
+                    walk_directory(tmp.path()),
+                    Err(FsWalkError::Io { path, source })
+                        if path == tmp.path().join(rel)
+                            && source.kind() == std::io::ErrorKind::InvalidData
+                ),
+                "{rel} must fail the walk"
+            );
+            std::fs::remove_file(tmp.path().join(rel)).unwrap();
+        }
     }
 
     #[test]
