@@ -76,10 +76,35 @@ pub fn extract_from_ts_source(
     }
     let (mut parser, tree) = parse_source(source, dialect)?;
     let root = tree.root_node();
-    primary(root, source, &mut parser, |failed, line| {
+    let found = primary(root, source, &mut parser, |failed, line| {
         oxc_fallback::extract(root, failed, source, dialect, line)
-    })
-    .map(|found| found.rows)
+    })?;
+    unhidden(root, source, dialect, found).map(|found| found.rows)
+}
+
+#[aristo::intent(
+    "A syntax error never removes a claim without an error. When the \
+     recovered tree has no comment on a line that spells a directive, only \
+     a clean parse of the whole file may say that the line is not one.",
+    verify = "test",
+    id = "ts_syntax_errors_never_hide_a_directive"
+)]
+fn unhidden(
+    root: Node,
+    source: &str,
+    dialect: TsDialect,
+    found: Annotations,
+) -> Result<Annotations, ExtractError> {
+    if !root.has_error() {
+        return Ok(found);
+    }
+    // Rows are in directive order, so their lines only grow.
+    let seen = |line| found.rows.binary_search_by_key(&line, |a| a.line).is_ok();
+    match directive::spelled(source).find(|line| !seen(*line)) {
+        None => Ok(found),
+        Some(line) => oxc_fallback::resolve(root, source, dialect)
+            .unwrap_or_else(|| Err(error(line, "@aristo directive hidden by a syntax error"))),
+    }
 }
 
 fn parse_source(

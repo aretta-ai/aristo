@@ -5,7 +5,7 @@
 use proc_macro2::{TokenStream, TokenTree};
 use tree_sitter::Node;
 
-use super::{error, text};
+use super::{error, text, DIRECTIVE_MARKER};
 use crate::index::AnnotationKind;
 use crate::walk::extract::{AnnotationArgs, ExtractError};
 use crate::walk::extract_c::{strip_keyword, CArgs};
@@ -27,6 +27,30 @@ fn following(node: Node) -> Option<Node> {
 fn comment<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     (node.kind() == "comment").then_some(())?;
     Some(text(node, source)?.strip_prefix("//")?.trim_start())
+}
+
+/// The annotation a comment's text opens, and the text after its keyword.
+fn opening(text: &str) -> Option<(AnnotationKind, &'static str, &str)> {
+    let rest = text.strip_prefix(DIRECTIVE_MARKER)?.trim_start();
+    [
+        (AnnotationKind::Intent, "intent"),
+        (AnnotationKind::Assume, "assume"),
+    ]
+    .into_iter()
+    .find_map(|(kind, keyword)| Some((kind, keyword, strip_keyword(rest, keyword)?)))
+}
+
+/// One-based lines where a `//` comment would open a directive, going by
+/// the text alone. Only a parse can say which of them are comments.
+pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
+    source.lines().enumerate().filter_map(|(row, line)| {
+        line.match_indices("//")
+            .any(|(at, slashes)| {
+                !line[..at].ends_with('/')
+                    && opening(line[at + slashes.len()..].trim_start()).is_some()
+            })
+            .then_some(row + 1)
+    })
 }
 
 pub(super) fn parse<'t>(
@@ -56,15 +80,7 @@ pub(super) fn parse_with<'s, N: Copy>(
     text: &str,
     next_line: impl Fn(N) -> Option<(N, &'s str)>,
 ) -> Result<Option<Directive<N>>, ExtractError> {
-    let Some(rest) = text.strip_prefix("@aristo") else {
-        return Ok(None);
-    };
-    let rest = rest.trim_start();
-    let (kind, keyword, args) = if let Some(args) = strip_keyword(rest, "intent") {
-        (AnnotationKind::Intent, "intent", args)
-    } else if let Some(args) = strip_keyword(rest, "assume") {
-        (AnnotationKind::Assume, "assume", args)
-    } else {
+    let Some((kind, keyword, args)) = opening(text) else {
         return Ok(None); // foreign directive, not an annotation
     };
     let mut args = args

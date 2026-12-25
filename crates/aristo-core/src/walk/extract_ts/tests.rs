@@ -868,3 +868,49 @@ fn continuation_line_accepts_javascript_whitespace() {
     let anns = extract("// @aristo intent(\"x\",\n\u{feff}// verify = \"test\")\nfunction f() {}");
     check(&anns[0], "fn f", Function, "{}");
 }
+
+#[test]
+fn syntax_error_cannot_hide_a_directive() {
+    // An unclosed JSX expression or attribute, a cast that opens an element,
+    // or a template that a later backtick closes turns the lines below it
+    // into text: the recovered tree has no comment there.
+    for (dialect, broken) in [
+        (
+            TsDialect::Tsx,
+            "function Label({ v }) {\n  return <span>value: {v</span>;\n}\n",
+        ),
+        (
+            TsDialect::Tsx,
+            "function Link() { return <a href=\"x>link</a>; }\n",
+        ),
+        (TsDialect::Tsx, "const cast = <any>window;\n"),
+        (TsDialect::TypeScript, "const open = `one;\n"),
+    ] {
+        let src = format!(
+            "{broken}\n// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
+        );
+        let line = broken.matches('\n').count() + 2;
+        let result = extract_from_ts_source(&src, dialect);
+        assert!(
+            matches!(&result, Err(ExtractError::TsParse(msg)) if msg.starts_with(&format!("line {line}:"))),
+            "{src}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn clean_parse_decides_what_a_syntax_error_left_out() {
+    // tree-sitter rejects the import type. Only the clean parse can say
+    // that the line inside the template is not a directive.
+    let anns = extract_from_ts_source(
+        concat!(
+            "type Loaded = import('pkg').Y<string>;\n",
+            "const text = `\n// @aristo intent(\"in a template\")\n`;\n",
+            "// @aristo intent(\"real\")\nfunction real() {}\n",
+        ),
+        TsDialect::TypeScript,
+    )
+    .unwrap();
+    assert_eq!(anns.len(), 1);
+    check(&anns[0], "fn real", Function, "{}");
+}
