@@ -41,13 +41,18 @@ fn opening(text: &str) -> Option<(AnnotationKind, &'static str, &str)> {
 }
 
 /// One-based lines where a `//` comment would open a directive, going by
-/// the text alone. Only a parse can say which of them are comments.
+/// the text alone. Only a parse can say which of them are comments, or
+/// whether a slash before the `//` closes a block comment or a regex. So a
+/// longer run of slashes counts too, unless it stands alone as `///` does.
 pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
     source.lines().enumerate().filter_map(|(row, line)| {
-        line.match_indices("//")
-            .any(|(at, slashes)| {
-                !line[..at].ends_with('/')
-                    && opening(line[at + slashes.len()..].trim_start()).is_some()
+        line.match_indices(DIRECTIVE_MARKER)
+            .any(|(at, _)| {
+                let before = line[..at].trim_end();
+                let head = before.trim_end_matches('/');
+                let glued = head.ends_with(|c: char| !c.is_whitespace());
+                let slashes = before.len() - head.len();
+                (slashes == 2 || (slashes > 2 && glued)) && opening(&line[at..]).is_some()
             })
             .then_some(row + 1)
     })
