@@ -58,7 +58,7 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/mod.rs"
-lines = "653-665"
+lines = "683-695"
 code_text_hash = "sha256:914800f5b902e69d6c5f5c89e096adf0a15d1cadb709ce98df788aafe451735e"
 reason = "Only an intent supplies e.verify, and only Bool(true) consults the configuration. The other arm returns the raw level."
 
@@ -81,7 +81,7 @@ reason = "The shared false arm invokes no skill, runs no test and writes no sign
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/mod.rs"
-lines = "148-180"
+lines = "150-182"
 code_text_hash = "sha256:8de62e98e7dfeb4432b19893e6ef1ccc6d22fa57e4a37e0d165746f208a58402"
 reason = "Filtering and clean-proof skips only continue the loop. Rerun bypasses the clean-proof check, not resolution. False only increments skipped_doc_only; only Method arms push IDs."
 

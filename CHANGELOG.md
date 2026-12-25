@@ -124,6 +124,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
 - aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- aristo: re-anchored the three self proofs whose cited lines moved when the stack was merged again, so strict audit reports 9 fresh, 0 stale and 2 refuted.
 - cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
 - core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
 - core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.

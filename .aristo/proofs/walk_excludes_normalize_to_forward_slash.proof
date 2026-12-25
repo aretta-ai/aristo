@@ -65,14 +65,14 @@ relation_to_parent = "decomposes"
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-core/src/walk/fs.rs"
-lines = "219-223"
+lines = "252-256"
 code_text_hash = "sha256:7dc49508773f16aff7fd23d380138040ae1019522611e2494fd62b5c64631050"
 reason = "The annotation walk strips the root before checking excludes_path for entries under it."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-core/src/walk/fs.rs"
-lines = "299-303"
+lines = "335-339"
 code_text_hash = "sha256:825e81b4ddf9b89dec39d74a7bd780eb7708974987e007d8cf2a7295e83fc374"
 reason = "The freshness walk uses the same root stripping and predicate."
 
@@ -106,6 +106,6 @@ reason = "Path::components skips empty pieces between separators (/ on POSIX, / 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-core/src/walk/fs.rs"
-lines = "579-589"
+lines = "684-694"
 code_text_hash = "sha256:91c50549eb56704ad8c6f21e7c67a4d577b95e773200de42ca9fe1de750ab1ee"
 reason = "The regression assertions use **/tests/ui/** with a native component-built path and tests//ui/fail/empty_text.rs, expecting both to match and the distinct tests/unit path not to match."

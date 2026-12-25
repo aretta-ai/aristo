@@ -72,7 +72,7 @@ reason = "Dispatch leaves the previous evidence active while the worker is outst
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/mod.rs"
-lines = "106-115"
+lines = "108-117"
 code_text_hash = "sha256:92f0d7fc74d6f73bc5956d0510f5e570013110be951f3a48f4cb7deb57edff51"
 reason = "Under the verify queue lock the apply branch returns directly, without running submit or dispatch."
 
