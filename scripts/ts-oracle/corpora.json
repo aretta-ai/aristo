@@ -1,45 +1,20 @@
 {
   "typescript": "5.9.3",
   "corpora": {
-    "shipyard": {
-      "access": "aretta",
-      "source": "aretta-ai/shipyard",
-      "note": "The 2026-12-20 runs used a snapshot of 52be53ad with working edits."
-    },
-    "aretta-dashboard": {
-      "access": "aretta",
-      "source": "aretta-ai/aretta-dashboard"
-    },
-    "aretta-app": {
-      "access": "aretta",
-      "source": "aretta-ai/aretta-app"
-    },
-    "opencode": {
-      "access": "aretta",
-      "source": "Aretta's private opencode checkout"
-    },
-    "aretta-code": {
-      "access": "aretta",
-      "source": "aretta-ai/aretta-code"
-    },
     "pi": {
-      "access": "public",
       "npm": "@earendil-works/pi-coding-agent",
       "version": "1.10.0",
       "path": "dist"
     },
     "zod": {
-      "access": "public",
       "git": "https://github.com/colinhacks/zod",
       "commit": "a68a1aee7b3b4c189bac19680dd6f0a1ac9e9e9f"
     },
     "type-fest": {
-      "access": "public",
       "git": "https://github.com/sindresorhus/type-fest",
       "commit": "3e079170b4a928a045d02d10af7a1c5c8c044f2c"
     },
     "class-validator": {
-      "access": "public",
       "git": "https://github.com/typestack/class-validator",
       "commit": "2e1a5c27dbd65b80e27fe96b49bd6e6641fa3603"
     }

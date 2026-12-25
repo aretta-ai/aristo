@@ -1,6 +1,6 @@
 // Fetch the oracle's corpora into target/ts-oracle/corpora (see paths.mjs).
 // Public corpora come from the pinned Git commit or npm version in corpora.json.
-// Aretta-internal corpora are copied from a local checkout: pass name=/path.
+// Your own, from corpora.local.json, are copied from a local checkout: pass name=/path.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ for (const [name, entry] of Object.entries(manifest.corpora)) {
   } else if (local.has(name)) {
     copySources(path.resolve(local.get(name)), dest);
   } else {
-    console.log(name + ": skipped (" + entry.source + "; pass " + name + "=/path/to/checkout)");
+    console.log(name + ": skipped (pass " + name + "=/path/to/checkout)");
     continue;
   }
   console.log(name + ": fetched");

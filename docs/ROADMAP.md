@@ -73,11 +73,11 @@ Landed means implemented in the Alpha checkout, not released. Scenario promotion
 | **TS1** | Landed · round 1 | Extract `// @aristo` directives, resolve targets and hash covered bytes. Golden corpus: attachment, continuation, drift, malformed input and decoys. |
 | **TS2** | Landed · rounds 1–2 | Walk all eight extensions. Gate TS/JS coverage on the first indexed annotation. Apply the same excludes to indexing, freshness and scoring. Compare unannotated mixed projects against Rust/C baselines. |
 | **TS3** | Landed · rounds 1–2 | Add TS/JS detection, syntax help, build excludes and quoted or unquoted site lookup. Cover setup through drift in the `lang_*typescript`, `init_typescript_project` and `ts_*` scenarios. |
-| **TS4** | Landed · round 1 | Build an independent TypeScript compiler oracle. Measure attachment, body hashes, false positives, crashes and walk time on real source, including a Shipyard snapshot. |
+| **TS4** | Landed · round 1 | Build an independent TypeScript compiler oracle. Measure attachment, body hashes, false positives, crashes and walk time on real source, including a snapshot of an internal app. |
 | **TS5** | Landed · round 2 | Keep tree-sitter primary and add validated Oxc fallback with a parity guard. Parser comparison: 240,442/240,442 exact across nine corpora. |
 | **TS6** | Separate proposal | Pi agent target (`aristo install-skills --agent pi`), reviewed as its own product decision. |
 | **TS6a** | Landed · round 2 | Fix stale reads and label cached statusline counts. Distinguish strict freshness from opt-in evidence requirements; test missing history and tracked proof deletion. See the [cache and CI decision](./decisions/index-as-local-cache.md#4-wiring). |
-| **TS7** | In progress · round 3 | Exercise the Shipyard snapshot: author claims, delegate neural verification, edit a body and audit in CI. Resolve blocking or misleading results before closing. |
+| **TS7** | In progress · round 3 | Exercise the internal app snapshot: author claims, delegate neural verification, edit a body and audit in CI. Resolve blocking or misleading results before closing. |
 
 ### Follow-ups
 
@@ -88,7 +88,7 @@ Landed means implemented in the Alpha checkout, not released. Scenario promotion
 
 ### Verification target
 
-Re-run the Rust/C comparison, the corpus and CLI scenarios, then the §6 workspace checks, MSRV 1.88 and Aristo's own `lint --check`, `doc --check` and `verify --audit` gates. Measure `aristo stamp` on the Shipyard snapshot with thousands of directives before closing the phase.
+Re-run the Rust/C comparison, the corpus and CLI scenarios, then the §6 workspace checks, MSRV 1.88 and Aristo's own `lint --check`, `doc --check` and `verify --audit` gates. Measure `aristo stamp` on the internal app snapshot with thousands of directives before closing the phase.
 
 ---
 

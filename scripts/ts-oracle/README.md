@@ -27,7 +27,7 @@ node fetch-corpora.mjs           # public corpora at pinned commits and versions
 
 `run.sh` prints the score directory first and exits 0 only if every directive matched, no decoy bound, nothing crashed and every drift check passed. Set `ARISTO_BIN` to test another binary; the score records its SHA-256 and the run aborts if it changes mid-run. A full run of the four public corpora takes about a minute and 500 MiB of scratch space.
 
-Corpora go to `target/ts-oracle/corpora/` and scores to `target/ts-oracle/scores/<UTC timestamp>/`. Set `ARISTO_ORACLE_DIR` to use another directory. `corpora.json` pins every corpus. Five are Aretta-internal; copy them from a local checkout with `node fetch-corpora.mjs shipyard=/path/to/shipyard`. Scores contain the instrumented sources, so keep internal ones private.
+Corpora go to `target/ts-oracle/corpora/` and scores to `target/ts-oracle/scores/<UTC timestamp>/`. Set `ARISTO_ORACLE_DIR` to use another directory. `corpora.json` pins the public corpora. To add your own, name them in `corpora.local.json`, which Git ignores (`{"corpora": {"my-app": {}}}`), and copy one from a local checkout with `node fetch-corpora.mjs my-app=/path/to/my-app`. Scores contain the instrumented sources, so keep private ones private.
 
 To inspect a run:
 
@@ -44,7 +44,7 @@ On 2026-12-20, seed 1, TypeScript 5.9.3, with the extractor in this pull request
 | type-fest | sindresorhus/type-fest `3e07917` | 50,126 | 50,126 |
 | class-validator | typestack/class-validator `2e1a5c2` | 3,615 | 3,615 |
 | pi | @earendil-works/pi-coding-agent 1.10.0 `dist/` | 65,076 | 65,076 |
-| Shipyard, opencode and three Aretta apps | internal | 104,639 | 104,639 |
+| Five internal TypeScript projects | internal | 104,639 | 104,639 |
 | **Total** | | **240,442** | **240,442** |
 
 No decoy bound, no file was rejected and every drift check passed. tree-sitter alone matched 216,446 of 240,442. The other 23,996 directives overlap syntax that tree-sitter-typescript 0.23 reports as an error, such as import types and variance annotations; those take the validated Oxc fallback described in `docs/decisions/typescript-frontend.md`.
