@@ -56,6 +56,9 @@ impl TsDialect {
     }
 }
 
+/// Every directive carries this marker. Source without it holds no annotation.
+pub(super) const DIRECTIVE_MARKER: &str = "@aristo";
+
 /// Parse one TypeScript / JavaScript source string and return every Aristo
 /// directive annotation in it, in source order.
 #[aristo::intent(
@@ -68,7 +71,7 @@ pub fn extract_from_ts_source(
     source: &str,
     dialect: TsDialect,
 ) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
-    if !source.contains("@aristo") {
+    if !source.contains(DIRECTIVE_MARKER) {
         return Ok(Vec::new());
     }
     let (mut parser, tree) = parse_source(source, dialect)?;

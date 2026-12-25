@@ -99,6 +99,11 @@ pub(crate) fn count_fns_per_module_scoped(
             }
             Some(SourceLang::TypeScript(dialect)) if include_ts && !skip_ts_file(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
+                // Not text, so not a script: `.ts` is also a video container,
+                // and recovering a parse from binary data takes minutes.
+                if std::str::from_utf8(&source).is_err() {
+                    continue;
+                }
                 count_ts_fns(&mut parser, dialect, &source)
             }
             _ => continue,
@@ -555,6 +560,19 @@ mod tests {
         );
         let counts = count_fns_per_module(tmp.path()).unwrap();
         assert_eq!(counts.get(Path::new("wrapped.ts")), Some(&2));
+    }
+
+    #[test]
+    fn ts_counter_skips_files_that_are_not_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), "app.ts", "function a() {}");
+        // `.ts` is also a video container: an MPEG transport stream.
+        fs::write(tmp.path().join("clip.ts"), [0x47, 0x40, 0x00, 0x10, 0xFF]).unwrap();
+        let counts = count_fns_per_module(tmp.path()).unwrap();
+        assert_eq!(
+            counts.into_keys().collect::<Vec<_>>(),
+            [Path::new("app.ts")]
+        );
     }
 
     #[test]
