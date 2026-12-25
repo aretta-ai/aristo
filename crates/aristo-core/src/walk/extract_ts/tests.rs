@@ -886,16 +886,37 @@ fn syntax_error_cannot_hide_a_directive() {
         (TsDialect::Tsx, "const cast = <any>window;\n"),
         (TsDialect::TypeScript, "const open = `one;\n"),
     ] {
-        let src = format!(
-            "{broken}\n// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
-        );
-        let line = broken.matches('\n').count() + 2;
-        let result = extract_from_ts_source(&src, dialect);
-        assert!(
-            matches!(&result, Err(ExtractError::TsParse(msg)) if msg.starts_with(&format!("line {line}:"))),
-            "{src}: {result:?}"
-        );
+        // The slash that closes a block comment or a regex may sit right
+        // before the comment's own two.
+        for lead in ["", "/* note */", "const re = /x/"] {
+            let src = format!(
+                "{broken}\n{lead}// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
+            );
+            let line = broken.matches('\n').count() + 2;
+            let result = extract_from_ts_source(&src, dialect);
+            assert!(
+                matches!(&result, Err(ExtractError::TsParse(msg)) if msg.starts_with(&format!("line {line}:"))),
+                "{src}: {result:?}"
+            );
+        }
     }
+}
+
+#[test]
+fn triple_slash_beside_a_syntax_error_is_no_directive() {
+    // `///` opens a comment whose text starts with a slash, so it is not a
+    // directive, and an error elsewhere in the file does not make it one.
+    let anns = extract_from_ts_source(
+        concat!(
+            "const missing = ;\n",
+            "/// @aristo intent(\"not one\")\n",
+            "// @aristo intent(\"real\")\nfunction real() {}\n",
+        ),
+        TsDialect::TypeScript,
+    )
+    .unwrap();
+    assert_eq!(anns.len(), 1);
+    check(&anns[0], "fn real", Function, "{}");
 }
 
 #[test]
