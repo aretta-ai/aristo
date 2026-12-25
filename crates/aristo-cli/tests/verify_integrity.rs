@@ -515,6 +515,25 @@ esac
             .success()
             .stdout(contains("unknown (unverified): 0"));
     }
+
+    #[test]
+    fn a_proof_that_is_not_utf8_does_not_retire() {
+        let p = Project::new();
+        p.submit(&p.dispatch()).success();
+        // The base commit tracked this proof with one corrupted byte.
+        let mut base = fs::read(p.path().join(PROOF)).unwrap();
+        let key = b"produced_by = \"";
+        let at = base.windows(key.len()).position(|w| w == key).unwrap() + key.len();
+        base[at] = 0xff;
+        fs::write(p.path().join("base.proof"), base).unwrap();
+        p.source(&SOURCE.replace("\"neural\"", "\"test\""));
+        fs::remove_file(p.path().join(PROOF)).unwrap();
+        for flag in ["--strict", "--require-evidence"] {
+            audit(&p, flag, "zero")
+                .code(1)
+                .stderr(contains("deleted proof: zero"));
+        }
+    }
 }
 
 #[test]
