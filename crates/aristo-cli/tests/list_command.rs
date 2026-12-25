@@ -52,6 +52,11 @@ fn empty_workspace_lists_zero_with_message() {
         .assert()
         .success()
         .stdout(contains("0 annotations"));
+    aristo_in(tmp.path())
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stdout("[]\n");
 }
 
 #[test]
@@ -145,6 +150,57 @@ fn json_output_is_an_array_of_records() {
     // there's a third record with kind=assume.
     let kinds: Vec<&str> = arr.iter().map(|v| v["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "assume").count(), 1);
+}
+
+#[test]
+fn list_json_matches_show_for_intents_and_assumes() {
+    let directives = r#"// @aristo intent("Adds one", id = "increment", verify = "test")
+// @aristo assume("Input fits", id = "bounds", parent = "increment")"#;
+    let rust = r#"#[aristo::intent("Adds one", id = "increment", verify = "test")]
+#[aristo::assume("Input fits", id = "bounds", parent = "increment")]
+fn inc(n: i32) -> i32 { n + 1 }"#;
+    for (file, source) in [
+        ("inc.rs", rust.to_owned()),
+        (
+            "inc.c",
+            format!("{directives}\nint inc(int n) {{ return n + 1; }}"),
+        ),
+        (
+            "inc.ts",
+            format!("{directives}\nfunction inc(n: number) {{ return n + 1; }}"),
+        ),
+        (
+            "inc.js",
+            format!("{directives}\nfunction inc(n) {{ return n + 1; }}"),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        aristo_in(tmp.path()).arg("init").assert().success();
+        fs::write(tmp.path().join(file), source).unwrap();
+        let json = |args: &[&str]| -> serde_json::Value {
+            let output = aristo_in(tmp.path()).args(args).assert().success();
+            serde_json::from_slice(&output.get_output().stdout).unwrap()
+        };
+
+        let rows = json(&["list", "--json"]);
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{file}");
+        for (i, id) in ["bounds", "increment"].into_iter().enumerate() {
+            let mut shown = json(&["show", "--json", id]);
+            shown.as_object_mut().unwrap().remove("children");
+            assert_eq!(rows[i], shown, "{file}: {id}");
+            assert_eq!(rows[i]["covered_region"], "function");
+            assert!(rows[i]["text_hash"].is_string());
+            assert!(rows[i]["body_hash"].is_string());
+        }
+        assert_eq!(rows[0]["line"], 2);
+        assert_eq!(rows[0]["text"], "Input fits");
+        assert_eq!(rows[1]["line"], 1);
+        assert_eq!(rows[1]["text"], "Adds one");
+        assert_eq!(
+            json(&["list", "--json", "--filter", "parent=increment"]),
+            serde_json::json!([rows[0]])
+        );
+    }
 }
 
 #[test]

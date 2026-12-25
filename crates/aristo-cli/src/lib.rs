@@ -159,7 +159,7 @@ enum Commands {
         /// Item kinds: fn, mod, struct, enum, trait, impl, type, class, interface, const, field.
         #[arg(required = true, num_args = 1..)]
         selector: Vec<String>,
-        /// Emit the entry as JSON instead of human-readable text.
+        /// Emit the entry as JSON, including the numeric annotation line when known.
         #[arg(long, conflicts_with = "toml_out")]
         json: bool,
         /// Emit the entry as TOML (mirrors the on-disk index schema).
@@ -174,7 +174,9 @@ enum Commands {
         /// `--filter` flags AND together.
         #[arg(long = "filter", value_name = "key=value")]
         filters: Vec<String>,
-        /// Emit a JSON array of records instead of human-readable text.
+        /// Emit a JSON array sorted by id. Each record includes the same
+        /// `text`, `text_hash`, `body_hash` and `covered_region` as `show --json`.
+        /// The one-based numeric `line` is omitted when unknown.
         #[arg(long)]
         json: bool,
     },

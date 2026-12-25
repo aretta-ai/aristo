@@ -782,6 +782,28 @@ pub(crate) fn verify_label(level: VerifyLevel) -> String {
 // silently leak into `--json` output without a deliberate update.
 
 #[derive(Debug, Serialize)]
+pub(super) struct AnnotationDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+    covered_region: &'static str,
+    text: String,
+    text_hash: String,
+    body_hash: String,
+}
+
+impl AnnotationDetails {
+    pub(super) fn from_entry(entry: &IndexEntry) -> Self {
+        Self {
+            line: entry_line(entry),
+            covered_region: covered_region_label(entry),
+            text: entry_text(entry).to_string(),
+            text_hash: entry_text_hash(entry),
+            body_hash: entry_body_hash(entry),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct ShowRecord {
     pub id: String,
     pub kind: &'static str,
@@ -790,10 +812,8 @@ pub(crate) struct ShowRecord {
     pub status: String,
     pub file: String,
     pub site: String,
-    pub covered_region: &'static str,
-    pub text: String,
-    pub text_hash: String,
-    pub body_hash: String,
+    #[serde(flatten)]
+    details: AnnotationDetails,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -843,10 +863,7 @@ impl ShowRecord {
             status: status_label(entry_status(entry)).to_string(),
             file: entry_file(entry).to_string(),
             site: entry_site(entry).to_string(),
-            covered_region: covered_region_label(entry),
-            text: entry_text(entry).to_string(),
-            text_hash: entry_text_hash(entry),
-            body_hash: entry_body_hash(entry),
+            details: AnnotationDetails::from_entry(entry),
             linked,
             verified_outcome: outcome,
             last_verified_at_commit: commit,
