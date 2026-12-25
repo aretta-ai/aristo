@@ -147,6 +147,27 @@ mod tests {
     }
 
     #[test]
+    fn bundled_descriptions_are_quoted_yaml_strings() {
+        // A plain YAML scalar containing ": " is invalid, so strict frontmatter parsers drop the skill.
+        for skill in bundled() {
+            let body = skill.resolved_content();
+            let description = body
+                .lines()
+                .skip(1)
+                .take_while(|line| *line != "---")
+                .find_map(|line| line.strip_prefix("description: "))
+                .expect("skill frontmatter needs a description");
+            let value: String = serde_json::from_str(description)
+                .unwrap_or_else(|e| panic!("{}: JSON-quote the description: {e}", skill.name));
+            assert!(
+                !value.trim().is_empty(),
+                "{}: empty description",
+                skill.name
+            );
+        }
+    }
+
+    #[test]
     fn authoring_skill_is_bundled() {
         assert!(find("aristo-authoring").is_some());
     }
@@ -662,6 +683,28 @@ mod tests {
             !s.content.contains("aristo::intent!("),
             "authoring skill must NOT teach intent!() — that name doesn't exist (E0428)"
         );
+    }
+
+    #[test]
+    fn authoring_skill_typescript_example_attaches_both_directives() {
+        use aristo_core::index::AnnotationKind;
+        use aristo_core::walk::{extract_from_ts_source, TsDialect};
+
+        let body = AUTHORING.resolved_content();
+        assert!(body.contains("aristo lang --file <path>"));
+        let (example, _) = body
+            .split_once("```ts\n")
+            .expect("missing TypeScript example")
+            .1
+            .split_once("```")
+            .unwrap();
+        let annotations = extract_from_ts_source(example, TsDialect::TypeScript).unwrap();
+        assert_eq!(annotations.len(), 2);
+        assert!(annotations.iter().all(|a| a.site == "fn retryDelay"));
+        assert_eq!(annotations[0].kind, AnnotationKind::Assume);
+        assert_eq!(annotations[0].verify, None);
+        assert_eq!(annotations[1].kind, AnnotationKind::Intent);
+        assert_eq!(annotations[1].verify.as_deref(), Some("\"neural\""));
     }
 
     #[test]

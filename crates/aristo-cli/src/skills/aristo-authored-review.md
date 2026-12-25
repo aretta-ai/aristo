@@ -1,6 +1,6 @@
 ---
 name: aristo-authored-review
-description: Review the intents you (or the agent) just authored. Lists unreviewed `#[aristo::intent]` annotations via `aristo review --json` — split into new-this-session vs backlog — then drives an `AskUserQuestion` flow to either kick a background critique pass (Critique-first) or do a light per-intent pass (Review now). Marks reviewed via `aristo review --mark <id>`; the reviewed state lives in `.aristo/nudge-state.toml` and a later edit re-opens an intent. Subject-only: every prompt is about the user's own annotations.
+description: "Review the intents you (or the agent) just authored. Lists unreviewed intents (Rust macros or C and TS/JS directives) via `aristo review --json` — split into new-this-session vs backlog — then drives an `AskUserQuestion` flow to either kick a background critique pass (Critique-first) or do a light per-intent pass (Review now). Marks reviewed via `aristo review --mark <id>`; the reviewed state lives in `.aristo/nudge-state.toml` and a later edit re-opens an intent. Subject-only: every prompt is about the user's own annotations."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -24,7 +24,7 @@ anything the user can't see in their own source.
 
 ## Step 0 — check for an active review session (FIRST, BEFORE ANY WORK)
 
-Run `aristo session active`. Three cases:
+Run `aristo session active`. If it prints an id, run `aristo session status` for the kind and subject. Three cases:
 
 - **Empty stdout** → no active session; proceed.
 - **A session whose `kind` is a review kind you opened earlier** (e.g. `critique-review`
@@ -74,9 +74,8 @@ aristo critique --filter id=<comma,separated,unreviewed,ids>
 ```
 
 Then hand off to the **aristo-critique** skill to run the worker loop and review findings in
-its `critique-review` session. Marking an intent reviewed here is implied by acting on (or
-dismissing) its critique findings — once you've addressed an intent's findings, run
-`aristo review --mark <id>` for it.
+its `critique-review` session. Once that session closes, check the current claim and site
+before running `aristo review --mark <id>` for the version the user reviewed.
 
 ### Review now (light, per-intent)
 
@@ -86,11 +85,14 @@ For each intent, put its `text` + `site` in the option preview so the user reads
 claim. Per intent, offer:
 
 - **Looks good → mark reviewed** → `aristo review --mark <id>`
-- **Edit the wording** → edit the `#[aristo::intent("…")]` text in source. The hash
-  drift re-opens it for review automatically; mark it reviewed again once happy.
-- **Delete it** → remove the annotation from source. It drops from the index
-  automatically; run `aristo stamp` if you want to archive its now-orphaned proof.
+- **Edit the wording** → run `aristo lang --file <path>` and edit only the claim text.
+  Preserve the id and any `site =` selector. Keep TS/JS continuation lines consecutive.
+- **Delete it** → remove just that annotation, including its TS/JS continuation lines,
+  not other stacked directives or the target itself.
 - **Skip** → leave it unreviewed (it stays in the backlog).
+
+After edits, use `aristo stamp --skip-canon` outside any session if you need to refresh docs or
+archive orphan proofs. Recheck the current claim before marking it reviewed.
 
 You can mark several at once: `aristo review --mark id1,id2,id3`. The whole batch is
 validated before anything is written — a wrong id marks nothing and errors, so re-check the
@@ -100,4 +102,4 @@ id and retry.
 
 After the pass, run `aristo review` once more to show the remaining backlog (or "all
 reviewed ✅"). Never edit `.aristo/` state files directly — `aristo review --mark` is the
-only write path for the reviewed axis; source edits are reflected automatically when the index regenerates on read.
+only write path for the reviewed axis.
