@@ -58,6 +58,16 @@ pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError>
 
 /// Same as [`count_fns_per_module`] but honors `opts` (the same exclude
 /// globs `aristo stamp` applies).
+pub fn count_fns_per_module_with(
+    root: &Path,
+    opts: &WalkOptions,
+) -> Result<FnCountByModule, FsWalkError> {
+    count_fns_per_module_scoped(root, opts, true)
+}
+
+/// Same as [`count_fns_per_module_with`], but TypeScript and JavaScript
+/// files are opened only when `include_ts` is set. A caller that leaves
+/// them out of its score passes `false` and does not pay for parsing them.
 #[aristo::intent(
     "Only Rust files reach the Rust parser. TypeScript and JavaScript \
      count implementations, never signatures or test files; parse errors \
@@ -66,9 +76,10 @@ pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError>
     verify = "test",
     id = "count_fns_processes_rust_files_only"
 )]
-pub fn count_fns_per_module_with(
+pub(crate) fn count_fns_per_module_scoped(
     root: &Path,
     opts: &WalkOptions,
+    include_ts: bool,
 ) -> Result<FnCountByModule, FsWalkError> {
     let mut out = FnCountByModule::new();
     let mut parser = tree_sitter::Parser::new();
@@ -86,7 +97,7 @@ pub fn count_fns_per_module_with(
                     source,
                 })?
             }
-            Some(SourceLang::TypeScript(dialect)) if !skip_ts_file(rel) => {
+            Some(SourceLang::TypeScript(dialect)) if include_ts && !skip_ts_file(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
                 count_ts_fns(&mut parser, dialect, &source)
             }
