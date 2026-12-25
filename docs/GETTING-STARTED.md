@@ -171,7 +171,11 @@ Tier:
 - `aristo status` — verification rate per mode, and your current tier.
 - `aristo badge` — the README badge (Aspirant → Apprentice → Adept →
   Ascendent → Areté).
-- `aristo show <id>` — the full record for one annotation.
+- `aristo list --json` — all matching annotations in id order. Each record
+  includes `text`, `text_hash`, `body_hash`, `covered_region` and, when
+  known, the one-based `line` of the annotation. Use `--filter` to narrow the list.
+- `aristo show <id>` — the full record for one annotation. Add `--json`
+  for the same fields plus details such as child annotations.
 
 These are for looking, not for driving. The everyday work stays in
 your agent.
