@@ -258,3 +258,9 @@ Skipping ANY of these = NOT done. Do NOT claim completion to the user until all 
 ## When in doubt
 
 Ask the user. The cost of a clarifying question is low; the cost of encoding the wrong invariant is high. The exceptions to "ask the user" are §5 (autonomous diagnosis on well-covered code) and the user explicitly telling you to work without stopping for clarifications — in which case make the reasonable call and continue, but flag any decision you'd normally have asked about.
+
+---
+
+## Paper cuts
+
+If you or your agent hit friction or breakage in anything we make or use (UX, DX or AX: a 404, a confusing error, a tool that fails on first use, a wrong doc), log it in Linear right away: team Aretta, project [Paper cuts](https://linear.app/aretta/project/paper-cuts-1649ab72d919), label "Paper cut" plus one of UX, DX or AX. Search first; comment on an existing one instead of filing a duplicate. Assign it to the person running the agent. If the fix depends on a direction choice, file it in Backlog and ask. Keep secrets and customer details out. The project description has the template.
