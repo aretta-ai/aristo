@@ -210,6 +210,12 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
                     let (id, path) = match id_queued_under_old_name(&content, &fname) {
                         Some(id) => {
                             let path = qdir.claimed_path(&id);
+                            if qdir.pending_path(&id).exists() || path.exists() {
+                                // A task under the id's current name, pending or
+                                // claimed, supersedes this old-named copy.
+                                fs::remove_file(&dst)?;
+                                continue;
+                            }
                             fs::rename(&dst, &path)?;
                             (id, path)
                         }
@@ -241,7 +247,26 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
 )]
 pub(crate) fn submit_done(qdir: &QueueDir, id: &AnnotationId) -> CliResult<()> {
     let path = qdir.claimed_path(id);
-    match fs::remove_file(&path) {
+    // A worker can finish the current task before the next pop sees its
+    // old copy. Check the body: the old name can also be a local id.
+    let old_name = old_task_filename(id);
+    if old_name != QueueDir::task_filename(id) && path.is_file() {
+        let old = qdir.pending_dir().join(&old_name);
+        match fs::read_to_string(&old) {
+            Ok(content) => {
+                if id_queued_under_old_name(&content, &old_name).as_ref() == Some(id) {
+                    remove_if_present(old)?;
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    remove_if_present(path)
+}
+
+fn remove_if_present(path: PathBuf) -> CliResult<()> {
+    match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.into()),
@@ -367,6 +392,10 @@ fn parse_id_from_filename(fname: &str) -> CliResult<AnnotationId> {
     AnnotationId::parse(&id_str).map_err(|e| invalid(e.to_string()))
 }
 
+fn old_task_filename(id: &AnnotationId) -> String {
+    format!("{}.toml", id.as_str().replace(':', "__"))
+}
+
 #[aristo::intent(
     "A task file named by an earlier release, the id with `:` written as \
      `__`, is claimed for the id its body names, and the claim is filed \
@@ -383,7 +412,7 @@ fn id_queued_under_old_name(content: &str, fname: &str) -> Option<AnnotationId> 
         id: String,
     }
     let id = AnnotationId::parse(&toml::from_str::<Head>(content).ok()?.id).ok()?;
-    let old_name = format!("{}.toml", id.as_str().replace(':', "__"));
+    let old_name = old_task_filename(&id);
     (old_name == fname && QueueDir::task_filename(&id) != fname).then_some(id)
 }
 
@@ -509,6 +538,53 @@ mod tests {
         let task = pop_next(&qdir).unwrap().unwrap();
         assert_eq!(task.path, qdir.claimed_path(&mixed));
         assert_eq!(task.id, mixed);
+    }
+
+    #[test]
+    fn task_under_the_current_name_supersedes_its_old_named_copy() {
+        let (_tmp, qdir) = fresh_qdir();
+        let kanon = id("kanon:zero");
+        let fresh = "id = \"kanon:zero\"\n";
+        let stale = "id = \"kanon:zero\"\nstale = true\n";
+        // Earlier releases named the file after the id with `:` written as `__`.
+        let old_name = qdir.pending_dir().join("kanon__zero.toml");
+        fs::write(&old_name, stale).unwrap();
+        enqueue(&qdir, &kanon, fresh).unwrap();
+        let task = pop_next(&qdir).unwrap().unwrap();
+        assert_eq!((&task.id, task.content.as_str()), (&kanon, fresh));
+        assert!(pop_next(&qdir).unwrap().is_none());
+        let status = queue_status(&qdir).unwrap();
+        assert_eq!((status.pending, status.claimed), (0, 1));
+
+        // An old-named copy never replaces a claim a worker already holds.
+        fs::write(&old_name, stale).unwrap();
+        assert!(pop_next(&qdir).unwrap().is_none());
+        assert_eq!(
+            fs::read_to_string(qdir.claimed_path(&kanon)).unwrap(),
+            fresh
+        );
+        let status = queue_status(&qdir).unwrap();
+        assert_eq!((status.pending, status.claimed), (0, 1));
+    }
+
+    #[test]
+    fn submitting_before_the_next_pop_does_not_revive_an_old_copy() {
+        let (_tmp, qdir) = fresh_qdir();
+        let kanon = id("kanon:two");
+        let old_name = qdir.pending_dir().join("kanon__two.toml");
+
+        // Directory order can put the current name first. A worker may
+        // finish it while the old name is still waiting in pending/.
+        for owner in ["kanon:two", "kanon__two"] {
+            enqueue(&qdir, &kanon, "id = \"kanon:two\"\n").unwrap();
+            let task = pop_next(&qdir).unwrap().unwrap();
+            fs::write(&old_name, format!("id = \"{owner}\"\n")).unwrap();
+            submit_done(&qdir, &task.id).unwrap();
+
+            // The local id uses the very same filename, but is independent.
+            let next = pop_next(&qdir).unwrap().map(|task| task.id);
+            assert_eq!(next, (owner == "kanon__two").then(|| id(owner)));
+        }
     }
 
     #[test]
