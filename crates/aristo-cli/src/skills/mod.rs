@@ -376,6 +376,10 @@ mod tests {
             "skill body must teach the worker-loop pop pattern"
         );
         assert!(
+            body.contains("aristo critique --filter id=<id>") && body.contains("--rerun"),
+            "skill must explain how to requeue a stranded claim by id"
+        );
+        assert!(
             body.contains("model=\"sonnet\""),
             "skill body must specify the Sonnet model for critique workers \
              (Opus is overkill for shallow prose work)"
