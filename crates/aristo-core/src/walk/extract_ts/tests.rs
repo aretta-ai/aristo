@@ -887,8 +887,8 @@ fn syntax_error_cannot_hide_a_directive() {
         (TsDialect::TypeScript, "const open = `one;\n"),
     ] {
         // The slash that closes a block comment or a regex may sit right
-        // before the comment's own two.
-        for lead in ["", "/* note */", "const re = /x/"] {
+        // before the comment's own two, even after a space inside the regex.
+        for lead in ["", "/* note */", "const re = /x/", "const re = /x /"] {
             let src = format!(
                 "{broken}\n{lead}// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
             );
@@ -906,17 +906,24 @@ fn syntax_error_cannot_hide_a_directive() {
 fn triple_slash_beside_a_syntax_error_is_no_directive() {
     // `///` opens a comment whose text starts with a slash, so it is not a
     // directive, and an error elsewhere in the file does not make it one.
-    let anns = extract_from_ts_source(
+    // A byte-order mark or indentation before it changes nothing.
+    for src in [
         concat!(
             "const missing = ;\n",
             "/// @aristo intent(\"not one\")\n",
             "// @aristo intent(\"real\")\nfunction real() {}\n",
         ),
-        TsDialect::TypeScript,
-    )
-    .unwrap();
-    assert_eq!(anns.len(), 1);
-    check(&anns[0], "fn real", Function, "{}");
+        concat!(
+            "\u{feff}/// @aristo intent(\"not one\")\n",
+            "const missing = ;\n",
+            "  /// @aristo intent(\"not one\")\n",
+            "// @aristo intent(\"real\")\nfunction real() {}\n",
+        ),
+    ] {
+        let anns = extract_from_ts_source(src, TsDialect::TypeScript).unwrap();
+        assert_eq!(anns.len(), 1, "{src:?}");
+        check(&anns[0], "fn real", Function, "{}");
+    }
 }
 
 #[test]

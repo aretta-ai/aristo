@@ -101,6 +101,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
 - core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
 - core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a block comment or a regex on the same line, as in `/* note */// @aristo intent("…")`. Such a claim was still dropped without an error.
+- core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a regex ending in a space, as in `/x /// @aristo intent("…")`. Such a claim was still dropped without an error.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 

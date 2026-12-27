@@ -43,16 +43,17 @@ fn opening(text: &str) -> Option<(AnnotationKind, &'static str, &str)> {
 /// One-based lines where a `//` comment would open a directive, going by
 /// the text alone. Only a parse can say which of them are comments, or
 /// whether a slash before the `//` closes a block comment or a regex. So a
-/// longer run of slashes counts too, unless it stands alone as `///` does.
+/// longer run of slashes counts too, unless it opens its line as `///` does.
 pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
     source.lines().enumerate().filter_map(|(row, line)| {
         line.match_indices(DIRECTIVE_MARKER)
             .any(|(at, _)| {
                 let before = line[..at].trim_end();
                 let head = before.trim_end_matches('/');
-                let glued = head.ends_with(|c: char| !c.is_whitespace());
+                // ECMAScript reads a byte-order mark as whitespace.
+                let opens_line = head.chars().all(|c| c.is_whitespace() || c == '\u{feff}');
                 let slashes = before.len() - head.len();
-                (slashes == 2 || (slashes > 2 && glued)) && opening(&line[at..]).is_some()
+                (slashes == 2 || (slashes > 2 && !opens_line)) && opening(&line[at..]).is_some()
             })
             .then_some(row + 1)
     })
