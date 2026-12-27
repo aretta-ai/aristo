@@ -216,11 +216,12 @@ checks them without running an agent or contacting a server.
   includes the strict checks and also fails on unverified neural
   claims (including those using the project default) or unavailable
   deletion history. Unverified `test` claims await a runner and don't
-  fail. Neither policy counts an inconclusive verdict as fresh.
+  fail. An inconclusive verdict is reported as unverified, and
+  neither policy fails on it yet.
 
 `aristo init --ci` writes a starter workflow to
-`.github/workflows/aristo.yml`. Set **`fetch-depth: 0`** on its
-checkout step so Git can compare tracked proofs at HEAD and the
+`.github/workflows/aristo.yml`. Its checkout step sets
+**`fetch-depth: 0`** so Git can compare tracked proofs at HEAD and the
 pull request or push base. Locally the comparison uses HEAD and its
 first parent. Without that history, `--strict` warns and skips the
 deletion check; `--require-evidence` fails.

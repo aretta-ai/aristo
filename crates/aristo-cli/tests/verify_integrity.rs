@@ -208,6 +208,68 @@ fn applying_the_previous_proof_does_not_consume_a_requested_rerun() {
 }
 
 #[test]
+fn ci_guide_reports_inconclusive_without_failing_either_policy() {
+    let p = Project::new();
+    p.submit(&p.dispatch()).success();
+    // Give the deletion check real history, so missing history can't mask
+    // the exit status of the evidence policy.
+    for args in [
+        &["init", "-q"][..],
+        &["add", "zero.c", PROOF],
+        &["commit", "-qm", "Record the verified claim"],
+    ] {
+        Command::new("git")
+            .current_dir(p.path())
+            .env("HOME", p.path())
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(args)
+            .assert()
+            .success();
+    }
+    p.source(&SOURCE.replace("return 0", "return 0 + 0"));
+    p.run(&["verify", "--audit", "--strict"])
+        .code(1)
+        .stderr(contains("stale: zero"));
+    p.run(&["verify", "--rerun", "--filter", "id=zero"])
+        .success();
+    let task = p.pop();
+    let proof = json!({
+        "verdict": {
+            "type": "inconclusive", "method": "neural",
+            "produced_at_text_hash": task["text_hash"],
+            "produced_at_body_hash": task["body_hash"],
+            "produced_by": "fixture@1", "attempts": 1, "property_kind": "postcondition"
+        },
+        "inconclusive": { "gap": {
+            "description": "Missing arithmetic premise.", "unfilled_path": "0",
+            "suggested_annotations": [{
+                "kind": "assume", "suggested_text": "Adding zero preserves the value.",
+                "at_site": "fn zero (zero.c:2)", "rationale": "Justifies the sum."
+            }]
+        }}
+    });
+    p.run(&[
+        "verify",
+        "--submit-verdict",
+        "--id",
+        "zero",
+        "--json",
+        &proof.to_string(),
+    ])
+    .success();
+    for flag in ["--strict", "--require-evidence"] {
+        p.run(&["verify", "--audit", flag])
+            .success()
+            .stdout(contains("inconclusive: 1"))
+            .stdout(contains("0 stale, 1 unverified"));
+    }
+    let guide = fs::read_to_string("../../docs/GETTING-STARTED.md").unwrap();
+    let guide = guide.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(guide.contains("inconclusive verdict is reported as unverified"));
+    assert!(guide.contains("neither policy fails on it"));
+}
+
+#[test]
 fn unverified_is_not_fresh_and_no_history_is_not_a_strict_failure() {
     let p = Project::new();
     fs::remove_file(p.path().join(INDEX)).unwrap();

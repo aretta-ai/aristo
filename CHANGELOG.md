@@ -116,6 +116,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - docs: the README shows how to annotate a TypeScript project and check a proof locally.
 - docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
 - docs: the getting-started guide shows how to catch drift and choose between strict freshness and required evidence.
+- docs: the CI guide explains that neither audit policy fails on inconclusive verdicts yet and that the starter already fetches full history.
 - docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
 - docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
 - core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
