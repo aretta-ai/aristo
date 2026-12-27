@@ -99,6 +99,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - skills: the worker guide explains TypeScript proof boundaries, copied hashes, validation and in-place retries.
 - skills: the authoring guide demonstrates two claims on one TypeScript function and explains when to use a name selector.
 - skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
+- skills: the critique guide shows how to requeue one stranded task after its worker stops.
 - skills: suggestions use the right syntax for each language and keep edits to comment directives explicit.
 - skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
 - cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.

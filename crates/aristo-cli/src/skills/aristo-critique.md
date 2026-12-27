@@ -30,14 +30,14 @@ Recheck the counts. Each pending task embeds the focal text PLUS sibling and par
 
 **Workers loop, unlike verify.** Critique tasks are shallow (annotation text only; no deep code reads); reusing context across siblings is actually *helpful* for vocabulary alignment and parent-shape findings. So workers don't need the one-shot-per-task discipline verify uses — they loop on `--pop-next` until the queue drains and return their accumulated results.
 
-Spawn up to **N=4** background workers via `Agent(run_in_background=true, model="sonnet", ...)`. Use the **Sonnet model** — critique is shallow prose work; Opus is overkill and slower. As each worker completes (drained the queue), check `--queue-status`; if pending > 0 (a worker terminated early via a CLI error and left stragglers), spawn one replacement. Proceed to step 3 only when pending, claimed and in-flight are all zero. Report stranded claims and stop.
+Spawn up to **N=4** background workers via `Agent(run_in_background=true, model="sonnet", ...)`. Use the **Sonnet model** — critique is shallow prose work; Opus is overkill and slower. As each worker completes (drained the queue), check `--queue-status`; if pending > 0 (a worker terminated early via a CLI error and left stragglers), spawn one replacement. Proceed to step 3 only when pending, claimed and in-flight are all zero. Report stranded ids and stop. Only after confirming the worker has stopped, offer to requeue that one id with `aristo critique --filter id=<id>` so another worker can pop and submit it. If the CLI skips it as unchanged, add `--rerun`.
 
 ```
 in_flight = 0
 loop:
     status = aristo critique --queue-status
     if status.pending == 0 and in_flight == 0:
-        if status.claimed > 0: report blocker and stop
+        if status.claimed > 0: report stranded ids and the recovery command above, then stop
         break
     while in_flight < 4 and status.pending > 0:
         spawn Agent(run_in_background=true, model="sonnet", prompt=worker_prompt)
