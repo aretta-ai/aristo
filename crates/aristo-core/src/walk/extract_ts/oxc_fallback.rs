@@ -6,10 +6,10 @@ mod sites;
 
 use super::{directive, error, Annotations, ExtractError, TsDialect};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::Comment;
+use oxc_ast::ast::{Comment, Program};
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
-use oxc_span::{SourceType, Span};
+use oxc_span::{GetSpan, SourceType, Span};
 use tree_sitter::Node;
 
 // Both Oxc's parser and its visitor recurse. Fail closed before sending a
@@ -116,12 +116,43 @@ fn parse(source: &str, dialect: TsDialect) -> Option<Result<Annotations, Extract
     };
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, source_type).parse();
-    if parsed.panicked || !parsed.errors.is_empty() {
+    if parsed.panicked || !parsed.errors.is_empty() || !read_to_end(&parsed.program) {
         return None;
     }
     let mut index = sites::Index::new(source, &parsed.program.comments);
     index.visit_program(&parsed.program);
     Some(annotations(index))
+}
+
+// Oxc 0.96 gives Program the entire input span even if parsing stopped
+// without a diagnostic (e.g. `let v: typeof ?;`). Work back from EOF
+// over only the comments it recorded and the whitespace between them.
+fn read_to_end(program: &Program<'_>) -> bool {
+    let last = program
+        .body
+        .last()
+        .map(GetSpan::span)
+        .or_else(|| program.directives.last().map(|d| d.span))
+        .or_else(|| program.hashbang.as_ref().map(|h| h.span))
+        .map_or(0, |span| span.end as usize);
+    let only_space = |start: usize, end: usize| {
+        program
+            .source_text
+            .get(start..end)
+            .is_some_and(|s| s.chars().all(whitespace))
+    };
+    let mut end = program.source_text.len();
+    for comment in program.comments.iter().rev() {
+        let start = comment.span.start as usize;
+        if start < last {
+            break;
+        }
+        if !only_space(comment.span.end as usize, end) {
+            return false;
+        }
+        end = start;
+    }
+    only_space(last, end)
 }
 
 // ECMAScript permits a byte-order mark between tokens, not just at byte 0.
@@ -174,6 +205,67 @@ fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
         found.push(d, target.form, &target.site, target.region, body);
     }
     Ok(found)
+}
+
+#[test]
+fn fallback_rejects_unread_tokens() {
+    // Even a single unread semicolon is not trivia. Nor may we skip a
+    // comment absent from Oxc's comment stream: it could be a directive.
+    for tail in [";", "\n// @aristo intent(\"kept\")\nfunction kept() {}"] {
+        let source = format!("let v: typeof ?{tail}");
+        assert!(
+            parse(&source, TsDialect::TypeScript).is_none(),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn fallback_accepts_trailing_trivia() {
+    for (ext, src) in [
+        (
+            "ts",
+            "\u{feff}// @aristo intent(\"kept\")\nfunction kept() {}",
+        ),
+        (
+            "js",
+            "#!/usr/bin/env node\n// @aristo intent(\"kept\")\nfunction kept() {}",
+        ),
+        (
+            "tsx",
+            "// @aristo intent(\"kept\")\nconst View = () => <b/>;",
+        ),
+    ] {
+        let dialect = TsDialect::for_extension(ext).unwrap();
+        for tail in ["// last  ", " /* one */\r\n// two\n\n", "\n\n", "\u{feff}"] {
+            let source = format!("{src}{tail}");
+            let found = parse(&source, dialect).unwrap().unwrap();
+            assert_eq!(found.rows.len(), 1, "{source:?}");
+        }
+    }
+    for src in [
+        "",
+        "/* only */\n",
+        "'use strict'; // end",
+        "#!/usr/bin/env node",
+        "#!/usr/bin/env node\n// header\n",
+    ] {
+        assert!(
+            matches!(parse(src, TsDialect::TypeScript), Some(Ok(_))),
+            "{src:?}"
+        );
+    }
+}
+
+#[test]
+fn recoverable_diagnostic_does_not_replace_the_primary_tree() {
+    // A top-level return is recoverable in Oxc, but not diagnostic-free.
+    let src = "return 1;\n// @aristo intent(\"kept\")\nfunction kept() {}";
+    let dialect = TsDialect::TypeScript;
+    assert!(parse(src, dialect).is_none());
+    let found = super::extract_from_ts_source(src, dialect).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].site, "fn kept");
 }
 
 // Bypass the scoped thread's panic-to-failure conversion in this test.

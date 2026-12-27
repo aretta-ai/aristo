@@ -927,6 +927,28 @@ fn triple_slash_beside_a_syntax_error_is_no_directive() {
 }
 
 #[test]
+fn partial_fallback_cannot_hide_a_later_claim() {
+    let src = concat!(
+        "x;/// @aristo intent(\"no\")\n",
+        "let v: typeof ?;\n",
+        "// @aristo intent(\"kept\")\n",
+        "function kept() {}\n",
+    );
+    for dialect in [TsDialect::TypeScript, TsDialect::Tsx] {
+        match extract_from_ts_source(src, dialect) {
+            Ok(anns) => {
+                assert_eq!(anns.len(), 1);
+                check(&anns[0], "fn kept", Function, "{}");
+            }
+            Err(ExtractError::TsParse(msg)) => {
+                assert!(msg.contains("directive hidden by a syntax error"), "{msg}");
+            }
+            Err(err) => panic!("{err}"),
+        }
+    }
+}
+
+#[test]
 fn clean_parse_decides_what_a_syntax_error_left_out() {
     // tree-sitter rejects the import type. Only the clean parse can say
     // that the line inside the template is not a directive.
