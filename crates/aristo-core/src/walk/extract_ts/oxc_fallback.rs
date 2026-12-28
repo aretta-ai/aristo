@@ -135,11 +135,12 @@ fn read_to_end(program: &Program<'_>) -> bool {
         .or_else(|| program.directives.last().map(|d| d.span))
         .or_else(|| program.hashbang.as_ref().map(|h| h.span))
         .map_or(0, |span| span.end as usize);
+    // Oxc also skips a zero-width space, which Rust does not call whitespace.
     let only_space = |start: usize, end: usize| {
         program
             .source_text
             .get(start..end)
-            .is_some_and(|s| s.chars().all(whitespace))
+            .is_some_and(|s| s.chars().all(|c| whitespace(c) || c == '\u{200b}'))
     };
     let mut end = program.source_text.len();
     for comment in program.comments.iter().rev() {
@@ -237,7 +238,13 @@ fn fallback_accepts_trailing_trivia() {
         ),
     ] {
         let dialect = TsDialect::for_extension(ext).unwrap();
-        for tail in ["// last  ", " /* one */\r\n// two\n\n", "\n\n", "\u{feff}"] {
+        for tail in [
+            "// last  ",
+            " /* one */\r\n// two\n\n",
+            "\n\n",
+            "\u{feff}",
+            "\u{200b}",
+        ] {
             let source = format!("{src}{tail}");
             let found = parse(&source, dialect).unwrap().unwrap();
             assert_eq!(found.rows.len(), 1, "{source:?}");

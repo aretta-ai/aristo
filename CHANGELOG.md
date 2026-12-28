@@ -103,6 +103,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a block comment or a regex on the same line, as in `/* note */// @aristo intent("…")`. Such a claim was still dropped without an error.
 - core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a regex ending in a space, as in `/x /// @aristo intent("…")`. Such a claim was still dropped without an error.
 - core: if the fallback parser stops early in a TypeScript or JavaScript file, Aristo now reports a syntax error instead of silently losing later claims.
+- core: a zero-width space after the last statement of a TypeScript or JavaScript file no longer makes the fallback parser's result count as incomplete.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 
