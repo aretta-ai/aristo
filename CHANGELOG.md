@@ -9,6 +9,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 ## [Unreleased]
 
 - cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
+- cli: `aristo show` now finds TypeScript methods with quoted names such as `"x (line 99)"` by name or by `file:line`. Canon verification reports the annotation's line, not the number in the name.
+- aristo: re-anchored a self proof after the cited code moved by two lines. Strict audit still reports 9 fresh, 0 stale and 2 refuted.
 - cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so queuing or completing one cannot replace or drop the other's task.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).

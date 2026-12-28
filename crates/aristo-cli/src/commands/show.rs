@@ -342,7 +342,7 @@ fn site_matches(site: &str, kind: ItemKind, name: &str) -> bool {
     // Index entry's `site` is e.g. `"fn balance_non_root (line 3010)"` (per
     // build_entries in commands/index.rs). Match the leading kind + name
     // tokens regardless of trailing line annotation.
-    let head = site.split(" (line ").next().unwrap_or(site);
+    let (head, _) = split_site(site);
     let expected_prefix = format!("{} {name}", kind.label());
     head == expected_prefix || head.starts_with(&format!("{expected_prefix}::"))
 }
@@ -361,11 +361,17 @@ fn entry_file(entry: &IndexEntry) -> &str {
     }
 }
 
-/// Only the final suffix is stamped by the index. A quoted TypeScript
-/// method name can itself contain ` (line 99)`.
+/// Only the final ` (line N)` is stamped by the index. A quoted
+/// TypeScript method name can itself contain ` (line 99)`.
+pub(super) fn split_site(site: &str) -> (&str, Option<u32>) {
+    match site.rsplit_once(" (line ") {
+        Some((item, line)) => (item, line.strip_suffix(')').and_then(|n| n.parse().ok())),
+        None => (site, None),
+    }
+}
+
 pub(super) fn site_line(entry: &IndexEntry) -> Option<u32> {
-    let (_, line) = entry_site(entry).rsplit_once(" (line ")?;
-    line.strip_suffix(')')?.parse().ok()
+    split_site(entry_site(entry)).1
 }
 
 // ─── Did-you-mean ──────────────────────────────────────────────────────────
@@ -1259,6 +1265,13 @@ mod tests {
             ItemKind::Struct,
             "answer"
         ));
+    }
+
+    #[test]
+    fn site_matches_keeps_a_line_marker_inside_the_name() {
+        let site = "fn Pick.x (line 99) (line 2)";
+        assert!(site_matches(site, ItemKind::Fn, "Pick.x (line 99)"));
+        assert!(!site_matches(site, ItemKind::Fn, "Pick.x"));
     }
 
     #[test]

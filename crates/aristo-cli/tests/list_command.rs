@@ -176,6 +176,16 @@ fn json_lines_ignore_line_markers_in_quoted_method_names() {
     let shown = ["first", "second"].map(|id| json_in(tmp.path(), &["show", "--json", id]));
     assert_eq!(rows, serde_json::json!(shown));
     assert_eq!(shown.map(|row| row["line"].as_u64()), [Some(2), Some(4)]);
+
+    let by_line = json_in(tmp.path(), &["show", "--json", "pick.ts:2"]);
+    let by_name = json_in(tmp.path(), &["show", "--json", "fn Pick.x (line 99)"]);
+    assert_eq!([&by_line["id"], &by_name["id"]], ["first", "first"]);
+    let graph = aristo_in(tmp.path())
+        .args(["graph", "--filter", "file=pick.ts:4-4"])
+        .assert()
+        .success();
+    let graph = String::from_utf8_lossy(&graph.get_output().stdout);
+    assert!(graph.contains("second[") && !graph.contains("first["));
 }
 
 #[test]
