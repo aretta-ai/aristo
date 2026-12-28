@@ -152,6 +152,32 @@ fn json_output_is_an_array_of_records() {
     assert_eq!(kinds.iter().filter(|k| **k == "assume").count(), 1);
 }
 
+fn json_in(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let output = aristo_in(dir).args(args).assert().success();
+    serde_json::from_slice(&output.get_output().stdout).unwrap()
+}
+
+#[test]
+fn json_lines_ignore_line_markers_in_quoted_method_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    fs::write(
+        tmp.path().join("pick.ts"),
+        r#"class Pick {
+  // @aristo intent("First", id = "first")
+  "x (line 99)"() {}
+  // @aristo intent("Second", id = "second")
+  "x (line y)"() {}
+}"#,
+    )
+    .unwrap();
+
+    let rows = json_in(tmp.path(), &["list", "--json"]);
+    let shown = ["first", "second"].map(|id| json_in(tmp.path(), &["show", "--json", id]));
+    assert_eq!(rows, serde_json::json!(shown));
+    assert_eq!(shown.map(|row| row["line"].as_u64()), [Some(2), Some(4)]);
+}
+
 #[test]
 fn list_json_matches_show_for_intents_and_assumes() {
     let directives = r#"// @aristo intent("Adds one", id = "increment", verify = "test")
@@ -177,10 +203,7 @@ fn inc(n: i32) -> i32 { n + 1 }"#;
         let tmp = tempfile::tempdir().unwrap();
         aristo_in(tmp.path()).arg("init").assert().success();
         fs::write(tmp.path().join(file), source).unwrap();
-        let json = |args: &[&str]| -> serde_json::Value {
-            let output = aristo_in(tmp.path()).args(args).assert().success();
-            serde_json::from_slice(&output.get_output().stdout).unwrap()
-        };
+        let json = |args: &[&str]| json_in(tmp.path(), args);
 
         let rows = json(&["list", "--json"]);
         assert_eq!(rows.as_array().unwrap().len(), 2, "{file}");

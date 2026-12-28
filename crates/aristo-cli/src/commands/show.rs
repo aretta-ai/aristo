@@ -309,7 +309,7 @@ fn show_by_file_line(
     let matches: Vec<(&AnnotationId, &IndexEntry)> = index
         .entries
         .iter()
-        .filter(|(_, e)| entry_file(e) == file && entry_line(e) == Some(line))
+        .filter(|(_, e)| entry_file(e) == file && site_line(e) == Some(line))
         .collect();
 
     if matches.is_empty() {
@@ -361,11 +361,11 @@ fn entry_file(entry: &IndexEntry) -> &str {
     }
 }
 
-fn entry_line(entry: &IndexEntry) -> Option<u32> {
-    let site = entry_site(entry);
-    let after = site.split(" (line ").nth(1)?;
-    let num = after.trim_end_matches(')');
-    num.parse().ok()
+/// Only the final suffix is stamped by the index. A quoted TypeScript
+/// method name can itself contain ` (line 99)`.
+pub(super) fn site_line(entry: &IndexEntry) -> Option<u32> {
+    let (_, line) = entry_site(entry).rsplit_once(" (line ")?;
+    line.strip_suffix(')')?.parse().ok()
 }
 
 // ─── Did-you-mean ──────────────────────────────────────────────────────────
@@ -794,7 +794,7 @@ pub(super) struct AnnotationDetails {
 impl AnnotationDetails {
     pub(super) fn from_entry(entry: &IndexEntry) -> Self {
         Self {
-            line: entry_line(entry),
+            line: site_line(entry),
             covered_region: covered_region_label(entry),
             text: entry_text(entry).to_string(),
             text_hash: entry_text_hash(entry),
