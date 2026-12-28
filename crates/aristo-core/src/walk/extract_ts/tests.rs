@@ -886,15 +886,65 @@ fn syntax_error_cannot_hide_a_directive() {
         (TsDialect::Tsx, "const cast = <any>window;\n"),
         (TsDialect::TypeScript, "const open = `one;\n"),
     ] {
-        let src = format!(
-            "{broken}\n// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
-        );
-        let line = broken.matches('\n').count() + 2;
-        let result = extract_from_ts_source(&src, dialect);
-        assert!(
-            matches!(&result, Err(ExtractError::TsParse(msg)) if msg.starts_with(&format!("line {line}:"))),
-            "{src}: {result:?}"
-        );
+        // The slash that closes a block comment or a regex may sit right
+        // before the comment's own two, even after a space inside the regex.
+        for lead in ["", "/* note */", "const re = /x/", "const re = /x /"] {
+            let src = format!(
+                "{broken}\n{lead}// @aristo intent(\"kept\")\nexport function kept() {{}}\nconst label = `kept`;\n"
+            );
+            let line = broken.matches('\n').count() + 2;
+            let result = extract_from_ts_source(&src, dialect);
+            assert!(
+                matches!(&result, Err(ExtractError::TsParse(msg)) if msg.starts_with(&format!("line {line}:"))),
+                "{src}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn triple_slash_beside_a_syntax_error_is_no_directive() {
+    // `///` opens a comment whose text starts with a slash, so it is not a
+    // directive, and an error elsewhere in the file does not make it one.
+    // A byte-order mark or indentation before it changes nothing.
+    for src in [
+        concat!(
+            "const missing = ;\n",
+            "/// @aristo intent(\"not one\")\n",
+            "// @aristo intent(\"real\")\nfunction real() {}\n",
+        ),
+        concat!(
+            "\u{feff}/// @aristo intent(\"not one\")\n",
+            "const missing = ;\n",
+            "  /// @aristo intent(\"not one\")\n",
+            "// @aristo intent(\"real\")\nfunction real() {}\n",
+        ),
+    ] {
+        let anns = extract_from_ts_source(src, TsDialect::TypeScript).unwrap();
+        assert_eq!(anns.len(), 1, "{src:?}");
+        check(&anns[0], "fn real", Function, "{}");
+    }
+}
+
+#[test]
+fn partial_fallback_cannot_hide_a_later_claim() {
+    let src = concat!(
+        "x;/// @aristo intent(\"no\")\n",
+        "let v: typeof ?;\n",
+        "// @aristo intent(\"kept\")\n",
+        "function kept() {}\n",
+    );
+    for dialect in [TsDialect::TypeScript, TsDialect::Tsx] {
+        match extract_from_ts_source(src, dialect) {
+            Ok(anns) => {
+                assert_eq!(anns.len(), 1);
+                check(&anns[0], "fn kept", Function, "{}");
+            }
+            Err(ExtractError::TsParse(msg)) => {
+                assert!(msg.contains("directive hidden by a syntax error"), "{msg}");
+            }
+            Err(err) => panic!("{err}"),
+        }
     }
 }
 
