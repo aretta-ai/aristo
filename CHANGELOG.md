@@ -124,6 +124,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
 - docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
 - ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
+- ci: the CI workflow asks for a read-only GitHub token itself, so its jobs cannot write to the repository whatever the repository's default token setting is.
 - aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
 - ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
 - aristo: re-anchored the three self proofs whose cited lines moved when the stack was merged again, so strict audit reports 9 fresh, 0 stale and 2 refuted.

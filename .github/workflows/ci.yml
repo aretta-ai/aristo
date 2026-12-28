@@ -16,6 +16,9 @@ on:
   push:
     branches: [main]
 
+# Every job here only reads the repository, so GITHUB_TOKEN gets read
+# access to its contents and nothing else. A job that needs more must
+# ask for it in its own `permissions` block.
 permissions:
   contents: read
 
