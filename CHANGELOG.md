@@ -102,6 +102,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
+- ci: the CI and release workflows run each third-party GitHub Action at a fixed commit, so a tag that moves cannot change what is tested or published.
 
 ## [0.8.4] — 2026-10-19
 
