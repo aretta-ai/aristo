@@ -103,6 +103,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
 - cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 - ci: the CI and release workflows run each third-party GitHub Action at a fixed commit, so a tag that moves cannot change what is tested or published.
+- ci: every CI and release job has a time limit, so a hung job stops within minutes instead of after GitHub's six-hour default.
 
 ## [0.8.4] — 2026-10-19
 

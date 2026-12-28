@@ -40,6 +40,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Gate on a GitHub Environment named "release" — lets you add
     # required reviewers / branch limits to releases later, and is the
     # environment the crates.io trusted-publisher config is scoped to.
