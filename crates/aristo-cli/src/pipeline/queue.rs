@@ -248,9 +248,10 @@ pub(crate) fn pop_next(qdir: &QueueDir) -> CliResult<Option<ClaimedTask>> {
 pub(crate) fn submit_done(qdir: &QueueDir, id: &AnnotationId) -> CliResult<()> {
     let path = qdir.claimed_path(id);
     // A worker can finish the current task before the next pop sees its
-    // old copy. Check the body: the old name can also be a local id.
+    // old copy, and a result can arrive without a pop. Check the body:
+    // the old name can also be a local id.
     let old_name = old_task_filename(id);
-    if old_name != QueueDir::task_filename(id) && path.is_file() {
+    if old_name != QueueDir::task_filename(id) {
         let old = qdir.pending_dir().join(&old_name);
         match fs::read_to_string(&old) {
             Ok(content) => {
@@ -582,6 +583,21 @@ mod tests {
             submit_done(&qdir, &task.id).unwrap();
 
             // The local id uses the very same filename, but is independent.
+            let next = pop_next(&qdir).unwrap().map(|task| task.id);
+            assert_eq!(next, (owner == "kanon__two").then(|| id(owner)));
+        }
+    }
+
+    #[test]
+    fn submitting_without_a_pop_drops_the_old_copy() {
+        let (_tmp, qdir) = fresh_qdir();
+        let old_name = qdir.pending_dir().join("kanon__two.toml");
+
+        // Queued by an earlier release; the result arrives without a pop.
+        for owner in ["kanon:two", "kanon__two"] {
+            fs::write(&old_name, format!("id = \"{owner}\"\n")).unwrap();
+            submit_done(&qdir, &id("kanon:two")).unwrap();
+
             let next = pop_next(&qdir).unwrap().map(|task| task.id);
             assert_eq!(next, (owner == "kanon__two").then(|| id(owner)));
         }

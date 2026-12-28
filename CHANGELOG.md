@@ -129,6 +129,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - aristo: re-anchored the three self proofs whose cited lines moved when the stack was merged again, so strict audit reports 9 fresh, 0 stale and 2 refuted.
 - cli: a verify or critique task queued for a canon-bound id such as `kanon:zero` before this update is still claimed after it, under its own id, instead of being dropped as removed from source.
 - cli: a verify or critique task queued again after this update goes to one worker, not two. A copy that an earlier release queued under the id's old file name, as for a canon-bound id such as `kanon:zero`, is dropped when a worker reaches it.
+- cli: a result submitted without a pop also clears a copy of its task that an earlier release queued under the id's old file name, so no worker is handed the finished task.
 - cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
 - core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
 - core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
