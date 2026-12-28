@@ -1,10 +1,12 @@
 ---
 name: aristo-instrumenting
-description: Teaches the coding agent how to apply `aristo::instrument` macros (`Inspect` derive, `expose_pub` attribute, `yield_point!` function-like) to make private state observable to verification harnesses without leaking it into the public API.
+description: "Teaches the coding agent how to apply Rust-only `aristo::instrument` macros (`Inspect` derive, `expose_pub` attribute, `yield_point!` function-like) to make private state observable to verification harnesses without leaking it into the public API."
 sdk_version: {{SDK_VERSION}}
 ---
 
-# Aristo instrumentation authoring
+# Aristo instrumentation authoring (Rust)
+
+Check `aristo lang --file <path>` first. For TS/JS, use `/aristo-authoring` for comment directives instead. Don't add Cargo features, run a Rust probe or translate these macros into decorators.
 
 When the user asks you to expose internal state for a verification or differential-testing harness, or when you proactively decide that an SUT (system-under-test) module needs harness-side observability, follow this guide.
 
@@ -137,7 +139,7 @@ Generates a `pub fn new_for_test(capacity: usize) -> Self { Self::new(capacity) 
 pub(crate) enum ParsedOp { Get(u64), Put(u64, Vec<u8>) }
 ```
 
-Same name, lifted visibility, `#[doc(hidden)]` added so the public-rustdoc surface stays clean.
+Same name, lifted visibility, `#[doc(hidden)]` added so the Rust crate's public rustdoc surface stays clean.
 
 **Impl-block form** — raises visibility on every method inside, in place. Associated consts / types are left unchanged:
 
@@ -335,4 +337,4 @@ When the user says "expose this for testing", "the harness needs to read X", "ad
 2. Apply the relevant convention rule (clone vs project; `_for_test` naming; label scheme).
 3. Wrap the macro invocation in `#[cfg_attr(feature = "<consumer-alias>", ...)]`.
 4. If introducing `yield_point!`, also write or update the harness-side `set_hook` callback.
-5. Verify with `cargo check --features <consumer-alias>` that the SUT compiles with instrumentation on and `cargo check` (no features) that it still compiles without.
+5. In the Rust SUT crate, verify with `cargo check --features <consumer-alias>` that the SUT compiles with instrumentation on and `cargo check` (no features) that it still compiles without.

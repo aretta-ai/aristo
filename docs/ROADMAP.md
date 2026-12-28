@@ -4,13 +4,13 @@
 
 **Phase 1** (the offline Rust SDK MVP — annotations, index, verify=neural, doc/graph/badge surfaces) shipped across milestones A–H and the v0.2.x patch series, closing at **v0.2.4**. See git history and CHANGELOG.md for the full slice ledger (slices 1–35 + post-MVP refinements).
 
-**Phase 2** opens here.
+**Current phase:** [TypeScript / JavaScript front-end](#typescript--javascript-front-end). The Phase 2 instrument plan below is retained for reference.
 
 ## How this roadmap relates to CLAUDE.md
 
 CLAUDE.md is the source of truth for **how we work** (commit size, semantic messages, test-first, full-check gating, plan-driven, annotation discipline, release cadence). This roadmap is the source of truth for **what we build, in what order**. When they disagree, CLAUDE.md wins.
 
-Two CLAUDE.md rules are load-bearing for this phase:
+Two CLAUDE.md rules were load-bearing for Phase 2:
 
 - **§12 / §12A — Specifications are the truth; promote spec before impl.** Each slice's trybuild cases (the `tests/ui/{pass,fail}/*.rs` fixtures) are the spec for that slice; they land before the codegen that turns them green.
 - **§11 — Release cadence.** Phase 2 closes with `chore(release): v0.2.5` + `git tag v0.2.5`. Per-slice commits stay small and semantic.
@@ -57,6 +57,38 @@ Total: **13–18 commits, ~3–4 weeks of focused work** under aristo's CLAUDE.m
 ### Verification target
 
 End-to-end success criterion: the Turso fork at `../turso-mvcc-diff` (branch `aretta-mvcc-differential-accessors`) builds clean under `cargo check --features differential-accessors -p turso_core --lib` once `aristo` v0.2.5 is published and the fork's `Cargo.toml` dep resolves. That run is owned by a separate orchestrator session (handoff §6); this branch's job is to ship the surface.
+
+---
+
+## TypeScript / JavaScript front-end
+
+Goal: let a TypeScript or JavaScript project write claims as line comments and use the same CLI, index, proofs and CI audit as Rust and C. **Alpha**; no separate SDK or release number assigned. See the [design record](./decisions/typescript-frontend.md).
+
+### Slice plan
+
+Landed means implemented in the Alpha checkout, not released. Scenario promotion and the final workspace gates are separate integration checks (§12 / §12A).
+
+| Slice | Status | Deliverable and checks |
+|---|---|---|
+| **TS1** | Landed · round 1 | Extract `// @aristo` directives, resolve targets and hash covered bytes. Golden corpus: attachment, continuation, drift, malformed input and decoys. |
+| **TS2** | Landed · rounds 1–2 | Walk all eight extensions. Gate TS/JS coverage on the first indexed annotation. Apply the same excludes to indexing, freshness and scoring. Compare unannotated mixed projects against Rust/C baselines. |
+| **TS3** | Landed · rounds 1–2 | Add TS/JS detection, syntax help, build excludes and quoted or unquoted site lookup. Cover setup through drift in the `lang_*typescript`, `init_typescript_project` and `ts_*` scenarios. |
+| **TS4** | Landed · round 1 | Build an independent TypeScript compiler oracle. Measure attachment, body hashes, false positives, crashes and walk time on real source, including a snapshot of an internal app. |
+| **TS5** | Landed · round 2 | Keep tree-sitter primary and add validated Oxc fallback with a parity guard. Parser comparison: 240,442/240,442 exact across nine corpora. |
+| **TS6** | Separate proposal | Pi agent target (`aristo install-skills --agent pi`), reviewed as its own product decision. |
+| **TS6a** | Landed · round 2 | Fix stale reads and label cached statusline counts. Distinguish strict freshness from opt-in evidence requirements; test missing history and tracked proof deletion. See the [cache and CI decision](./decisions/index-as-local-cache.md#4-wiring). |
+| **TS7** | In progress · round 3 | Exercise the internal app snapshot: author claims, delegate neural verification, edit a body and audit in CI. Resolve blocking or misleading results before closing. |
+
+### Follow-ups
+
+- Decide when to require neural evidence by default. Coordinate full-history checkout (`fetch-depth: 0`) with the starter workflow and CI action before changing the gate.
+- Resolve the `verify = true` default-method mismatch in [#122](https://github.com/aretta-ai/aristo/pull/122). Use `verify = "neural"` explicitly in the meantime.
+- Add safe C and TS/JS comment rewrites for `rename` and `lint --fix` with source-preservation tests. `canon accept` remains a database workflow, not part of this phase.
+- Decide whether to distribute prebuilt binaries through npm.
+
+### Verification target
+
+Re-run the Rust/C comparison, the corpus and CLI scenarios, then the §6 workspace checks, MSRV 1.88 and Aristo's own `lint --check`, `doc --check` and `verify --audit` gates. Measure `aristo stamp` on the internal app snapshot with thousands of directives before closing the phase.
 
 ---
 

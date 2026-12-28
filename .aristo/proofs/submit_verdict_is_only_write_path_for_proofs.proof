@@ -1,62 +1,140 @@
 [verdict]
-type = "verified"
+type = "counterexample"
 method = "neural"
 produced_at_text_hash = "sha256:083cd7c4b6f469bf5f11525a98cbf3f0340b6571b7b316e69dfcde63d136ee69"
-produced_at_body_hash = "sha256:476ab3733a15987f3ad0df829be69e009ac0afca3146a3a15bc875e645ad4367"
-produced_by = "aristo-neural-verifier@v0.0.6"
-attempts = 3
+produced_at_body_hash = "sha256:fd703e37d7c871b4076722d66e0f5250ab5589949ba8d61be1950bcd3ea3f1f5"
+produced_by = "aristo-neural-verifier@v0.8.4"
+attempts = 1
 property_kind = "invariant"
 
-[verified.proof]
-conclusion = "Every .aristo/proofs/<id>.proof file that lands on disk has passed the validate() schema gate, because submit-verdict is the sole creation path and apply-verdicts is the only path that may re-write an existing proof in-place, and both invoke validate() before any write."
+[counterexample.violation]
+description = "The first sentence claims exclusive creation of .aristo/proofs/<id>.proof files. In a writable workspace with live id foo and no foo.proof, aristo graph --out .aristo/proofs/foo.proof creates that exact file without submitting a verdict. The file contains unvalidated Mermaid, not an accepted verdict: apply discovers it and rejects it at parse time, after creation."
+violated_step_path = "0"
 
-[[verified.proof.steps]]
+[[counterexample.violation.trigger_steps]]
 path = "0"
-claim = "All proof-file writes in the CLI flow through write_proof_atomic, and every call site to write_proof_atomic invokes validate() and short-circuits on failure before writing."
-relation_to_parent = "decomposes"
+claim = "The graph command creates the previously absent proof file for foo independently of --submit-verdict. This violates file creation exclusivity, not the narrower rule that apply validates before accepting a verdict."
+relation_to_parent = "composes"
 subgoal_paths = [
     "0.0",
     "0.1",
+    "0.2",
 ]
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "composition"
-reason = "Sub-goals 0.0 (sole creation path = submit) and 0.1 (apply may only re-write after validate) jointly establish the conclusion via AND."
+reason = "The CLI accepts the active proof path as graph output, writes it even when absent, and the proof reader recognizes the resulting file by name before parsing its content."
 
-[[verified.proof.steps]]
+[[counterexample.violation.trigger_steps]]
 path = "0.0"
-claim = "run_submit_verdict is the only function in the codebase that creates a fresh .aristo/proofs/<id>.proof file, and it calls validate() prior to write_proof_atomic, returning early on any validator finding."
+claim = "Start at the root of a writable local Aristo workspace with one indexed neural intent foo, no existing proof and no active session. Invoke aristo graph --out .aristo/proofs/foo.proof. The default format is Mermaid and the destination is exactly foo's proof path."
 relation_to_parent = "decomposes"
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/submit.rs"
-lines = "73-125"
-code_text_hash = "sha256:f895c41e65ae54c440ad5576d8165b649087f74a017b51b093aa14317b5c3f8f"
-reason = "run_submit_verdict body: parse JSON → validate() at line 96 → on non-empty report eprintln+Err (lines 97-100) → stamp_ground_hashes → write_proof_atomic at line 111. The write only executes after the validator returns an empty report."
+file = "crates/aristo-cli/src/commands/verify/pending.rs"
+lines = "264-267"
+code_text_hash = "sha256:818c9aceda3e81f63bb9026b9bea424d76aa4adfafaa1f238019283d146ab49f"
+reason = "The local id foo maps to .aristo/proofs/foo.proof."
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "239-245"
-code_text_hash = "sha256:9da2e45afc41d46cf06e79c57c4952168beadf8e1365925921a22520985c8954"
-reason = "write_proof_atomic definition. Its only two callers in the crate are submit.rs:111 (creation) and apply.rs:75 (in-place re-write); no third writer exists."
+file = "crates/aristo-cli/src/lib.rs"
+lines = "516-527"
+code_text_hash = "sha256:94386802797f8025a4ea9abedd6e20bfe8f9c166e48c11f625ebaae339aeb0bd"
+reason = "Graph accepts --out as a PathBuf with no directory or suffix restriction and defaults to mermaid."
 
-[[verified.proof.steps]]
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/lib.rs"
+lines = "1088-1104"
+code_text_hash = "sha256:61f62fd2dbf6b99de695d192e5beeaa7d2e8946fe9c0d3468d73418dd526af0b"
+reason = "Dispatch forwards out unchanged to graph::run."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/stamp.rs"
+lines = "812-817"
+code_text_hash = "sha256:eb73baf0f87395a3b0bbaa0fd414f6f0c3db9abbba4d9fb670fc1e0d6a7c230d"
+reason = "A missing proof does not block loading the source index."
+
+[[counterexample.violation.trigger_steps]]
 path = "0.1"
-claim = "run_apply_verdicts only re-writes an existing proof after the same validate() function returns empty; on a non-empty report it pushes to rejections and continues without calling write_proof_atomic."
+claim = "Graph writes a fenced Mermaid block to that path. Even if the lone intent is omitted as an orphan, rendering emits the header. No ProofFile parsing or validate call guards these output bytes."
 relation_to_parent = "decomposes"
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "prior-step"
+path = "0.0"
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/graph/mod.rs"
+lines = "95-108"
+code_text_hash = "sha256:f043960e690ef87d45371476b714e3f1712680f9326fc2f6cc8b1b5719fb32dc"
+reason = "The graph is built and rendered even when standalone intents are filtered out."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/graph/mermaid.rs"
+lines = "12-17"
+code_text_hash = "sha256:62153999f41204a40336a7a6c26605817cbb5758c4c067261fb5c9263d504957"
+reason = "The output always starts with a Mermaid fence and flowchart TD."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/graph/mod.rs"
+lines = "110-127"
+code_text_hash = "sha256:0316055fb23be693360bd1fc11eb015361317ab39b62b1f19c6f8349bdad7d9f"
+reason = "Some(path) sends rendered text directly to atomic_write."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "273-295"
+code_text_hash = "sha256:6ef16ad7c5dd9b6ae1db20e642cb13f0db588058785aaf34462275cc3196ffb2"
+reason = "foo.proof is not a reserved staging name. The writer creates parent directories, writes a temporary file and renames it to the absent target without requiring it to exist."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/index.rs"
+lines = "301-314"
+code_text_hash = "sha256:f89bcaf9e8dc7471296a0b86b0e901ef910f97d4ce9ba6187ac5a7f362095a18"
+reason = "The staging-name check compares the last four bytes with .tmp, so foo.proof passes; create_write_temp creates a separate staging file in its parent directory."
+
+[[counterexample.violation.trigger_steps]]
+path = "0.2"
+claim = "The resulting file is in the active proof set: apply enumerates it and decodes foo, then records a TOML parse error. Rejection at read time does not prevent the creation in the previous step."
+relation_to_parent = "decomposes"
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "prior-step"
+path = "0.1"
+
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/apply.rs"
-lines = "41-80"
-code_text_hash = "sha256:d1ba197dbf364338c2a7fb61d1a23e10e1206f11971a1f595128a6c12e344459"
-reason = "Per-proof loop: read raw → ProofFile::parse → validate() at line 63 → on non-empty report push to rejections and `continue` (lines 64-68) → only on empty report do stamp_ground_hashes + conditional write_proof_atomic (lines 73-76) fire."
+lines = "256-271"
+code_text_hash = "sha256:484ab771ba0ec4d6c86981958d63b6d6b0bacf1cf37ed163cc981c9942a0dba8"
+reason = "The collector selects regular files by the proof extension, irrespective of contents."
 
-[[verified.proof.steps.grounds]]
+[[counterexample.violation.trigger_steps.grounds]]
 kind = "intent"
-id = "submit_validation_matches_apply_validation"
-at_text_hash = "sha256:c4506ca7cf8649dadb6b0b178ec20fb2430647c39e732a81835580b548e8ddea"
-relation = "composes"
-reason = "Sibling intent fixes the invariant that submit and apply call the SAME validate() function with the same rules, so the gate at apply.rs:63 is the same gate as at submit.rs:96."
+id = "proof_file_id_uses_colon_underscore_underscore"
+at_text_hash = "sha256:a3d155c4d0593856df81728cb65861745e7e2fc6bd6793140f68b5ac13bfcc81"
+relation = "instantiates"
+reason = "The plain stem foo decodes unchanged to the live id."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/verify/apply.rs"
+lines = "43-65"
+code_text_hash = "sha256:ab75ef7275bc998ae071895da6dd8490cf36ba72033674412143d2bdd42f4252"
+reason = "The reader records a parse error and continues before reaching validate; it does not remove the file."
+
+[[counterexample.violation.trigger_steps.grounds]]
+kind = "code"
+file = "crates/aristo-core/src/proof/mod.rs"
+lines = "62-66"
+code_text_hash = "sha256:7b1b388245525671762f57212a5057811646195ee4b20238b7b77daa1c9e0956"
+reason = "ProofFile::parse uses TOML, which cannot parse the opening Markdown fence."

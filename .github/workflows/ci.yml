@@ -16,6 +16,12 @@ on:
   push:
     branches: [main]
 
+# Every job here only reads the repository, so GITHUB_TOKEN gets read
+# access to its contents and nothing else. A job that needs more must
+# ask for it in its own `permissions` block.
+permissions:
+  contents: read
+
 # Cancel an in-flight run when a new commit is pushed to the same PR /
 # branch. Saves CI minutes on rapid iteration; the latest commit's
 # result is the only one that matters for merge.
@@ -141,3 +147,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.88
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace
+
+  # The TypeScript differential oracle (scripts/ts-oracle/) compares
+  # TypeScript/JavaScript extraction with the TypeScript compiler on real
+  # corpora. The corpora are too large for CI, so this job checks the
+  # harness itself: its unit tests, and its compiler targets against the
+  # golden fixtures in crates/aristo-core/tests/fixtures/ts_corpus/.
+  ts-oracle:
+    name: TypeScript oracle self-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix scripts/ts-oracle
+      - run: node --test scripts/ts-oracle/oracle.test.mjs
+      - run: node scripts/ts-oracle/golden.mjs
