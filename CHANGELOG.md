@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: blank lines after attributes detach a claim. A syntax error elsewhere no longer turns a raw string example into a directive.
+
 - C#: bare method selectors include tuple overloads in ambiguity checks. A matching partial implementation takes precedence over its declaration.
 
 - C#: select overloaded methods by parameter types and distinguish statement, property, type and local-function regions.

@@ -143,6 +143,36 @@ mod tests {
     use crate::index::CoveredRegion::*;
 
     #[test]
+    fn annotations_require_adjacent_declarations() {
+        let source =
+            "class C {\n// @aristo intent(\"value\")\n[System.Obsolete]\n\npublic int F() => 1; }";
+        let err = extract(source).unwrap_err().to_string();
+        assert!(err.contains("line 2: detached"), "{err}");
+        let adjacent = source.replace("\n\n", "\n/// Description\n");
+        assert_eq!(extract(&adjacent).unwrap()[0].body_hash, body_hash("1"));
+        let trailing = "class C {\nint F() => 1; // @aristo intent(\"trailing\")\nint G() => 2; }";
+        assert!(extract(trailing)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2: trailing"));
+    }
+
+    #[test]
+    fn recovered_code_distinguishes_raw_string_examples_from_claims() {
+        let source = r#"class C {
+            const string Doc = """
+                // @aristo intent("example")
+                """;
+            // @aristo intent("real")
+            string F() => Doc;
+            int bad = ;
+        }"#;
+        let rows = extract(source).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].body_hash, body_hash("Doc"));
+    }
+
+    #[test]
     fn syntax_boundaries() {
         let src = include_str!("../../../tests/fixtures/csharp/targets.cs");
         for source in [src.to_owned(), src.replace('\n', "\r\n")] {
