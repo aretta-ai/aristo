@@ -97,7 +97,7 @@ fn unhidden(
     dialect: TsDialect,
     found: Annotations,
 ) -> Result<Annotations, ExtractError> {
-    match directive::hidden(root, source, &found.rows) {
+    match directive::hidden(root, source, &found.rows, directive::Style::Slash) {
         None => Ok(found),
         Some(line) => oxc_fallback::resolve(root, source, dialect)
             .unwrap_or_else(|| Err(error(line, "@aristo directive hidden by a syntax error"))),
@@ -161,7 +161,7 @@ fn primary<'t>(
 ) -> Result<Annotations, ExtractError> {
     let mut found = Annotations::default();
     let mut names = None;
-    for directive in directive::directives(root, source) {
+    for directive in directive::directives(root, source, directive::Style::Slash) {
         let directive = directive.map_err(ExtractError::TsParse)?;
         let line = directive.line;
         let retry =
@@ -210,7 +210,7 @@ fn covered_bytes<'s>(target: &Target, source: &'s str, parser: &mut Parser) -> O
         targets::validate_after_decorators(target, source, parser)?;
     }
     let start = target.body.start_byte();
-    let mut end = code_end(target.body)?;
+    let mut end = directive::code_end(target.body)?;
     // The grammar models a bodiless ambient module's terminating
     // semicolon as a separate empty statement, unlike a function's.
     if node.kind() == "ambient_declaration"
@@ -227,21 +227,4 @@ fn covered_bytes<'s>(target: &Target, source: &'s str, parser: &mut Parser) -> O
         }
     }
     source.get(start..end)
-}
-
-#[aristo::intent(
-    "A trailing comment outside the final token never affects the body \
-     hash, even when the parser includes it in a block's byte range. \
-     Comments between the body's tokens remain verbatim.",
-    verify = "test",
-    id = "ts_body_ends_at_last_code_token"
-)]
-fn code_end(mut node: Node) -> Option<usize> {
-    while let Some(last) = node.child_count().checked_sub(1) {
-        node = node.child(last)?;
-        while node.kind() == "comment" {
-            node = node.prev_sibling()?;
-        }
-    }
-    Some(node.end_byte())
 }

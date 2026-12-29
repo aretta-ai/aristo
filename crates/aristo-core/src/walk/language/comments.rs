@@ -21,6 +21,8 @@ pub(super) fn extract(
     source: &str,
     language: &'static str,
     grammar: Language,
+    style: directive::Style,
+    adjacent: for<'t> fn(Node<'t>, Node<'t>, &str) -> Option<Node<'t>>,
     resolve: &Resolve<'_>,
     selector: &Selector,
 ) -> Result<Vec<ExtractedAnnotation>, SourceError> {
@@ -43,7 +45,7 @@ pub(super) fn extract(
     let root = tree.root_node();
     let mut rows = Vec::new();
     let mut index = None;
-    for directive in directive::directives(root, source) {
+    for directive in directive::directives(root, source, style) {
         let d = directive.map_err(error)?;
         let fail = |reason: &str| error(format!("line {}: {reason}", d.line));
         let target = if let Some(site) = &d.site {
@@ -54,7 +56,8 @@ pub(super) fn extract(
             *names::lookup(names, key, d.line)
                 .map_err(|_| fail(&format!("ambiguous @aristo site '{site}'")))?
         } else {
-            d.adjacent().map_err(error)?
+            adjacent(d.last, d.adjacent().map_err(error)?, source)
+                .ok_or_else(|| fail("detached or invalid @aristo target"))?
         };
         if target.has_error()
             || std::iter::successors(Some(target), Node::parent).any(|n| n.is_error())
@@ -63,8 +66,10 @@ pub(super) fn extract(
         }
         let (site, region, body) =
             resolve(target, source).ok_or_else(|| fail("unsupported @aristo target"))?;
+        let end = directive::code_end(body).ok_or_else(|| fail("empty body"))?;
         let text = source
-            .get(body.byte_range())
+            .get(body.start_byte()..end)
+            .filter(|text| !text.is_empty())
             .ok_or_else(|| fail("invalid body range"))?;
         let form = if region == CoveredRegion::Statement {
             AnnotationForm::Statement
@@ -81,7 +86,7 @@ pub(super) fn extract(
             text.to_owned(),
         ));
     }
-    if let Some(line) = directive::hidden(root, source, &rows) {
+    if let Some(line) = directive::hidden(root, source, &rows, style) {
         return Err(error(format!(
             "line {line}: @aristo directive hidden by a syntax error"
         )));

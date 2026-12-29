@@ -41,16 +41,40 @@ pub(super) fn nodes(root: Node) -> impl Iterator<Item = Node> {
     })
 }
 
+#[aristo::intent(
+    "A trailing comment outside the final token never affects the body \
+     hash, even when the parser includes it in a block's byte range. \
+     Comments between the body's tokens remain verbatim.",
+    verify = "test",
+    id = "ts_body_ends_at_last_code_token"
+)]
+pub(super) fn code_end(mut node: Node) -> Option<usize> {
+    while let Some(last) = node.child_count().checked_sub(1) {
+        node = node.child(last)?;
+        while node.kind() == "comment" {
+            node = node.prev_sibling()?;
+        }
+    }
+    Some(node.end_byte())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Style {
+    Slash,
+    Hash,
+}
+
 pub(super) fn directives<'s, 't: 's>(
     root: Node<'t>,
     source: &'s str,
+    style: Style,
 ) -> impl Iterator<Item = Result<Directive<Node<'t>>, String>> + 's {
     let mut consumed = 0;
     nodes(root).filter_map(move |n| {
         if n.kind() != "comment" || n.start_byte() < consumed {
             return None;
         }
-        let result = parse(n, source).transpose()?;
+        let result = parse(n, source, style).transpose()?;
         if let Ok(d) = &result {
             consumed = d.last.end_byte();
         }
@@ -58,12 +82,17 @@ pub(super) fn directives<'s, 't: 's>(
     })
 }
 
-pub(super) fn hidden(root: Node, source: &str, rows: &[ExtractedAnnotation]) -> Option<usize> {
+pub(super) fn hidden(
+    root: Node,
+    source: &str,
+    rows: &[ExtractedAnnotation],
+    style: Style,
+) -> Option<usize> {
     if !root.has_error() {
         return None;
     }
     // Rows are always in directive order.
-    spelled(root, source).find(|line| rows.binary_search_by_key(line, |a| a.line).is_err())
+    spelled(root, source, style).find(|line| rows.binary_search_by_key(line, |a| a.line).is_err())
 }
 
 pub(super) struct Directive<N> {
@@ -80,12 +109,15 @@ fn following(node: Node) -> Option<Node> {
     std::iter::successors(Some(node), Node::parent).find_map(|n| n.next_sibling())
 }
 
-fn comment<'s>(node: Node, source: &'s str) -> Option<&'s str> {
+fn comment<'s>(node: Node, source: &'s str, style: Style) -> Option<&'s str> {
     (node.kind() == "comment").then_some(())?;
     Some(
         source
             .get(node.byte_range())?
-            .strip_prefix("//")?
+            .strip_prefix(match style {
+                Style::Slash => "//",
+                Style::Hash => "#",
+            })?
             .trim_start(),
     )
 }
@@ -123,11 +155,16 @@ fn in_string(root: Node, row: usize, column: usize) -> bool {
 /// the text outside recognized literals. Only a parse can say which of them are comments, or
 /// whether a slash before the `//` closes a block comment or a regex. So a
 /// longer run of slashes counts too, unless it opens its line as `///` does.
-fn spelled<'a>(root: Node<'a>, source: &'a str) -> impl Iterator<Item = usize> + 'a {
+fn spelled<'a>(root: Node<'a>, source: &'a str, style: Style) -> impl Iterator<Item = usize> + 'a {
     source.lines().enumerate().filter_map(move |(row, line)| {
         line.match_indices(DIRECTIVE_MARKER)
             .any(|(at, _)| {
                 let before = line[..at].trim_end();
+                if style == Style::Hash {
+                    return before.ends_with('#')
+                        && opening(&line[at..]).is_some()
+                        && !in_string(root, row, at);
+                }
                 let head = before.trim_end_matches('/');
                 // ECMAScript reads a byte-order mark as whitespace.
                 let opens_line = head.chars().all(|c| c.is_whitespace() || c == '\u{feff}');
@@ -143,14 +180,15 @@ fn spelled<'a>(root: Node<'a>, source: &'a str) -> impl Iterator<Item = usize> +
 pub(super) fn parse<'t>(
     first: Node<'t>,
     source: &str,
+    style: Style,
 ) -> Result<Option<Directive<Node<'t>>>, String> {
-    let Some(text) = comment(first, source) else {
+    let Some(text) = comment(first, source, style) else {
         return Ok(None);
     };
     let directive = parse_with(first, first.start_position().row + 1, text, |last| {
         let next =
             following(last).filter(|n| n.start_position().row == last.end_position().row + 1)?;
-        Some((next, comment(next, source)?))
+        Some((next, comment(next, source, style)?))
     })?;
     if let Some(d) = &directive {
         if d.site.is_none() && !crate::walk::starts_line(source, first.start_byte()) {
@@ -320,6 +358,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_hash_comment_does_not_start_a_slash_directive() {
+        let source = "# @aristo intent(\"hash\")\n// @aristo intent(\"slash\")";
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let lines = |style| spelled(tree.root_node(), source, style).collect::<Vec<_>>();
+        assert_eq!(lines(Style::Slash), [2]);
+        assert_eq!(lines(Style::Hash), [1]);
+    }
+
+    #[test]
     fn comments_are_visited_once_in_order() {
         let source = "// @aristo intent(\"claim\",\n// id=\"foo\")\n// @aristo assume(\"check\")\nfunction f() {}";
         let mut parser = tree_sitter::Parser::new();
@@ -327,7 +378,7 @@ mod tests {
             .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
             .unwrap();
         let tree = parser.parse(source, None).unwrap();
-        let lines: Vec<_> = directives(tree.root_node(), source)
+        let lines: Vec<_> = directives(tree.root_node(), source, Style::Slash)
             .map(|d| d.unwrap().line)
             .collect();
         assert_eq!(lines, [1, 3]);
