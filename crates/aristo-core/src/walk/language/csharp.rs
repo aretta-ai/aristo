@@ -11,10 +11,16 @@ pub(super) const LANGUAGE: SourceLanguage = SourceLanguage {
     name: "C#",
     extensions: &["cs"],
     syntax: super::Syntax::Inline(
-        r#"# Aristo annotation syntax — C#
+        r#"# Aristo annotation syntax — C# (alpha)
+class Cart {
+    // @aristo assume("The quantity is initialized.")
+    // @aristo intent("Empty means a quantity of zero.", verify = "neural", id = "empty_is_zero")
+    bool Empty(int quantity) => quantity == 0;
+}
 
-  // @aristo intent("An hour has sixty minutes.", verify = "neural", id = "minutes")
-  public int Minutes() => 60;
+Use consecutive // lines with no blank before the declaration or statement.
+For a named target put site = "Cart.Empty(int)" before the claim text.
+Use explicit stable ids for overloads. A partial type claim covers one declaration.
 "#,
     ),
     infer_from_source: true,

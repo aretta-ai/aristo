@@ -15,14 +15,24 @@ struct Example {
     statement: &'static str,
 }
 
-const EXAMPLES: &[Example] = &[Example {
-    file: "example.ts",
-    prefix: "//",
-    source: "FIRST\nfunction read(x: number) BLOCK\nLAST",
-    name: "read",
-    body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
-    statement: "return x;",
-}];
+const EXAMPLES: &[Example] = &[
+    Example {
+        file: "example.ts",
+        prefix: "//",
+        source: "FIRST\nfunction read(x: number) BLOCK\nLAST",
+        name: "read",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
+    Example {
+        file: "example.cs",
+        prefix: "//",
+        source: "class Box {\nFIRST\nint Read(int x) BLOCK\nLAST\n}",
+        name: "Box.Read(int)",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
+];
 
 impl Example {
     fn claim(&self, args: &str) -> String {

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- lang: the C# syntax sheet includes a runnable example, overload selection and partial types.
+
 - C#: scan for a file-scoped namespace once, keeping named selectors fast even in large files without a namespace.
 
 - C#: blank lines after attributes detach a claim. A syntax error elsewhere no longer turns a raw string example into a directive.
