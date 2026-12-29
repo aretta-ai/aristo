@@ -34,6 +34,8 @@ toml = "0.8"
 # runs after the preprocessor has stripped every comment.
 tree-sitter = "0.24"
 tree-sitter-c = "0.23"
+# Grammar ABI 14, as required by tree-sitter 0.24.
+tree-sitter-c-sharp = "=0.23.1"
 # TypeScript / JavaScript front-end: one crate ships both the TypeScript and
 # TSX grammars (TSX also parses plain JavaScript and JSX).
 tree-sitter-typescript = "0.23"
