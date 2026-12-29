@@ -260,3 +260,13 @@ fn go_counts_implementations_not_declarations() {
         2,
     );
 }
+
+#[test]
+fn c_counts_definitions_but_not_prototypes() {
+    coverage("a.c", "int f(void); int g(void) { return 0; }", 1);
+    coverage(
+        "a.h",
+        "#pragma once\nstatic inline int h(void) { return 1; }",
+        1,
+    );
+}

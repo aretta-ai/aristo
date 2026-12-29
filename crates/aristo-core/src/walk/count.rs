@@ -4,8 +4,8 @@
 //! Sister to [`crate::walk::fs`]; reuses the same root-walk skip set
 //! (`target/`, `.git/`, `.aristo/`, `node_modules/`) and exclude-glob
 //! filter so an `aristo badge` invocation sees the same source tree that
-//! `aristo stamp` would index. Rust uses `syn`; TypeScript and JavaScript
-//! use tree-sitter. No extraction, no hashing. C is not counted.
+//! `aristo stamp` would index. Rust uses `syn`; comment languages use their
+//! registered tree-sitter grammar. No extraction, no hashing.
 //!
 //! Counting rules (per `docs/decisions/badge-tier-scheme.md` D7):
 //!
@@ -48,7 +48,7 @@ use crate::walk::language::{language_for_extension, Counter};
 /// runs and machines.
 pub type FnCountByModule = BTreeMap<PathBuf, u32>;
 
-/// Walk `root`, parse Rust and TypeScript / JavaScript, and count behaviour-bearing
+/// Walk `root`, parse supported sources, and count behaviour-bearing
 /// functions per file. See module docs for the inclusion rules.
 pub fn count_fns_per_module(root: &Path) -> Result<FnCountByModule, FsWalkError> {
     count_fns_per_module_with(root, &WalkOptions::none())
@@ -68,7 +68,7 @@ pub fn count_fns_per_module_with(
     "Only Rust files reach the Rust parser. TypeScript and JavaScript \
      count implementations, never signatures or test files; parse errors \
      elsewhere in the file do not invalidate that count. C sources and \
-     headers participate in freshness checks but not function counts.",
+     headers contribute definitions, not prototypes.",
     verify = "test",
     id = "count_fns_processes_rust_files_only"
 )]
@@ -633,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn count_fns_per_module_skips_c_files_without_erroring() {
+    fn count_fns_per_module_handles_c_files_outside_the_rust_parser() {
         // Regression: the freshness walk includes `.c`/`.h`, but the Rust
         // fn-counter must skip them — a `.c` file next to Rust source once
         // blew up `aristo status` / `metrics` with a syn parse error.
@@ -646,7 +646,9 @@ mod tests {
         );
         write(tmp.path(), "include/api.h", "int api(void);");
         let counts = count_fns_per_module(tmp.path()).unwrap();
-        assert_eq!(counts.len(), 1, "only the .rs file is counted");
+        assert_eq!(counts.len(), 3);
+        assert_eq!(counts.get(Path::new("src/db.c")), Some(&1));
+        assert_eq!(counts.get(Path::new("include/api.h")), Some(&0));
         assert_eq!(counts.get(&PathBuf::from("src/lib.rs")), Some(&1));
     }
 }
