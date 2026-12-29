@@ -29,7 +29,16 @@ Use explicit stable ids for overloads. A partial type claim covers one declarati
     strict_utf8: false,
     extract: |s| {
         let ns = FileNamespace::new();
-        comments::extract(s, "C#", grammar(), &|n, src| region(n, src, &ns))
+        comments::extract(
+            s,
+            "C#",
+            grammar(),
+            &|n, src| region(n, src, &ns),
+            &comments::Selector {
+                normalize: unescape,
+                identify: selector,
+            },
+        )
     },
     counter: Counter::Tree {
         grammar,
@@ -125,23 +134,83 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
             source[name.byte_range()].to_owned()
         };
         if let Some(params) = n.child_by_field_name("parameters").filter(|_| callable(n)) {
-            let mut cursor = params.walk();
-            let mut types: Vec<_> = params
-                .named_children(&mut cursor)
-                .filter(|p| p.kind() == "parameter")
-                .filter_map(|p| p.child_by_field_name("type"))
-                .map(|ty| &source[ty.byte_range()])
-                .collect();
-            // A trailing params array's fields live on the parameter list itself.
-            if let Some(ty) = params.child_by_field_name("type") {
-                types.push(&source[ty.byte_range()]);
-            }
-            part.push_str(&format!("({})", types.join(",")));
+            part.push_str(&parameters(params, source));
         }
         names.push(part);
     }
     names.reverse();
     names.join(".")
+}
+
+fn parameters(params: Node, source: &str) -> String {
+    let mut cursor = params.walk();
+    let mut types: Vec<_> = params
+        .named_children(&mut cursor)
+        .filter(|p| p.kind() == "parameter")
+        .filter_map(|p| p.child_by_field_name("type"))
+        .map(|ty| &source[ty.byte_range()])
+        .collect();
+    // A trailing params array's fields live on the parameter list itself.
+    if let Some(ty) = params.child_by_field_name("type") {
+        types.push(&source[ty.byte_range()]);
+    }
+    format!("({})", types.join(","))
+}
+
+fn unescape(name: &str) -> String {
+    name.replace('@', "")
+}
+
+// The public display matches Roslyn's source spelling. Identity also
+// includes each owner's generic arity, interface and passing modes.
+fn selector(node: Node, name: &str, source: &str) -> (String, Option<String>) {
+    let bare = node
+        .child_by_field_name("parameters")
+        .filter(|_| callable(node))
+        .and_then(|params| name.strip_suffix(&parameters(params, source)))
+        .map(str::to_owned);
+    let mut key = unescape(name);
+    for owner in std::iter::successors(Some(node), Node::parent) {
+        if owner.child_by_field_name("name").is_none() {
+            continue;
+        }
+        key.push('|');
+        key.push_str(owner.kind());
+        for part in owner.named_children(&mut owner.walk()) {
+            match part.kind() {
+                "type_parameter_list" => {
+                    let arity = part
+                        .named_children(&mut part.walk())
+                        .filter(|n| n.kind() == "type_parameter")
+                        .count();
+                    key.push_str(&format!("<{arity}>"));
+                }
+                "explicit_interface_specifier" => key.push_str(&source[part.byte_range()]),
+                "parameter_list" if callable(owner) => {
+                    for p in part
+                        .named_children(&mut part.walk())
+                        .filter(|n| n.kind() == "parameter")
+                    {
+                        key.push(',');
+                        if p.child_by_field_name("type").is_none() {
+                            key.push_str(&source[p.byte_range()]);
+                        }
+                        for modifier in p
+                            .named_children(&mut p.walk())
+                            .filter(|n| n.kind() == "modifier")
+                        {
+                            let mode = &source[modifier.byte_range()];
+                            if matches!(mode, "ref" | "in" | "out") {
+                                key.push_str(mode);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (key, bare)
 }
 
 #[cfg(test)]
@@ -154,6 +223,27 @@ mod tests {
     }
     use crate::hash::body_hash;
     use crate::index::CoveredRegion::*;
+
+    #[test]
+    fn selectors_keep_distinct_callables_even_when_display_names_match() {
+        for (decls, site) in [
+            ("abstract class C { public abstract int F(int n); public int F(ref int n) => 2; }", "C.F(int)"),
+            ("abstract class C { public abstract int F(); public int F<T>() => 2; }", "C.F()"),
+            ("abstract class C { public abstract int F(); } class C<T> { public int F() => 2; }", "C.F"),
+            ("interface I { int F(); } abstract class C : I { public abstract int F(); int I.F() => 2; }", "C.F"),
+            ("class C { int @F(int x) => 1; int F(float x) => 2; }", "C.F"),
+            ("class C { int F(int x) => 1; int F((int /*)*/,int) x) => 2; }", "C.F"),
+            ("abstract class C { public abstract int F(); public int F(__arglist) => 2; }", "C.F"),
+            ("partial class C { partial void F(int n); partial void F(int n) {} partial void F<T>(int n); }", "C.F"),
+            ("class C { public int F { get; } } class C<T> { public int F() => 2; }", "C.F"),
+        ] {
+            let src = format!("{decls}\n// @aristo intent(site=\"{site}\", \"which?\")");
+            let err = extract(&src).expect_err(&src).to_string();
+            assert!(err.contains("line 2: ambiguous"), "{src}: {err}");
+        }
+        let src = "class C { int @F(int i) => 1; int F(float n) => 2; }\n// @aristo intent(site=\"C.F(int)\", \"integer\")";
+        assert_eq!(extract(src).unwrap()[0].body_hash, body_hash("1"));
+    }
 
     #[test]
     fn annotations_require_adjacent_declarations() {

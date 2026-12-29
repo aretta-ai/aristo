@@ -10,11 +10,19 @@ use tree_sitter::{Language, Node, Parser};
 pub(super) type Target<'t> = (String, CoveredRegion, Node<'t>);
 type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
 
+/// A printed site is not an overload key. All spellings must agree on
+/// one identity before a definition can take precedence over a signature.
+pub(super) struct Selector {
+    pub normalize: fn(&str) -> String,
+    pub identify: fn(Node, &str, &str) -> (String, Option<String>),
+}
+
 pub(super) fn extract(
     source: &str,
     language: &'static str,
     grammar: Language,
     resolve: &Resolve<'_>,
+    selector: &Selector,
 ) -> Result<Vec<ExtractedAnnotation>, SourceError> {
     if !source.contains(directive::DIRECTIVE_MARKER) {
         return Ok(Vec::new());
@@ -39,13 +47,12 @@ pub(super) fn extract(
         let d = directive.map_err(error)?;
         let fail = |reason: &str| error(format!("line {}: {reason}", d.line));
         let target = if let Some(site) = &d.site {
-            let (names, aliases) = index.get_or_insert_with(|| selectors(root, source, resolve));
-            let key = if aliases.contains_key(site) {
-                names::lookup(aliases, site, d.line).map_err(error)?
-            } else {
-                site
-            };
-            *names::lookup(names, key, d.line).map_err(error)?
+            let (names, aliases) =
+                index.get_or_insert_with(|| selectors(root, source, resolve, selector));
+            let spelling = (selector.normalize)(site);
+            let key = names::lookup(aliases, &spelling, d.line).map_err(error)?;
+            *names::lookup(names, key, d.line)
+                .map_err(|_| fail(&format!("ambiguous @aristo site '{site}'")))?
         } else {
             d.adjacent().map_err(error)?
         };
@@ -82,25 +89,11 @@ pub(super) fn extract(
     Ok(rows)
 }
 
-/// Drop the final parameter list only. A tuple can introduce nested
-/// parentheses, and a local function's enclosing signature is part of its name.
-fn bare_site(name: &str) -> Option<&str> {
-    let mut nested = 0;
-    for (offset, ch) in name.strip_suffix(')')?.char_indices().rev() {
-        match ch {
-            ')' => nested += 1,
-            '(' if nested == 0 => return Some(&name[..offset]),
-            '(' => nested -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
 fn selectors<'t>(
     root: Node<'t>,
     source: &str,
     resolve: &Resolve<'_>,
+    selector: &Selector,
 ) -> (names::Index<Node<'t>>, names::Index<String>) {
     let mut aliases = names::Index::new();
     let mut index = names::Index::new();
@@ -112,11 +105,17 @@ fn selectors<'t>(
             continue;
         }
         if let Some((_, name)) = site.split_once(' ') {
-            let signature = region == CoveredRegion::Function && node == body;
-            names::record(&mut index, name.to_owned(), signature, node);
-            if let Some(base) = bare_site(name) {
-                names::record(&mut aliases, base.to_owned(), false, name.to_owned());
+            let declaration = region == CoveredRegion::Function && node == body;
+            let (key, alias) = (selector.identify)(node, name, source);
+            for spelling in std::iter::once(name).chain(alias.as_deref()) {
+                names::record(
+                    &mut aliases,
+                    (selector.normalize)(spelling),
+                    false,
+                    key.clone(),
+                );
             }
+            names::record(&mut index, key, declaration, node);
         }
     }
     (index, aliases)
