@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: detect a CMake project from sources under subdirectories even when the only script at the root is Python.
+
 - C++: name a conversion operator by its conversion type, distinguishing it from an overloaded call operator.
 
 - C++: defaulted and deleted methods cover the declaration and prevent ambiguous selectors from picking a different constructor.

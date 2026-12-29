@@ -1,7 +1,7 @@
 //! C++ methods have the same site inside and outside their class template.
 
 use super::comments::{self, Target};
-use super::{c_function_body, root_file, Counter, SourceLanguage, Syntax};
+use super::{c_function_body, Counter, SourceLanguage, Syntax};
 use crate::index::CoveredRegion;
 use crate::walk::directive::Style;
 use tree_sitter::Node;
@@ -29,7 +29,18 @@ Use adjacency for overloads. Macros and build flags are not evaluated.
     ),
     infer_from_source: true,
     ignored_dirs: &[],
-    manifest: |root| root_file(root, EXTENSIONS).and_then(|_| super::c_signal(root)),
+    manifest: |root| {
+        let signal = super::c_signal(root)?;
+        crate::walk::walk_for_freshness(root)
+            .ok()?
+            .iter()
+            .any(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| EXTENSIONS.contains(&ext))
+            })
+            .then_some(signal)
+    },
     build_output: &["**/build/**", "**/cmake-build-*/**"],
     strict_utf8: false,
     extract: |s| {

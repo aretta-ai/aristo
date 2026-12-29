@@ -363,7 +363,8 @@ fn explicit_c_selector_prefers_an_implementation_to_its_prototype() {
 #[test]
 fn cpp_counts_methods_in_cmake_projects_with_helper_scripts() {
     let dir = tempfile::tempdir().unwrap();
-    for file in ["CMakeLists.txt", "generate.py", "box.hpp"] {
+    fs::create_dir(dir.path().join("src")).unwrap();
+    for file in ["CMakeLists.txt", "generate.py", "src/box.hpp"] {
         fs::write(dir.path().join(file), "").unwrap();
     }
     let (language, signal) = aristo_core::walk::language::detect_project(dir.path()).unwrap();
