@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: single function prototypes cover their signatures. Explicit names prefer a matching definition, never a local tag or an unrelated declaration.
+
 - C: follow the declarator nearest the name, including parenthesized names and functions that return function pointers.
 
 - C: write a claim in one block comment or consecutive line comments. Macro replacement text cannot attach to a later item; codegen remains line-only.

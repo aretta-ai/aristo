@@ -82,6 +82,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         }
     }
 
+    unique_sites(&items, &mut by_name);
     if let Some(line) = macro_directive(root, source, &mut parser) {
         return Err(ExtractError::CParse(format!(
             "line {line}: @aristo directive inside a macro definition"
@@ -149,7 +150,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     for d in claims {
         if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
             return Err(ExtractError::CParse(format!(
-                "line {}: unknown or unsupported @aristo target",
+                "line {}: unknown, ambiguous or unsupported @aristo target",
                 d.line
             )));
         }
@@ -189,6 +190,33 @@ fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim
         .binary_search_by_key(&node.start_byte(), |d| d.first.start_byte())
         .ok()?;
     claims.get(idx)
+}
+
+/// A bare selector cannot distinguish a type tag from a function of
+/// the same name. Only a single implementation can displace a prototype.
+fn unique_sites(items: &[CItem], by_name: &mut HashMap<String, usize>) {
+    if by_name.len() == items.len() {
+        return;
+    }
+    for (idx, item) in items.iter().enumerate() {
+        let Some(first) = by_name.get_mut(&item.name) else {
+            continue;
+        };
+        if *first == idx {
+            continue;
+        }
+        let previous = &items[*first];
+        if item.region == previous.region {
+            let declared = |item: &CItem| item.body.kind() == "declaration";
+            if declared(item) != declared(previous) {
+                if declared(previous) {
+                    *first = idx;
+                }
+                continue;
+            }
+        }
+        by_name.remove(&item.name);
+    }
 }
 
 /// Resolve one contiguous run of directives to their target items and push the
@@ -766,9 +794,13 @@ struct CItem<'t> {
 /// definitions (covered region = the `{ ... }` field / enumerator list).
 fn c_item<'t>(node: &Node<'t>, source: &str) -> Option<CItem<'t>> {
     match node.kind() {
-        "function_definition" => {
+        "function_definition" | "declaration" => {
             let name = c_function_name(node, source)?;
-            let body = node.child_by_field_name("body")?;
+            let body = if node.kind() == "declaration" {
+                *node
+            } else {
+                node.child_by_field_name("body")?
+            };
             Some(CItem {
                 site: format!("fn {name}"),
                 name,
@@ -952,14 +984,19 @@ mod tests {
 
     #[test]
     fn uncertain_declarators_never_stand_in_for_a_file_scope_function() {
-        for (line, src) in [
-            (4, "#define API(n) n(void)\nint (API)(void);\nint API(load) { return 1; }\n// @aristo intent(site=\"API\", \"load\")"),
-            (2, "int ad(void);\n// @aristo intent(site=\"ad\", \"only ad\")\nint re\\\nad(void) { return 1; }"),
-            (2, "#define EXPORT(n) n(void)\n// @aristo intent(\"load\")\nint EXPORT(load) { return 2; }"),
+        for (decl, implementation, site) in [
+            ("int (API)(void);", "int API(load) { return 1; }", "API"),
+            ("int ad(void);", "int re\\\nad(void) { return 1; }", "ad"),
         ] {
-            let err = extract_from_c_source(src).unwrap_err();
-            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+            let src = format!("#define API(n) n(void)\n{decl}\n{implementation}\n// @aristo intent(site=\"{site}\", \"declaration\")");
+            let rows = extract(&src);
+            assert_eq!(rows[0].body_hash, crate::hash::body_hash(decl), "{src}");
         }
+        let src = "#define EXPORT(n) n(void)\n// @aristo intent(\"load\")\nint EXPORT(load) { return 2; }";
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2:"));
     }
 
     #[test]
@@ -1044,6 +1081,37 @@ mod tests {
         ] {
             let rows = extract(&format!("// @aristo intent(\"max\")\n{src}"));
             assert_eq!(rows[0].site, "fn max");
+        }
+    }
+
+    #[test]
+    fn only_file_scope_declarations_participate_in_explicit_lookups() {
+        let source = "// @aristo intent(site=\"open\", \"external\")\nint open(const char *name);\nint other(void) { struct open { int count; }; return 1; }";
+        let rows = extract(source);
+        assert_eq!(rows[0].site, "fn open");
+        assert_eq!(
+            rows[0].body_hash,
+            crate::hash::body_hash("int open(const char *name);")
+        );
+        let source = format!("{source}\nint open(const char *name) {{ return 3; }}");
+        assert_eq!(
+            extract(&source)[0].body_hash,
+            crate::hash::body_hash("{ return 3; }")
+        );
+    }
+
+    #[test]
+    fn distinct_declarations_cannot_share_a_bare_selector() {
+        for declarations in [
+            "int f(void) { return 1; }\nint f(void) { return 2; }",
+            "struct f { int x; };\nint f(struct f *);",
+            "struct f { int x; };\nint f(struct f *x) { return x->x; }",
+        ] {
+            let src = format!("// @aristo intent(site=\"f\", \"named\")\n{declarations}");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 1:"));
         }
     }
 
