@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: reject unexpanded or line-spliced function names and never attach nested statements to an outer function.
+
 - C: trailing, malformed and unresolved claims report their line, including macro replacement lists and declarations whose names depend on macro expansion.
 
 - core: the comment parser now exposes the same ordered directive stream and line diagnostics to source walkers.

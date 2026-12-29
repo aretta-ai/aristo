@@ -71,6 +71,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         .ok_or_else(|| ExtractError::CParse("tree-sitter returned no parse tree".to_string()))?;
     let root = tree.root_node();
     let src_bytes = source.as_bytes();
+    let uncertain = uncertain_functions(root, source);
 
     // Pass 1: index every top-level item — by bare name (for `site = "..."`,
     // which may target an item defined anywhere in the file) and by start row
@@ -80,6 +81,9 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     let mut item_at_row: HashMap<usize, usize> = HashMap::new();
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
+        if uncertain.contains(&child.id()) {
+            continue;
+        }
         if let Some(item) = c_item(&child, source) {
             let idx = items.len();
             // First definition wins on a duplicate name (C forbids two anyway;
@@ -161,7 +165,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             run.clear();
             last_directive_row = None;
             // Statement-form directives live inside function bodies; descend.
-            if child.kind() == "function_definition" {
+            if child.kind() == "function_definition" && !uncertain.contains(&child.id()) {
                 if let Some(name) = c_function_name(&child, source) {
                     let site = format!("fn {name}");
                     if let Some(body) = child.child_by_field_name("body") {
@@ -369,6 +373,9 @@ fn walk_stmt_directives(
     source: &str,
     found: &mut Vec<ExtractedAnnotation>,
 ) {
+    if block.kind() == "function_definition" {
+        return;
+    }
     let mut run: Vec<CPendingDirective> = Vec::new();
     let mut cursor = block.walk();
     // `named_children` skips the `{ } ;` punctuation tokens, so every
@@ -969,6 +976,68 @@ fn type_keyword(spec: &Node) -> Option<&'static str> {
     }
 }
 
+/// Tree-sitter sees the source before line splicing and macro expansion.
+/// Keep the affected declarations out of both the item and statement walks.
+/// An export qualifier is harmless; expanding the declarator itself is not.
+pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+    let mut macros = HashMap::new();
+    let mut uncertain = std::collections::HashSet::new();
+    if !source.contains(['#', '\\']) {
+        return uncertain;
+    }
+    for part in super::directive::nodes(root) {
+        match part.kind() {
+            "preproc_function_def" | "preproc_def" => {
+                if let Some(name) = part.child_by_field_name("name") {
+                    macros.insert(
+                        &source[name.byte_range()],
+                        part.kind() == "preproc_function_def",
+                    );
+                }
+            }
+            "identifier" | "field_identifier" => {
+                let before = &source[..part.start_byte()];
+                let after = &source[part.end_byte()..];
+                let spliced = before
+                    .strip_suffix("\\\n")
+                    .or_else(|| before.strip_suffix("\\\r\n"))
+                    .is_some_and(|s| s.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+                    || after
+                        .strip_prefix("\\\n")
+                        .or_else(|| after.strip_prefix("\\\r\n"))
+                        .is_some_and(|s| s.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+                let invoked = macros
+                    .get(&source[part.byte_range()])
+                    .is_some_and(|function| {
+                        !function
+                            || part
+                                .parent()
+                                .is_some_and(|n| n.kind() == "function_declarator")
+                    });
+                if !invoked && !spliced {
+                    continue;
+                }
+                for parent in std::iter::successors(part.parent(), Node::parent) {
+                    match parent.kind() {
+                        "function_definition" | "declaration" | "field_declaration" => {
+                            uncertain.insert(parent.id());
+                            break;
+                        }
+                        "function_declarator"
+                        | "qualified_identifier"
+                        | "pointer_declarator"
+                        | "parenthesized_declarator"
+                        | "reference_declarator" => {}
+                        _ => break,
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    uncertain
+}
+
 /// Resolve a `function_definition`'s name by descending its declarator chain
 /// (`pointer_declarator` / `parenthesized_declarator` wrappers for
 /// pointer-returning functions) down to the `function_declarator`'s identifier.
@@ -1010,6 +1079,25 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn uncertain_declarators_never_stand_in_for_a_file_scope_function() {
+        for (line, src) in [
+            (4, "#define API(n) n(void)\nint (API)(void);\nint API(load) { return 1; }\n// @aristo intent(site=\"API\", \"load\")"),
+            (2, "int ad(void);\n// @aristo intent(site=\"ad\", \"only ad\")\nint re\\\nad(void) { return 1; }"),
+            (2, "#define EXPORT(n) n(void)\n// @aristo intent(\"load\")\nint EXPORT(load) { return 2; }"),
+        ] {
+            let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+        }
+    }
+
+    #[test]
+    fn nested_statement_cannot_borrow_an_outer_function_site() {
+        let src = "int outer(void) {\nint inner(void) {\n// @aristo intent(\"inner\")\nreturn 3;\n}\nreturn inner();\n}";
+        let err = extract_from_c_source(src).unwrap_err();
+        assert!(err.to_string().contains("line 3:"), "{err}");
     }
 
     #[test]
