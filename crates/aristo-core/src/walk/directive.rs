@@ -61,6 +61,7 @@ pub(super) fn code_end(mut node: Node) -> Option<usize> {
 pub(super) enum Style {
     Slash,
     Hash,
+    C,
 }
 
 pub(super) fn directives<'s, 't: 's>(
@@ -115,7 +116,7 @@ fn comment<'s>(node: Node, source: &'s str, style: Style) -> Option<&'s str> {
         source
             .get(node.byte_range())?
             .strip_prefix(match style {
-                Style::Slash => "//",
+                Style::Slash | Style::C => "//",
                 Style::Hash => "#",
             })?
             .trim_start(),
@@ -192,6 +193,9 @@ fn in_string(root: Node, row: usize, column: usize, style: Style) -> bool {
                 n.kind(),
                 "raw_string_literal" | "string_literal" | "verbatim_string_literal"
             ) || (style == Style::Hash && n.kind() == "string")
+                // C replacement lists are parsed separately for real comment
+                // tokens, since the outer tree cannot see their literals.
+                || (style == Style::C && n.kind() == "preproc_arg")
         })
 }
 
@@ -208,6 +212,9 @@ fn spelled<'a>(root: Node<'a>, source: &'a str, style: Style) -> impl Iterator<I
                     return before.ends_with('#')
                         && opening(&line[at..]).is_some()
                         && !in_string(root, row, at, style);
+                }
+                if style == Style::C && before.ends_with("/*") {
+                    return opening(&line[at..]).is_some() && !in_string(root, row, at, style);
                 }
                 let head = before.trim_end_matches('/');
                 // ECMAScript reads a byte-order mark as whitespace.
@@ -226,10 +233,23 @@ pub(super) fn parse<'t>(
     source: &str,
     style: Style,
 ) -> Result<Option<Directive<Node<'t>>>, String> {
-    let Some(text) = comment(first, source, style) else {
+    let block = (style == Style::C && first.kind() == "comment")
+        .then(|| {
+            source[first.byte_range()]
+                .strip_prefix("/*")?
+                .strip_suffix("*/")
+        })
+        .flatten();
+    let Some(text) = block
+        .map(str::trim)
+        .or_else(|| comment(first, source, style))
+    else {
         return Ok(None);
     };
     let directive = parse_with(first, first.start_position().row + 1, text, |last| {
+        if block.is_some() {
+            return None;
+        }
         let next =
             following(last).filter(|n| n.start_position().row == last.end_position().row + 1)?;
         Some((next, comment(next, source, style)?))

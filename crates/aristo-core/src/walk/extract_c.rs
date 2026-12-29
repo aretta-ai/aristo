@@ -1,6 +1,6 @@
 //! Parse a C source string and extract every Aristo comment-directive annotation.
 //!
-//! C has no attribute syntax, so annotations ride in **line-comment directives**
+//! C has no attribute syntax, so annotations ride in **comment directives**
 //! placed on the line immediately above the function they describe:
 //!
 //! ```c
@@ -25,17 +25,15 @@
 //!   `site` attaches to the item on the line directly below it (a blank-line gap
 //!   detaches it). A directive whose first argument is `site = "name"` instead
 //!   attaches to the function or type named `name` anywhere in the file — the
-//!   escape hatch for macro-defined or doc-comment-separated targets adjacency
-//!   can't reach.
-//! - **Block comments `/* ... */` are not directives** — only `//` line comments,
-//!   because a block comment can float anywhere (mid-expression, mid-argument).
+//!   escape hatch for targets adjacency can't reach. Macros are not expanded.
+//! - Use consecutive `//` lines or a single `/* @aristo ... */` block.
+//!   Code generation still uses only line comments.
 //! - **The covered region is the item's brace-delimited body** (`{ ... }`) — a
 //!   function's block, or a type's field / enumerator list — hashed verbatim,
 //!   like a Rust `fn` block or struct body, so a code edit flips `body_hash`
 //!   while a prose-only edit to the directive does not.
 
 use std::collections::HashMap;
-
 use tree_sitter::{Node, Parser};
 
 use crate::index::CoveredRegion;
@@ -89,7 +87,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             "line {line}: @aristo directive inside a macro definition"
         )));
     }
-    let claims = directive::directives(root, source, Style::Slash)
+    let claims = directive::directives(root, source, Style::C)
         .collect::<Result<Vec<_>, _>>()
         .map_err(ExtractError::CParse)?;
 
@@ -156,6 +154,11 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             )));
         }
     }
+    if let Some(line) = directive::hidden(root, source, &found, Style::C) {
+        return Err(ExtractError::CParse(format!(
+            "line {line}: @aristo directive hidden by a syntax error"
+        )));
+    }
     Ok(found)
 }
 
@@ -169,7 +172,7 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
         }
         let tree = parser.parse(value, None)?;
         for comment in directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
-            if !matches!(directive::parse(comment, value, Style::Slash), Ok(None)) {
+            if !matches!(directive::parse(comment, value, Style::C), Ok(None)) {
                 return Some(arg.start_position().row + comment.start_position().row + 1);
             }
         }
@@ -1471,12 +1474,40 @@ int g(int n) {
     }
 
     #[test]
-    fn block_comment_is_not_a_directive() {
-        let src = "\
-/* @aristo intent(\"block comments are not directives\") */
-int f(void) { return 0; }
-";
-        assert!(extract(src).is_empty());
+    fn block_claims_use_parser_boundaries_and_the_opening_row() {
+        let src = r#"char s[] = "/* @aristo intent(\"ignored\") */";
+/* prose @aristo intent("also ignored") */
+/* @aristo intent("block",
+                  verify="neural") */
+// @aristo assume("ordinary")
+int f(void) {
+    /* @aristo intent("statement") */ return 3;
+}"#;
+        let rows = extract(src);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].line, 3);
+        assert_eq!(rows[0].site, "fn f");
+        assert_eq!(rows[0].body_hash, rows[1].body_hash);
+        assert_eq!(rows[2].body_hash, crate::hash::body_hash("return 3;"));
+        for invalid in [
+            "/* @aristo intent(\"broken\")",
+            "/* @aristo intent( */",
+            "/* @aristo intent(\"broken\") */\n",
+        ] {
+            let err = extract_from_c_source(&format!("{invalid}\nint f(void) {{}}")).unwrap_err();
+            assert!(err.to_string().contains("line 1"), "{err}");
+        }
+    }
+
+    #[test]
+    fn block_comments_in_macros_and_after_code_do_not_move_to_the_next_function() {
+        for (line,src) in [
+            (2, "#define X(x) \\\n    /* @aristo intent(\"no\") */ \\\n    (x)\nint f(void) { return X(1); }"),
+            (1, "int a(void) {} /* @aristo intent(\"a\") */\nint b(void) {}"),
+        ] {
+            let err=extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+        }
     }
 
     // ─── inspect directives (I-2): codegen input, separate from the index ──

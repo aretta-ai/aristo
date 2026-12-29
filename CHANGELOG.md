@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: write a claim in one block comment or consecutive line comments. Macro replacement text cannot attach to a later item; codegen remains line-only.
+
 - C: keep complete, brace-delimited definitions with export macros, _Atomic types or conditional statements, while rejecting missing bodies.
 
 - C: check that the covered bytes belong to the adjacent declaration, not a later function on the same line as a variable.
