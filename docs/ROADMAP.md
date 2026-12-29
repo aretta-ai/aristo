@@ -98,3 +98,9 @@ Re-run the Rust/C comparison, the corpus and CLI scenarios, then the §6 workspa
 - **Phase 4 — second AI-consumer onboarding.** HelixDB or future SUT integration; mining new patterns from a second consumer's feedback loop.
 
 These are sketches, not commitments — Phase 2's outcome will reshape them.
+
+## Comment front-ends
+
+1. Share extension selection, coverage, project detection and directive parsing. Preserve the Rust, C and TypeScript/JavaScript contracts.
+2. Keep the existing JSON contract: directive line, covered region, site, claim text and both hashes.
+3. Add C#, Python comment directives, Go and C/C++ in that order. For each family, check attachment, diagnostics, coverage, freshness and drift against fixtures and compare real source with an independent compiler parser. Python decorator calls remain a separate SDK proposal.

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- TypeScript: the parser and language inventory share one list of filename extensions.
+
 - C: reject unexpanded or line-spliced function names and never attach nested statements to an outer function.
 
 - C: trailing, malformed and unresolved claims report their line, including macro replacement lists and declarations whose names depend on macro expansion.

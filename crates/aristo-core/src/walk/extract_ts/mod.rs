@@ -48,10 +48,15 @@ impl TsDialect {
     /// matching how the walk treats `.rs`/`.c`/`.h`). `None` when the
     /// extension is not part of the TypeScript / JavaScript family.
     pub fn for_extension(ext: &str) -> Option<Self> {
-        match ext {
-            "ts" | "mts" | "cts" => Some(Self::TypeScript),
-            "tsx" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::Tsx),
-            _ => None,
+        [Self::TypeScript, Self::Tsx]
+            .into_iter()
+            .find(|d| d.extensions().contains(&ext))
+    }
+
+    pub(super) const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::TypeScript => &["ts", "mts", "cts"],
+            Self::Tsx => &["tsx", "js", "jsx", "mjs", "cjs"],
         }
     }
 }
