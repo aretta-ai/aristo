@@ -19,6 +19,7 @@ workspace = true
 [dependencies]
 aristo = { workspace = true }
 globset = "0.4"
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
 proc-macro2 = { version = "1.0", features = ["span-locations"] }
 schemars = "0.8"
 semver = "1"

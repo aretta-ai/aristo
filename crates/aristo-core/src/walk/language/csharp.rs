@@ -205,25 +205,85 @@ fn unescape(name: &str) -> String {
         }
     }
     result.push_str(rest);
-    result.retain(|ch| ch != '@');
-    result
+    // C# drops Unicode formatting characters when comparing identifiers.
+    // A verbatim identifier can name an ordinary type (@Box == Box) or
+    // deliberately escape a predefined type keyword (@int != int).
+    use icu_properties::{props::GeneralCategory, CodePointMapData};
+    let category = CodePointMapData::<GeneralCategory>::new();
+    result.retain(|ch| ch.is_ascii() || category.get(ch) != GeneralCategory::Format);
+    if !result.contains('@') {
+        return result;
+    }
+    let mut parts = result.split('@');
+    let mut canonical = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let token = part
+            .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .next()
+            .unwrap_or_default();
+        if matches!(
+            token,
+            "bool"
+                | "byte"
+                | "sbyte"
+                | "char"
+                | "decimal"
+                | "double"
+                | "float"
+                | "int"
+                | "uint"
+                | "nint"
+                | "nuint"
+                | "long"
+                | "ulong"
+                | "short"
+                | "ushort"
+                | "object"
+                | "string"
+                | "void"
+                | "dynamic"
+        ) {
+            canonical.push('@');
+        }
+        canonical.push_str(part);
+    }
+    canonical
 }
 
 // The public site uses the declared identifier. Identity also
 // includes each owner's generic arity, interface and passing modes.
 fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
-    let mut spellings = vec![name.to_owned()];
-    if let Some(params) = node
-        .child_by_field_name("parameters")
-        .filter(|_| callable(node))
+    // Walk the rendered path from the inside out. Each callable emitted
+    // one complete parameter list, so tuples and comments cannot split it.
+    let mut signed = name.to_owned();
+    let mut end = signed.len();
+    let mut bare = None;
+    for owner in std::iter::successors(Some(node), Node::parent)
+        .filter(|&n| callable(n) && n.child_by_field_name("name").is_some())
     {
-        if let Some(bare) = name.strip_suffix(&parameters(params, source, false)) {
-            spellings[0] = format!("{bare}{}", parameters(params, source, true));
-            spellings.push(bare.to_owned());
+        let Some(params) = owner.child_by_field_name("parameters") else {
+            continue;
+        };
+        let display = parameters(params, source, false);
+        let start = signed[..end]
+            .rfind(&display)
+            .expect("qualified emitted the parameter list");
+        let signature = parameters(params, source, true);
+        signed.replace_range(start..start + display.len(), &signature);
+        if owner == node {
+            bare = Some(signature);
+        }
+        end = start;
+    }
+    let mut key = unescape(&signed);
+    let mut spellings = Vec::new();
+    if let Some(suffix) = bare {
+        if let Some(prefix) = signed.strip_suffix(&suffix) {
+            spellings.push(prefix.to_owned());
         }
     }
+    spellings.push(signed);
 
-    let mut key = unescape(name);
     for owner in std::iter::successors(Some(node), Node::parent) {
         if owner.child_by_field_name("name").is_none() {
             continue;
@@ -240,20 +300,6 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
                     key.push_str(&format!("<{arity}>"));
                 }
                 "explicit_interface_specifier" => key.push_str(&source[part.byte_range()]),
-                "parameter_list" if callable(owner) => {
-                    for p in part
-                        .named_children(&mut part.walk())
-                        .filter(|n| n.kind() == "parameter")
-                    {
-                        key.push(',');
-                        if p.child_by_field_name("type").is_none() {
-                            key.push_str(&source[p.byte_range()]);
-                        }
-                        if let Some(mode) = passing_mode(p, source) {
-                            key.push_str(mode);
-                        }
-                    }
-                }
                 _ => {}
             }
         }
@@ -271,6 +317,53 @@ mod tests {
     }
     use crate::hash::body_hash;
     use crate::index::CoveredRegion::*;
+
+    #[test]
+    fn verbatim_type_names_are_not_predefined_types() {
+        for ty in ["int", "string", "bool", "decimal", "object", "nuint"] {
+            let src = format!("class @{ty} {{}} abstract class C {{ public abstract int Read({ty} n); public int Read(@{ty} other) => 55; }}");
+            for (param, body) in [
+                (ty.to_owned(), format!("public abstract int Read({ty} n);")),
+                (format!("@{ty}"), "55".to_owned()),
+            ] {
+                let input = format!("{src}\n// @aristo intent(site=\"C.Read({param})\", \"read\")");
+                assert_eq!(extract(&input).unwrap()[0].body_hash, body_hash(&body));
+            }
+            let only = format!("class @{ty} {{}} class C {{ int Read(@{ty} n) => 55; }}\n// @aristo intent(site=\"C.Read({ty})\", \"read\")");
+            assert!(extract(&only).unwrap_err().to_string().contains("line 2:"));
+        }
+        let src = "class @Box { int @Read(List<@Word> x) => 7; }\n// @aristo intent(site=\"Box.Read(List<Word>)\", \"load\")";
+        assert_eq!(extract(src).unwrap()[0].body_hash, body_hash("7"));
+    }
+
+    #[test]
+    fn format_characters_do_not_create_another_identifier() {
+        for spelling in [r"P\u200Ding", r"P\u2060ing", r"P\U000E0001ing"] {
+            let src = format!("class C {{ int {spelling}(int n) => 1; int Ping(string n) => 2; }}\n// @aristo intent(site=\"C.Ping\", \"read\")");
+            assert!(extract(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 2: ambiguous"));
+        }
+    }
+
+    #[test]
+    fn selectors_include_the_passing_mode_of_each_enclosing_function() {
+        let src = "namespace Api; class Db { int Find(int n) => 3; int Find(ref int n) { int Map(in int x) { int Row() => 4; return Row(); } return Map(n); } }";
+        for site in [
+            "Api.Db.Find(int).Map(in int).Row",
+            "Api.Db.Find(ref int).Map(int).Row()",
+        ] {
+            let input = format!("{src}\n// @aristo intent(site=\"{site}\", \"row\")");
+            assert!(extract(&input).unwrap_err().to_string().contains("line 2:"));
+        }
+        let input = format!(
+            "{src}\n// @aristo intent(site=\"Api.Db.Find(ref int).Map(in int).Row\", \"row\")"
+        );
+        let row = &extract(&input).unwrap()[0];
+        assert_eq!(row.site, "fn Api.Db.Find(int).Map(int).Row()");
+        assert_eq!(row.body_hash, body_hash("4"));
+    }
 
     #[test]
     fn escaped_names_cannot_hide_a_competing_overload() {

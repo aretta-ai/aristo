@@ -40,9 +40,13 @@ missing neural evidence. Once a proof exists, changing the expression above make
   argument. Omit the signature only if unique. Constructors use `<init>`. The selector is
   syntactic, not a compiler identity: it doesn't resolve aliases. Include `ref`, `in` or
   `out` before the parameter type when selecting by signature, e.g. `C.Read(ref int)`.
-  Generic arity and explicit interfaces distinguish overloads even when their displayed
-  sites coincide. Use adjacency for these. Ambiguity, malformed arguments, unsupported
-  targets and errors in the target are diagnostic.
+  Include those modes on enclosing methods when selecting a local function, too.
+  Verbatim identifiers name the same symbol as ordinary identifiers (`@Box` and `Box`),
+  but `@int` names a user type, not the built-in `int`. Unicode formatting characters
+  don't distinguish identifiers. Generic arity and explicit interfaces distinguish
+  overloads even when their displayed sites coincide. Use adjacency for these.
+  Ambiguity, malformed arguments, unsupported targets and errors in the target
+  are diagnostic.
 
 - Methods, constructors and local functions cover their block including braces, or the
   expression without the arrow or terminal semicolon. The signature and constructor

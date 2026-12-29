@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: selectors distinguish verbatim user types from built-in keywords, ignore Unicode formatting characters and preserve parameter modes on enclosing methods.
+
 - C#: signed selectors distinguish value parameters from ref, in and out, and Unicode escapes resolve to their declared identifiers.
 
 - C#: local claims use declared names, skipping accessor keywords and never inheriting an outer method from a lambda.
