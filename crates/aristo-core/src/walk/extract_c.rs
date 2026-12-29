@@ -968,6 +968,16 @@ fn c_function_name(func: &Node, source: &str) -> Option<String> {
     while name.kind() == "parenthesized_declarator" {
         name = name.named_child(0)?;
     }
+    // C recovery can turn `Cache::get` into an error followed by an
+    // ordinary-looking `get` declarator. A dropped owner changes the site,
+    // unlike an unexpanded export qualifier.
+    if func.has_error()
+        && directive::nodes(*func)
+            .take_while(|n| n.start_byte() < name.start_byte())
+            .any(|n| n.is_error() && source[n.byte_range()].trim_end().ends_with("::"))
+    {
+        return None;
+    }
     (name.kind() == "identifier" && !name.is_missing())
         .then(|| source[name.byte_range()].to_owned())
 }
@@ -1067,6 +1077,9 @@ mod tests {
             "int read(void) { return +; }",
             "int read(void) {",
             "API(read) { return 1; }",
+            "int Cache::read() { return 1; }",
+            "int api::Box::read() const { return 2; }",
+            "const int *Cache::read() { return 0; }",
         ] {
             let src = format!("// @aristo intent(\"read\")\n{broken}");
             let err = extract_from_c_source(&src).unwrap_err();
