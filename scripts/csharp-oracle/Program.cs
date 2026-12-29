@@ -18,6 +18,14 @@ static string ActiveSource(string text, string[] symbols)
         if (!(trivia.IsDirective || trivia.IsKind(SyntaxKind.DisabledTextTrivia))) continue;
         for (int i = trivia.FullSpan.Start; i < trivia.FullSpan.End; ++i)
             if (chars[i] != '\n' && chars[i] != '\r') chars[i] = ' ';
+
+        // An erased #endif between an attribute and its declaration would
+        // introduce a blank line that was never present in the source.
+        if (trivia.IsDirective)
+        {
+            int at = trivia.SpanStart;
+            chars[at] = chars[at + 1] = '/';
+        }
     }
     return new string(chars);
 }

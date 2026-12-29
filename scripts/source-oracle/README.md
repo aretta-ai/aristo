@@ -10,8 +10,8 @@ regions or either hash. No project code is executed. Test the comparator with
 ## C# / Roslyn (.NET 8 SDK)
 
 For the Newtonsoft.Json 13.0.3 library, use the defines in the `net6.0`
-property group. Roslyn blanks inactive text and directive trivia, preserving
-line numbers. Omit the final argument to probe the unprocessed text instead.
+property group. Roslyn blanks inactive text and replaces preprocessor directives with
+line comments, preserving line numbers and adjacency across `#endif`. Omit the final argument to probe the unprocessed text instead.
 
 ```sh
 src=/path/to/Newtonsoft.Json-13.0.3/Src/Newtonsoft.Json

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C# comparison: keep preprocessor lines as comments so the Roslyn probe does not invent gaps after conditional attributes.
+
 - C#: params arrays count once in constructor, method and local-function selectors, as checked against Roslyn.
 
 - C#: document source syntax and count executable methods, constructors and local functions in coverage.
