@@ -102,7 +102,14 @@ fn region<'t>(n: Node<'t>, source: &str, ns: &FileNamespace) -> Option<Target<'t
 }
 
 fn statement<'t>(n: Node<'t>, source: &str, ns: &FileNamespace) -> Option<Target<'t>> {
-    let owner = std::iter::successors(n.parent(), Node::parent).find(|&item| callable(item))?;
+    let owner = std::iter::successors(n.parent(), Node::parent)
+        .take_while(|n| {
+            !matches!(
+                n.kind(),
+                "lambda_expression" | "anonymous_method_expression"
+            )
+        })
+        .find(|&item| callable(item))?;
     Some((
         format!("fn {}", qualified(owner, source, ns)),
         CoveredRegion::Statement,
@@ -119,11 +126,14 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
                 n.named_children(&mut n.walk())
                     .find(|x| x.kind() == "file_scoped_namespace_declaration")
                     .and_then(|x| x.child_by_field_name("name"))
-                    .map(|name| source[name.byte_range()].to_owned())
+                    .map(|name| unescape(&source[name.byte_range()]))
             });
             if let Some(name) = file {
                 names.push(name.clone());
             }
+        }
+        if n.kind() == "accessor_declaration" {
+            continue;
         }
         let Some(name) = n.child_by_field_name("name") else {
             continue;
@@ -131,7 +141,7 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
         let mut part = if n.kind() == "constructor_declaration" {
             "<init>".to_owned()
         } else {
-            source[name.byte_range()].to_owned()
+            unescape(&source[name.byte_range()])
         };
         if let Some(params) = n.child_by_field_name("parameters").filter(|_| callable(n)) {
             part.push_str(&parameters(params, source));
@@ -161,7 +171,7 @@ fn unescape(name: &str) -> String {
     name.replace('@', "")
 }
 
-// The public display matches Roslyn's source spelling. Identity also
+// The public site uses the declared identifier. Identity also
 // includes each owner's generic arity, interface and passing modes.
 fn selector(node: Node, name: &str, source: &str) -> (String, Option<String>) {
     let bare = node
@@ -225,6 +235,14 @@ mod tests {
     use crate::index::CoveredRegion::*;
 
     #[test]
+    fn declared_sites_use_identifier_values_not_accessors_or_escape_prefixes() {
+        let src = "class C { public int Value { get {\n// @aristo intent(\"local\")\nint @Run() => 17; return Run(); } } }";
+        let row = &extract(src).unwrap()[0];
+        assert_eq!(row.site, "fn C.Value.Run()");
+        assert_eq!(row.body_hash, body_hash("17"));
+    }
+
+    #[test]
     fn selectors_keep_distinct_callables_even_when_display_names_match() {
         for (decls, site) in [
             ("abstract class C { public abstract int F(int n); public int F(ref int n) => 2; }", "C.F(int)"),
@@ -243,6 +261,14 @@ mod tests {
         }
         let src = "class C { int @F(int i) => 1; int F(float n) => 2; }\n// @aristo intent(site=\"C.F(int)\", \"integer\")";
         assert_eq!(extract(src).unwrap()[0].body_hash, body_hash("1"));
+    }
+
+    #[test]
+    fn anonymous_bodies_do_not_borrow_a_method_site() {
+        for prefix in ["() =>", "delegate"] {
+            let src = format!("class C {{ void Run() {{ System.Action f = {prefix} {{\n// @aristo intent(\"anonymous\")\nreturn; }}; }} }}");
+            assert!(extract(&src).unwrap_err().to_string().contains("line 2:"));
+        }
     }
 
     #[test]

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: local claims use declared names, skipping accessor keywords and never inheriting an outer method from a lambda.
+
 - C#: overload selection now respects generic owners, interface methods, passing modes, verbatim identifiers and comments in tuples.
 
 - C# comparison: keep preprocessor lines as comments so the Roslyn probe does not invent gaps after conditional attributes.
