@@ -39,10 +39,8 @@ use std::collections::HashMap;
 use tree_sitter::{Node, Parser};
 
 use crate::index::CoveredRegion;
-use crate::walk::directive::{self, Style};
-use crate::walk::extract::{
-    make_annotation, AnnotationArgs, AnnotationForm, ExtractError, ExtractedAnnotation,
-};
+use crate::walk::directive::{self, strip_keyword, Style};
+use crate::walk::extract::{make_annotation, AnnotationForm, ExtractError, ExtractedAnnotation};
 
 #[aristo::intent(
     "C annotations return in source order — top of file first — mirroring the \
@@ -212,45 +210,6 @@ fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim
         .binary_search_by_key(&node.start_byte(), |d| d.first.start_byte())
         .ok()?;
     claims.get(idx)
-}
-
-/// C directive arguments: an optional C-only `site = "..."` target selector
-/// peeled off here so it never reaches the shared Rust grammar (decision
-/// "Option B"), followed by the shared `AnnotationArgs`.
-#[aristo::intent(
-    "`site` is a C-only target selector and is peeled off here, never entering \
-     the shared AnnotationArgs grammar (design decision Option B). Adding site \
-     to AnnotationArgs to `simplify` this would pollute the Rust contract with \
-     a field Rust has no use for — Rust attaches structurally and never needs \
-     an explicit target. site must be the first argument so this peel stays a \
-     single leading-token check instead of a full re-parse of the arg list.",
-    verify = "neural",
-    id = "c_site_selector_stays_out_of_shared_grammar"
-)]
-pub(super) struct CArgs {
-    pub(super) site: Option<String>,
-    pub(super) args: AnnotationArgs,
-}
-
-impl syn::parse::Parse for CArgs {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        let mut site = None;
-        // A leading `site = "..."` is the only ident-first form: the shared
-        // grammar always starts with the positional text string literal, so an
-        // identifier in first position can only be a C-side key.
-        if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
-            let ident: syn::Ident = input.fork().parse()?;
-            if ident == "site" {
-                input.parse::<syn::Ident>()?;
-                input.parse::<syn::Token![=]>()?;
-                let lit: syn::LitStr = input.parse()?;
-                site = Some(lit.value());
-                input.parse::<syn::Token![,]>()?;
-            }
-        }
-        let args: AnnotationArgs = input.parse()?;
-        Ok(CArgs { site, args })
-    }
 }
 
 /// Resolve one contiguous run of directives to their target items and push the
@@ -510,17 +469,6 @@ fn is_aristo_directive(comment_text: &str) -> bool {
         .strip_prefix("//")
         .map(|b| b.trim_start().starts_with("@aristo"))
         .unwrap_or(false)
-}
-
-/// Strip a directive keyword only at a real word boundary: `strip_keyword("inspect(…", "inspect")`
-/// succeeds, but `strip_keyword("inspected…", "inspect")` returns `None` — an
-/// `inspect`-prefixed longer identifier is not the `inspect` keyword.
-pub(super) fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = s.strip_prefix(kw)?;
-    match rest.chars().next() {
-        Some(c) if c.is_alphanumeric() || c == '_' => None,
-        _ => Some(rest),
-    }
 }
 
 /// Recognize `// @aristo inspect(...)` and parse its args. Returns `None` when
@@ -1336,7 +1284,7 @@ struct Foo x;
 
     // ─── explicit target selection (C-2): site = "..." ──────────────────
     // `site = "name"` must be the FIRST argument — it is peeled off before the
-    // shared grammar (Option B; see CArgs).
+    // shared grammar (Option B; see DirectiveArgs).
 
     #[test]
     fn site_targets_a_function_not_adjacent() {
