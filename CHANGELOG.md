@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: trailing, malformed and unresolved claims report their line, including macro replacement lists and declarations whose names depend on macro expansion.
+
 - core: the comment parser now exposes the same ordered directive stream and line diagnostics to source walkers.
 
 - TypeScript: trailing comments no longer claim the next function, and a continued argument list cannot hide another directive. Older source caches are re-read.

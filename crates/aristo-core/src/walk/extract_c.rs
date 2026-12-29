@@ -181,7 +181,42 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         &mut found,
     );
 
+    // The C walker only sees comments in declaration or statement lists.
+    // Check the parser's complete comment stream before returning a partial
+    // inventory. Never interpret a skipped directive as an absent claim.
+    if let Some(line) = macro_directive(root, source, &mut parser) {
+        return Err(ExtractError::CParse(format!(
+            "line {line}: @aristo directive inside a macro definition"
+        )));
+    }
+    for directive in super::directive::directives(root, source) {
+        let d = directive.map_err(ExtractError::CParse)?;
+        if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
+            return Err(ExtractError::CParse(format!(
+                "line {}: unknown or unsupported @aristo target",
+                d.line
+            )));
+        }
+    }
     Ok(found)
+}
+
+// A macro's replacement list is one opaque preproc_arg token. Parse just
+// that token to distinguish an actual comment from a marker inside a string.
+pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> Option<usize> {
+    for arg in super::directive::nodes(root).filter(|n| n.kind() == "preproc_arg") {
+        let value = &source[arg.byte_range()];
+        if !value.contains(super::directive::DIRECTIVE_MARKER) {
+            continue;
+        }
+        let tree = parser.parse(value, None)?;
+        for comment in super::directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
+            if !matches!(super::directive::parse(comment, value), Ok(None)) {
+                return Some(arg.start_position().row + comment.start_position().row + 1);
+            }
+        }
+    }
+    None
 }
 
 /// Recognize `// @aristo intent(<args>)` / `// @aristo assume(<args>)` and
@@ -942,6 +977,11 @@ fn c_function_name(func: &Node, source: &str) -> Option<String> {
     for _ in 0..16 {
         if cur.kind() == "function_declarator" {
             let name_node = cur.child_by_field_name("declarator")?;
+            // In API(name)(args) the token API names a macro, not a
+            // function. Expansion is not available to a source walk.
+            if name_node.kind() == "function_declarator" {
+                return None;
+            }
             return declarator_identifier(&name_node, source);
         }
         cur = cur.child_by_field_name("declarator")?;
@@ -970,6 +1010,47 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn macro_comments_need_a_line_diagnostic_even_inside_opaque_arguments() {
+        for (line, src) in [
+            (
+                2,
+                "#define X 1 \\\n// @aristo intent(\"x\")\nint b(void) {}",
+            ),
+            (1, "#define X 1 // @aristo intent(\"x\")\nint b(void) {}"),
+        ] {
+            let error = extract_from_c_source(src).unwrap_err().to_string();
+            assert!(error.contains(&format!("line {line}:")), "{src}: {error}");
+        }
+        assert!(extract(r#"#define TEXT "// @aristo intent(\"not code\")""#).is_empty());
+    }
+
+    #[test]
+    fn a_macro_name_is_not_a_function_site() {
+        for (line, source) in [
+            (2, "#define API(x) x\n// @aristo intent(\"read\")\nint API(read)(void) { return 1; }"),
+            (3, "#define API(x) x\n#ifdef FLAG\n// @aristo intent(\"read\")\nint API(read)(void) { return 1; }\n#endif"),
+            (2, "int API(read)(void) { return 1; }\n// @aristo intent(site=\"API\", \"read\")"),
+        ] {
+            let error = extract_from_c_source(source).unwrap_err().to_string();
+            assert!(error.contains(&format!("line {line}:")), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn unsafe_adjacency_reports_the_directive_instead_of_another_name() {
+        for (line, src) in [
+            (1, "int a(void) {} // @aristo intent(\"a\")\nint b(void) {}"),
+            (
+                1,
+                "// @aristo intent(\"a\", // details\n// @aristo intent(\"b\")\nint b(void) {}",
+            ),
+        ] {
+            let error = extract_from_c_source(src).unwrap_err().to_string();
+            assert!(error.contains(&format!("line {line}:")), "{src}: {error}");
+        }
     }
 
     #[test]
@@ -1037,7 +1118,10 @@ char *make_buf(int n) { return 0; }
 
 int f(void) { return 0; }
 ";
-        assert!(extract(src).is_empty());
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 1"));
     }
 
     #[test]
@@ -1090,14 +1174,15 @@ int c(void) { return 0; }
     }
 
     #[test]
-    fn malformed_args_silently_skipped() {
-        // No positional text string — mirrors the Rust extractor: the
-        // compile/lint layer reports; the extractor does not double-report.
+    fn malformed_args_report_the_directive_line() {
         let src = "\
 // @aristo intent(no_text = \"x\")
 int bad(void) { return 0; }
 ";
-        assert!(extract(src).is_empty());
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 1"));
     }
 
     #[test]
@@ -1190,10 +1275,10 @@ struct Foo { int a; };
 // @aristo intent(\"not a definition\")
 struct Foo x;
 ";
-        // Only the definition would attach IF annotated; the directive here
-        // sits above a variable declaration and must be dropped.
-        let ann = extract(src);
-        assert!(ann.is_empty());
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2"));
     }
 
     // ─── explicit target selection (C-2): site = "..." ──────────────────
@@ -1245,13 +1330,16 @@ typedef struct { unsigned long off; } Entry;
     }
 
     #[test]
-    fn site_to_unknown_name_is_dropped() {
+    fn site_to_unknown_name_is_an_error() {
         // `site` present but no such item — adjacency is not a fallback.
         let src = "\
 // @aristo intent(site = \"nope\", \"targets a nonexistent item\")
 int real(void) { return 0; }
 ";
-        assert!(extract(src).is_empty());
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 1"));
     }
 
     #[test]
