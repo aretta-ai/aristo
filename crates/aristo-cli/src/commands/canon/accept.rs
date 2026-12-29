@@ -54,8 +54,8 @@ use aristo_core::canon::{
     cache::{AcceptedMatch, CacheEntry, CanonMatchesFile, Disposition, PendingMatch},
     rewrite::{compute_rewrite, AcceptRewriteRequest, AttributeRewrite, RewriteError},
 };
-use aristo_core::index::{AnnotationId, ArtaId, BindingState, IdNamespace, IndexEntry};
-use aristo_core::walk::{extract_from_source, AnnotationForm};
+use aristo_core::index::{AnnotationId, ArtaId, BindingState, IndexEntry};
+use aristo_core::walk::extract_from_source;
 
 use crate::commands::index::workspace_or_error;
 use crate::{CliError, CliResult, Workspace};
@@ -193,21 +193,28 @@ pub(crate) fn apply_acceptance(
     };
     let rewrite = compute_rewrite(&source, &rewrite_request).map_err(rewrite_error_to_cli)?;
 
-    // The rewriter targets the first attribute at the stamped line. An edit
-    // may have put a different intent there since the match was reviewed.
+    // load_index can regenerate from edited source. Use the saved identity
+    // when available, but the current line: accepting a sibling can move it.
+    let saved = crate::commands::show::read_index(&index_path).ok();
+    let target = match saved.as_ref().and_then(|i| i.entries.get(&ann_id)) {
+        Some(IndexEntry::Intent(previous)) => previous,
+        _ => &intent,
+    };
+    // The rewriter targets the first attribute on that line.
     let current = extract_from_source(&source).map_err(|e| CliError::Other {
         message: format!("cannot check `{}`: {e}", src_path.display()),
         exit_code: 1,
     })?;
     let matches_target = current
         .iter()
-        .find(|a| a.line == item_line && a.form == AnnotationForm::Attribute)
+        .find(|a| a.line == item_line && a.form == aristo_core::walk::AnnotationForm::Attribute)
         .is_some_and(|a| {
-            a.text_hash == intent.text_hash
-                && format!("{} (line {item_line})", a.site) == intent.site
+            intent.file == target.file
+                && a.text_hash == target.text_hash
+                && a.site == crate::commands::show::split_site(&target.site).0
                 && match a.id.as_deref() {
                     Some(id) => id == ann_id.as_str(),
-                    None => ann_id.namespace() == IdNamespace::Opaque,
+                    None => ann_id.namespace() == aristo_core::index::IdNamespace::Opaque,
                 }
         });
     if !matches_target {
