@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use aristo_core::walk::{walk_for_freshness, TsDialect};
+use aristo_core::walk::language::{detect_project, language_for_extension, SourceLanguage, Syntax};
 
 use crate::{CliError, CliResult};
 
@@ -138,6 +138,15 @@ File and module declarations take priority over locals. Ambiguous names are erro
   unless `site` names a target elsewhere in the same file.
 "#;
 
+fn syntax(language: &SourceLanguage) -> &'static str {
+    match language.syntax {
+        Syntax::Rust => RUST_CHEAT_SHEET,
+        Syntax::C => C_CHEAT_SHEET,
+        Syntax::TypeScript => TYPESCRIPT_CHEAT_SHEET,
+        Syntax::Inline(text) => text,
+    }
+}
+
 #[aristo::intent(
     "Each language's cheat sheet MUST match what that language's front-end \
      actually recognizes — Rust macros, C directives, or TypeScript and \
@@ -150,112 +159,32 @@ File and module declarations take priority over locals. Ambiguous names are erro
 )]
 pub(crate) fn run(file: Option<PathBuf>) -> CliResult<()> {
     let cwd = std::env::current_dir()?;
-    let lang = match file {
+    let (lang, signal) = match file {
         Some(path) => detect_for_file(&path)?,
         None => detect_for_dir(&cwd)?,
     };
-    emit_cheat_sheet(lang);
+    println!("Detected language: {} (from {signal})\n", lang.name);
+    print!("{}", syntax(lang));
     Ok(())
 }
 
-enum Lang {
-    Rust { manifest: PathBuf },
-    C { detected_via: String },
-    TypeScript { detected_via: String },
+fn detect_for_dir(cwd: &Path) -> CliResult<(&'static SourceLanguage, String)> {
+    detect_project(cwd).ok_or_else(|| unsupported_error(None))
 }
 
-/// C build-system manifests, checked in order for deterministic detection.
-const C_MANIFESTS: &[&str] = &[
-    "CMakeLists.txt",
-    "Makefile",
-    "GNUmakefile",
-    "meson.build",
-    "configure.ac",
-    "compile_commands.json",
-];
-
-fn detect_for_dir(cwd: &Path) -> CliResult<Lang> {
-    let cargo_toml = cwd.join("Cargo.toml");
-    if cargo_toml.is_file() {
-        return Ok(Lang::Rust {
-            manifest: cargo_toml,
-        });
-    }
-    if let Some(signal) = detect_ts_dir_signal(cwd) {
-        return Ok(Lang::TypeScript {
-            detected_via: signal.to_string(),
-        });
-    }
-    if let Some(signal) = detect_c_dir_signal(cwd) {
-        return Ok(Lang::C {
-            detected_via: signal,
-        });
-    }
-    Err(unsupported_error(None))
-}
-
-/// Init and lang must agree about which manifest wins in a mixed project.
 pub(super) fn is_typescript_project(cwd: &Path) -> bool {
-    matches!(detect_for_dir(cwd), Ok(Lang::TypeScript { .. }))
+    detect_project(cwd).is_some_and(|(language, _)| language.name == "TypeScript")
 }
 
-fn detect_ts_dir_signal(cwd: &Path) -> Option<&'static str> {
-    if cwd.join("tsconfig.json").is_file() {
-        return Some("tsconfig.json");
-    }
-    // A package manifest alone might just configure tooling. Look for real
-    // sources under the same skip set as stamp (notably not node_modules).
-    if cwd.join("package.json").is_file()
-        && walk_for_freshness(cwd).ok()?.iter().any(|path| {
-            path.extension()
-                .and_then(|s| s.to_str())
-                .and_then(TsDialect::for_extension)
-                .is_some()
-        })
-    {
-        return Some("package.json");
-    }
-    None
-}
-
-/// Detect a C project by a build-system manifest, or — failing that — any C
-/// source/header directly in the directory. Manifests are preferred so the
-/// reported signal is deterministic (`read_dir` order is not).
-fn detect_c_dir_signal(cwd: &Path) -> Option<String> {
-    for name in C_MANIFESTS {
-        if cwd.join(name).is_file() {
-            return Some((*name).to_string());
-        }
-    }
-    let mut c_files: Vec<String> = std::fs::read_dir(cwd)
-        .ok()?
-        .flatten()
-        .filter(|e| {
-            matches!(
-                e.path().extension().and_then(|s| s.to_str()),
-                Some("c") | Some("h")
-            )
-        })
-        .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .collect();
-    c_files.sort(); // deterministic pick regardless of read_dir order
-    c_files.into_iter().next()
-}
-
-fn detect_for_file(path: &Path) -> CliResult<Lang> {
-    match path.extension().and_then(|s| s.to_str()) {
-        // The manifest path is informational, so use the file's path verbatim.
-        Some("rs") => Ok(Lang::Rust {
-            manifest: path.to_path_buf(),
-        }),
-        Some("c") | Some("h") => Ok(Lang::C {
-            detected_via: path.display().to_string(),
-        }),
-        Some(ext) if TsDialect::for_extension(ext).is_some() => Ok(Lang::TypeScript {
-            detected_via: path.display().to_string(),
-        }),
-        _ => Err(unsupported_error(Some(path))),
-    }
+fn detect_for_file(path: &Path) -> CliResult<(&'static SourceLanguage, String)> {
+    let language = language_for_extension(path.extension().and_then(|s| s.to_str()))
+        .ok_or_else(|| unsupported_error(Some(path)))?;
+    let via = if language.name == "Rust" {
+        format!("Cargo.toml at {}", path.display())
+    } else {
+        path.display().to_string()
+    };
+    Ok((language, via))
 }
 
 fn unsupported_error(file: Option<&Path>) -> CliError {
@@ -273,33 +202,18 @@ fn unsupported_error(file: Option<&Path>) -> CliError {
     }
 }
 
-fn emit_cheat_sheet(lang: Lang) {
-    match lang {
-        Lang::Rust { manifest } => {
-            println!(
-                "Detected language: Rust (from Cargo.toml at {})",
-                manifest.display()
-            );
-            println!();
-            print!("{RUST_CHEAT_SHEET}");
-        }
-        Lang::C { detected_via } => {
-            println!("Detected language: C (from {detected_via})");
-            println!();
-            print!("{C_CHEAT_SHEET}");
-        }
-        Lang::TypeScript { detected_via } => {
-            println!("Detected language: TypeScript (from {detected_via})");
-            println!();
-            print!("{TYPESCRIPT_CHEAT_SHEET}");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn syntax_help_names_every_registered_source_family() {
+        for language in aristo_core::walk::language::LANGUAGES {
+            let heading = format!("# Aristo annotation syntax — {}", language.name);
+            assert!(syntax(language).starts_with(&heading), "{heading}");
+        }
+    }
 
     #[test]
     fn ts_file_detection_covers_both_dialects() {
@@ -307,7 +221,7 @@ mod tests {
             assert!(
                 matches!(
                     detect_for_file(Path::new(&format!("src/a.{ext}"))),
-                    Ok(Lang::TypeScript { .. })
+                    Ok((l, _)) if l.name == "TypeScript"
                 ),
                 "{ext}"
             );
@@ -334,15 +248,15 @@ mod tests {
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("src/view.jsx"), "").unwrap();
         assert!(
-            matches!(detect_for_dir(root), Ok(Lang::TypeScript { detected_via }) if detected_via == "package.json")
+            matches!(detect_for_dir(root), Ok((l, signal)) if l.name == "TypeScript" && signal == "package.json")
         );
         fs::remove_file(root.join("package.json")).unwrap();
         fs::remove_file(root.join("src/view.jsx")).unwrap();
         fs::write(root.join("tsconfig.json"), "{}").unwrap();
         assert!(
-            matches!(detect_for_dir(root), Ok(Lang::TypeScript { detected_via }) if detected_via == "tsconfig.json")
+            matches!(detect_for_dir(root), Ok((l, signal)) if l.name == "TypeScript" && signal == "tsconfig.json")
         );
         fs::write(root.join("Cargo.toml"), "").unwrap();
-        assert!(matches!(detect_for_dir(root), Ok(Lang::Rust { .. })));
+        assert!(matches!(detect_for_dir(root), Ok((l, _)) if l.name == "Rust"));
     }
 }
