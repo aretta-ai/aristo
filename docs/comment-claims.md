@@ -1,0 +1,53 @@
+# Comment-based source claims
+
+Use `aristo lang --file path/to/source` in mixed projects. A parser is
+selected per file, independently of the project language reported by
+`aristo lang`. No import, compiler or runtime package is required.
+
+- Put `@aristo intent("…", verify = "neural", id = "stable_id")` or
+  `@aristo assume("…")` in a comment immediately above the target.
+  Stack claims, or continue an open argument list on consecutive comment
+  lines. Ordinary comments can intervene, but a blank line detaches.
+- Put `site = "name"` **before** the text to select by name anywhere
+  in the file. Omit the `fn` or `class` prefix. Unknown or ambiguous names,
+  malformed directives and broken targets produce a file and line error.
+- `aristo list --json` reports the first directive line, region, site, text
+  and both hashes. Claim whitespace is normalized. The body hash uses
+  exact bytes, including internal whitespace, comments and line endings.
+  Editing only a signature, leading comment or directive does not change
+  a function's body hash. A nested directive is part of any enclosing body.
+- Run `aristo stamp --skip-canon` and `aristo verify --audit` as for
+  [TypeScript](./decisions/typescript-frontend.md). Audit reads evidence,
+  not the project's test suite. No automatic source rewriting, type
+  checking or compiler fallback. Edit claims in source. Use stable ids.
+- Coverage opens a language's implementation files only after its first
+  indexed annotation, including an assumption. Build exclusions are seeded
+  only in new projects. For existing configs set `[index] exclude` explicitly.
+
+See also [C#](./csharp.md) and the [compiler comparisons](../scripts/source-oracle/README.md).
+
+## Python
+
+Write `# @aristo` comments at the same indentation as the declaration, above
+any decorators. Use the usual Aristo argument syntax (`true` / `false`,
+not executable Python). No decorator package or runtime calls are needed.
+
+```python
+class Store:
+    # @aristo intent("Returns one more than the supplied count.",
+    #   id = "increment", verify = "neural")
+    @staticmethod
+    def increment(count):
+        return count + 1
+```
+
+Classes, `def`, `async def`, methods and nested definitions have qualified
+names (`Store.increment`, `outer.inner`). Use the complete path with `site`.
+A definition covers its suite from the first code token through the last,
+including docstrings. The signature, decorators and leading indentation are
+outside. `#` inside strings is not a directive. A statement inside a function
+uses that function's site. A comment cannot cross a dedent.
+
+The walker reads `.py`. It counts definitions with bodies except under
+`tests/` and in `test_*.py` or `*_test.py`. `init` excludes `.venv`, `venv`,
+`__pycache__`, `build` and `dist` in new Python projects.

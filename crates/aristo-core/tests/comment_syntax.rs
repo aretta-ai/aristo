@@ -220,3 +220,8 @@ covered_region="function"
 fn csharp_counts_implementations_but_not_properties_or_signatures() {
     coverage("Api.cs", "abstract class Api { Api() {} abstract int F(); int X => 1; int M() { int G() => X; return G(); } }",3);
 }
+
+#[test]
+fn python_counts_nested_implementations() {
+    coverage("source.py", "class C:\n    def f(self):\n        def g(): return 1\n        return g()\nasync def h(): pass\n", 3);
+}

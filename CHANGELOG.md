@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: compare function and class claims against CPython's AST, including nested classes and decorators.
+
 - authoring: use the target file's syntax sheet for comment claims, including Python's hash comments.
 
 - Python: compare a target's indentation to the opening comment, not its continuation. Ignore a leading BOM and examples inside docstrings.

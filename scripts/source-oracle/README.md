@@ -26,3 +26,14 @@ PY
 dotnet run --project scripts/csharp-oracle -- "$src" "$dest" "$symbols"
 python3 scripts/source-oracle/check.py target/debug/aristo "$dest"
 ```
+
+## Python / CPython (3.11+)
+
+This probes every class, function, async function, method and nested function
+in the source tree. The AST reports UTF-8 byte columns, not character indices.
+
+```sh
+dest=$(mktemp -d)/probe
+python3 scripts/source-oracle/python_probe.py /path/to/click-8.2.1/src "$dest"
+python3 scripts/source-oracle/check.py target/debug/aristo "$dest"
+```
