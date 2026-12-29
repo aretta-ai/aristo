@@ -74,9 +74,36 @@ fn adjacent<'t>(_: Node<'t>, mut node: Node<'t>, _: &str) -> Option<Node<'t>> {
     Some(node)
 }
 
+/// A single declaration includes its template and linkage qualifiers.
+/// A declaration inside a function is a statement, not a selector target.
+fn prototype(node: Node) -> Option<Node> {
+    if !matches!(node.kind(), "declaration" | "field_declaration") {
+        return None;
+    }
+    crate::walk::extract_c::function_declarator(node)?;
+    let mut outer = node;
+    while let Some(parent) = outer.parent() {
+        if !matches!(
+            parent.kind(),
+            "template_declaration" | "linkage_specification" | "friend_declaration"
+        ) {
+            break;
+        }
+        outer = parent;
+    }
+    if std::iter::successors(outer.parent(), Node::parent)
+        .any(|p| matches!(p.kind(), "compound_statement" | "lambda_expression"))
+    {
+        return None;
+    }
+    Some(outer)
+}
+
 fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
     let (owner, kind, body) = if let Some(body) = c_function_body(node) {
         (node, CoveredRegion::Function, body)
+    } else if let Some(signature) = prototype(node) {
+        (node, CoveredRegion::Function, signature)
     } else if node.kind().ends_with("_statement") || node.kind() == "declaration" {
         let owner = std::iter::successors(node.parent(), Node::parent)
             .take_while(|p| p.kind() != "lambda_expression")
@@ -203,5 +230,18 @@ int ready() { return 2; }"#;
         let rows = (LANGUAGE.extract)(src).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].site, "fn ready");
+    }
+    #[test]
+    fn prototypes_keep_their_qualified_owner() {
+        for (decl, select, expected) in [
+            ("namespace N { struct C { int value() const; friend int value(C x) { return 2; } }; }", "N::C::value", "int value() const;"),
+            ("struct { int value() { return 2; } } c; int value();", "value", "int value();"),
+            ("namespace N { typedef struct { int value() { return 2; } } C; int value(); }", "N::value", "int value();"),
+        ] {
+            let src = format!("{decl}\n// @aristo intent(site=\"{select}\", \"read\")");
+            let rows = (LANGUAGE.extract)(&src).unwrap();
+            assert_eq!(rows[0].site, format!("fn {select}"));
+            assert_eq!(rows[0].body_hash, body_hash(expected));
+        }
     }
 }

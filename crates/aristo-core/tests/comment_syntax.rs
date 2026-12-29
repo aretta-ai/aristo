@@ -309,6 +309,18 @@ fn declaration_only_functions_in_headers_cover_their_signatures() {
             "fn name",
             "const char *name(int id);",
         ),
+        (
+            "box.hpp",
+            "template<class T> struct Box {\n// @aristo intent(\"first\")\nT& at(int) const;\n};",
+            "fn Box::at",
+            "T& at(int) const;",
+        ),
+        (
+            "api.hpp",
+            "// @aristo intent(\"first\")\ntemplate<class T> T first(T);",
+            "fn first",
+            "template<class T> T first(T);",
+        ),
     ] {
         let path = root.path().join(file);
         fs::write(&path, source).unwrap();
@@ -318,7 +330,7 @@ fn declaration_only_functions_in_headers_cover_their_signatures() {
         assert_eq!(rows[0].annotation.body_hash, body_hash(body));
         fs::remove_file(path).unwrap();
     }
-    for ext in ["c", "h"] {
+    for ext in ["c", "h", "hpp"] {
         let file = root.path().join(format!("api.{ext}"));
         for target in [
             "int (*callback)(int);",
@@ -338,7 +350,7 @@ fn declaration_only_functions_in_headers_cover_their_signatures() {
 
 #[test]
 fn explicit_c_selector_prefers_an_implementation_to_its_prototype() {
-    for ext in ["c", "h"] {
+    for ext in ["c", "h", "cpp"] {
         let root = tempfile::tempdir().unwrap();
         let source =
             "// @aristo intent(site=\"f\", \"named\")\nint f(void);\nint f(void) { return 7; }";
