@@ -56,7 +56,12 @@ npm package or import. Check for TypeScript with
 features you need, run `cargo install --locked --path crates/aristo-cli`
 from the root of an Aristo checkout containing them.
 
-In your project root, run `aristo init`, then pick your agent:
+To inspect existing claims before setup, run `aristo list` or
+`aristo show <id>`. Both accept `--json`. If there's no `aristo.toml`
+here or in a parent directory, they read the current directory with
+default settings without creating project files.
+
+To set up Aristo, run `aristo init` in your project root, then pick your agent:
 
 - **Claude Code:** `aristo install-skills --agent claude-code`.
   Cursor, Codex, OpenCode and Antigravity are also supported.

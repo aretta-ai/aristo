@@ -43,7 +43,14 @@ If your release doesn't include the feature you need, run
 `cargo install --locked --path crates/aristo-cli` from the root of
 an Aristo checkout that does.
 
-From **your project's root**, run:
+You can inspect a project's intents **before running `aristo init`**.
+Try `aristo list --json`, then `aristo show <id>` for an id from the list.
+Both commands use the nearest `aristo.toml` in the current directory or
+its parents. If none exists, they read the current directory as if it
+had an empty `aristo.toml`. They don't create a config, index or `.aristo/`
+directory. Run them from the project root to include the whole project.
+
+To set up a workspace, run this from **your project's root**:
 
 ```console
 $ aristo init

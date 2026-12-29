@@ -62,6 +62,17 @@ impl Workspace {
         }
     }
 
+    /// Only `list` and `show` can inspect a project before `init`. Keep the
+    /// normal workspace root when present; otherwise use the starting directory.
+    pub(crate) fn for_inspection() -> Self {
+        match Self::find(None) {
+            Ok(ws) => ws,
+            Err(WorkspaceError::NotFound { searched_from }) => Self {
+                root: searched_from,
+            },
+        }
+    }
+
     /// Path to the `.aristo/` state directory.
     pub fn aristo_dir(&self) -> PathBuf {
         self.root.join(".aristo")

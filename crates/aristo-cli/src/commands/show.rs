@@ -21,7 +21,6 @@ use aristo_core::index::{
 };
 use serde::Serialize;
 
-use crate::commands::index::workspace_or_error;
 use crate::{CliError, CliResult, Workspace};
 
 /// How to render a found entry.
@@ -33,7 +32,7 @@ pub(crate) enum OutputMode {
 }
 
 pub(crate) fn run(selector: &str, mode: OutputMode) -> CliResult<()> {
-    let ws = workspace_or_error()?;
+    let ws = Workspace::for_inspection();
     let index = load_index(&ws)?;
     let parsed = parse_selector(selector);
     match parsed {

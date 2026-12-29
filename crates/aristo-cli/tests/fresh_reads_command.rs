@@ -84,7 +84,11 @@ fn verified() -> TempDir {
 }
 
 fn tree(root: &Path) -> Vec<(PathBuf, SystemTime, Vec<u8>)> {
-    WalkDir::new(root.join(".aristo"))
+    snapshot(&root.join(".aristo"))
+}
+
+fn snapshot(root: &Path) -> Vec<(PathBuf, SystemTime, Vec<u8>)> {
+    WalkDir::new(root)
         .sort_by_file_name()
         .into_iter()
         .map(|entry| {
@@ -101,6 +105,106 @@ fn tree(root: &Path) -> Vec<(PathBuf, SystemTime, Vec<u8>)> {
             )
         })
         .collect()
+}
+
+#[test]
+fn inspection_without_config_matches_an_empty_config_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(dir.path().join("outside.c"), SOURCE).unwrap();
+    let rust = r#"#[aristo::intent("Returns one.")] fn one() -> u8 { 1 }"#;
+    let ts =
+        "// @aristo intent(\"Returns two.\", id = \"two\")\nexport function two() { return 2; }";
+    fs::write(root.join("one.rs"), rust).unwrap();
+    fs::write(root.join("two.ts"), ts).unwrap();
+    for folder in ["target", "node_modules"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("ignored.c"), SOURCE).unwrap();
+    }
+
+    let inspect = || {
+        let before = snapshot(dir.path());
+        let answers = [
+            output(&root, &["list"]),
+            output(&root, &["list", "--json"]),
+            output(&root, &["show", "one.rs:1"]),
+            output(&root, &["show", "one.rs:1", "--json"]),
+            output(&root, &["show", "two"]),
+            output(&root, &["show", "two", "--json"]),
+        ];
+        assert_eq!(snapshot(dir.path()), before);
+        answers
+    };
+    let actual = inspect();
+    let rows: Vec<Value> = serde_json::from_str(&actual[1]).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0]["id"].as_str().unwrap().starts_with("aret_"));
+    assert_eq!(rows[1]["id"], "two");
+    fs::write(root.join("aristo.toml"), "").unwrap();
+    assert_eq!(actual, inspect());
+}
+
+#[cfg(unix)]
+#[test]
+fn inspection_without_config_works_in_a_read_only_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("clamp.c"), SOURCE).unwrap();
+    let original = root.metadata().unwrap().permissions();
+    let mut read_only = original.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(root, read_only).unwrap();
+    assert_eq!(list(root)[0]["id"], "clamp_zero");
+    assert!(output(root, &["show", "clamp_zero"]).contains("clamp.c"));
+    fs::set_permissions(root, original).unwrap();
+}
+
+#[test]
+fn inspection_respects_ancestor_config_and_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = dir.path().join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(dir.path().join("parent.c"), SOURCE).unwrap();
+    fs::write(child.join("ignored.rs"), "fn unfinished(").unwrap();
+    fs::write(
+        dir.path().join("aristo.toml"),
+        "[index]\nexclude = ['child/**']",
+    )
+    .unwrap();
+    assert_eq!(list(&child)[0]["id"], "clamp_zero");
+    assert!(output(&child, &["show", "clamp_zero"]).contains("parent.c"));
+}
+
+#[test]
+fn inspection_help_explains_which_directory_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    for command in ["list", "show"] {
+        let help = output(dir.path(), &[command, "--help"]);
+        assert!(help.contains("aristo.toml"), "{help}");
+        assert!(
+            help.contains("current directory with default settings"),
+            "{help}"
+        );
+    }
+}
+
+#[test]
+fn other_commands_still_require_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let expected = format!(
+        "error: not inside an Aristo workspace (no aristo.toml found at or above {})\n\
+         hint: run `aristo init` to bootstrap a new workspace here\n",
+        dir.path().canonicalize().unwrap().display()
+    );
+    for command in ["graph", "stamp", "status", "lint"] {
+        cli(dir.path())
+            .arg(command)
+            .assert()
+            .code(2)
+            .stdout("")
+            .stderr(expected.clone());
+    }
 }
 
 #[test]
