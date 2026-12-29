@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: Aristo now includes the Python parser without needing an interpreter on the host.
+
 - core: reuse the TypeScript last-token rule for comment grammars with different line prefixes.
 
 - C#: selectors distinguish verbatim user types from built-in keywords, ignore Unicode formatting characters and preserve parameter modes on enclosing methods.

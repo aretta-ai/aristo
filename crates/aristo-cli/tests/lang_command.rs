@@ -26,12 +26,12 @@ fn file_flag_with_rs_extension_succeeds_with_rust_cheat_sheet() {
 fn file_flag_with_unsupported_extension_errors_with_planned_list() {
     let tmp = tempfile::tempdir().unwrap();
     aristo_in(tmp.path())
-        .args(["lang", "--file", "scripts/setup.py"])
+        .args(["lang", "--file", "scripts/setup.rb"])
         .assert()
         .failure()
         .code(2)
         .stderr(contains("Cannot detect a supported language"))
-        .stderr(contains("scripts/setup.py"))
+        .stderr(contains("scripts/setup.rb"))
         .stderr(contains("Aristo supports: Rust, C, TypeScript/JavaScript."))
         .stderr(contains("Planned: Python, Go."));
 }
