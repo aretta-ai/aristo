@@ -5,6 +5,8 @@ use super::{root_file, Counter, SourceLanguage};
 use crate::index::CoveredRegion;
 use tree_sitter::Node;
 
+type FileNamespace = std::cell::OnceCell<Option<String>>;
+
 pub(super) const LANGUAGE: SourceLanguage = SourceLanguage {
     name: "C#",
     extensions: &["cs"],
@@ -19,7 +21,10 @@ pub(super) const LANGUAGE: SourceLanguage = SourceLanguage {
     manifest: |root| root_file(root, &["csproj", "sln", "slnx"]),
     build_output: &["**/bin/**", "**/obj/**"],
     strict_utf8: false,
-    extract: |s| comments::extract(s, "C#", grammar(), region),
+    extract: |s| {
+        let ns = FileNamespace::new();
+        comments::extract(s, "C#", grammar(), &|n, src| region(n, src, &ns))
+    },
     counter: Counter::Tree {
         grammar,
         body,
@@ -56,53 +61,54 @@ fn body(n: Node) -> Option<Node> {
     verify = "test",
     id = "csharp_expression_and_statement_boundaries"
 )]
-fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
+fn region<'t>(n: Node<'t>, source: &str, ns: &FileNamespace) -> Option<Target<'t>> {
     use CoveredRegion::*;
     if callable(n) {
         return Some((
-            format!("fn {}", qualified(n, source)),
+            format!("fn {}", qualified(n, source, ns)),
             Function,
             body(n).unwrap_or(n),
         ));
     }
     match n.kind() {
-        "property_declaration" => Some((format!("field {}", qualified(n, source)), Field, n)),
+        "property_declaration" => Some((format!("field {}", qualified(n, source, ns)), Field, n)),
         "class_declaration"
         | "struct_declaration"
         | "enum_declaration"
         | "interface_declaration"
         | "record_declaration" => {
             let kind = n.kind().strip_suffix("_declaration")?;
-            Some((format!("{kind} {}", qualified(n, source)), Type, n))
+            Some((format!("{kind} {}", qualified(n, source, ns)), Type, n))
         }
-        "block" => statement(n, source),
-        kind if kind.ends_with("_statement") => statement(n, source),
+        "block" => statement(n, source, ns),
+        kind if kind.ends_with("_statement") => statement(n, source, ns),
         _ => None,
     }
 }
 
-fn statement<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
+fn statement<'t>(n: Node<'t>, source: &str, ns: &FileNamespace) -> Option<Target<'t>> {
     let owner = std::iter::successors(n.parent(), Node::parent).find(|&item| callable(item))?;
     Some((
-        format!("fn {}", qualified(owner, source)),
+        format!("fn {}", qualified(owner, source, ns)),
         CoveredRegion::Statement,
         n,
     ))
 }
 
-fn qualified(node: Node, source: &str) -> String {
+fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
     let mut names = Vec::new();
     for n in std::iter::successors(Some(node), Node::parent) {
         if n.kind() == "compilation_unit" {
             // In grammar ABI 14 a file-scoped namespace is a sibling, not a parent.
-            let mut c = n.walk();
-            if let Some(ns) = n
-                .named_children(&mut c)
-                .find(|x| x.kind() == "file_scoped_namespace_declaration")
-                .and_then(|x| x.child_by_field_name("name"))
-            {
-                names.push(source[ns.byte_range()].to_owned());
-            };
+            let file = ns.get_or_init(|| {
+                n.named_children(&mut n.walk())
+                    .find(|x| x.kind() == "file_scoped_namespace_declaration")
+                    .and_then(|x| x.child_by_field_name("name"))
+                    .map(|name| source[name.byte_range()].to_owned())
+            });
+            if let Some(name) = file {
+                names.push(name.clone());
+            }
         }
         let Some(name) = n.child_by_field_name("name") else {
             continue;
@@ -170,6 +176,25 @@ mod tests {
         let rows = extract(source).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].body_hash, body_hash("Doc"));
+    }
+
+    #[test]
+    fn file_namespace_cache_records_absence_too() {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&grammar()).unwrap();
+        for (prefix, expected) in [("", None), ("namespace N;\n", Some("N"))] {
+            let source = format!("{prefix}class A {{}} class B {{}}");
+            let tree = parser.parse(&source, None).unwrap();
+            let cache = FileNamespace::new();
+            let root = tree.root_node();
+            for class in root
+                .named_children(&mut root.walk())
+                .filter(|n| n.kind() == "class_declaration")
+            {
+                let _ = qualified(class, &source, &cache);
+                assert_eq!(cache.get().unwrap().as_deref(), expected);
+            }
+        }
     }
 
     #[test]

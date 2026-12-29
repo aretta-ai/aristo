@@ -8,13 +8,13 @@ use crate::walk::{directive, names};
 use tree_sitter::{Language, Node, Parser};
 
 pub(super) type Target<'t> = (String, CoveredRegion, Node<'t>);
-type Resolve = for<'t> fn(Node<'t>, &str) -> Option<Target<'t>>;
+type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
 
 pub(super) fn extract(
     source: &str,
     language: &'static str,
     grammar: Language,
-    resolve: Resolve,
+    resolve: &Resolve<'_>,
 ) -> Result<Vec<ExtractedAnnotation>, SourceError> {
     if !source.contains(directive::DIRECTIVE_MARKER) {
         return Ok(Vec::new());
@@ -100,7 +100,7 @@ fn bare_site(name: &str) -> Option<&str> {
 fn selectors<'t>(
     root: Node<'t>,
     source: &str,
-    resolve: Resolve,
+    resolve: &Resolve<'_>,
 ) -> (names::Index<Node<'t>>, names::Index<String>) {
     let mut aliases = names::Index::new();
     let mut index = names::Index::new();
