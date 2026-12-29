@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: recheck cached header claims when an upgrade adds C++ method and overload lookup to .h files.
+
 - C++: document qualified names, overloaded declarations and how shared headers select a grammar.
 
 - C++ comparison: check qualified names and implementation bytes in headers and source files against libclang.
