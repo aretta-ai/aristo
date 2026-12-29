@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- coverage: scoring and source reads use the same opt-in rule across all dialects of a language.
+
 - core: the source walk, freshness checks and function counting now select a parser from one extension table.
 
 - TypeScript: the parser and language inventory share one list of filename extensions.

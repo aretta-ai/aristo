@@ -60,12 +60,10 @@ pub fn count_fns_per_module_with(
     root: &Path,
     opts: &WalkOptions,
 ) -> Result<FnCountByModule, FsWalkError> {
-    count_fns_per_module_scoped(root, opts, true)
+    count_fns_per_module_scoped(root, opts, |_| true)
 }
 
-/// Same as [`count_fns_per_module_with`], but TypeScript and JavaScript
-/// files are opened only when `include_ts` is set. A caller that leaves
-/// them out of its score passes `false` and does not pay for parsing them.
+/// Don't open files in languages that won't contribute to this score.
 #[aristo::intent(
     "Only Rust files reach the Rust parser. TypeScript and JavaScript \
      count implementations, never signatures or test files; parse errors \
@@ -77,7 +75,7 @@ pub fn count_fns_per_module_with(
 pub(crate) fn count_fns_per_module_scoped(
     root: &Path,
     opts: &WalkOptions,
-    include_ts: bool,
+    include: impl Fn(&Path) -> bool,
 ) -> Result<FnCountByModule, FsWalkError> {
     let mut out = FnCountByModule::new();
     let mut parser = tree_sitter::Parser::new();
@@ -103,7 +101,7 @@ pub(crate) fn count_fns_per_module_scoped(
                 grammar,
                 body,
                 skip,
-            } if include_ts && !skip(rel) => {
+            } if include(rel) && !skip(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
                 // Not text, so not a script: `.ts` is also a video container,
                 // and recovering a parse from binary data takes minutes.
@@ -497,6 +495,18 @@ mod tests {
         let counts = count_fns_per_module_with(tmp.path(), &opts).unwrap();
         assert_eq!(counts.len(), 1);
         assert_eq!(counts.get(&PathBuf::from("src/lib.rs")), Some(&1));
+    }
+
+    #[test]
+    fn only_new_source_families_need_coverage_opt_in() {
+        use crate::walk::language::coverage_family;
+        for ext in ["ts", "tsx", "d.ts", "js", "cjs", "mjs", "cts", "mts"] {
+            assert_eq!(
+                coverage_family(Path::new(&format!("ui.{ext}"))),
+                Some("TypeScript")
+            );
+        }
+        assert!(coverage_family(Path::new("main.rs")).is_none());
     }
 
     #[test]

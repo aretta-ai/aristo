@@ -77,3 +77,10 @@ pub fn language_for_extension(ext: Option<&str>) -> Option<&'static SourceLangua
         .iter()
         .find(|language| language.extensions.contains(&ext))
 }
+
+/// A tree-sitter counter requires an indexed claim before a project pays
+/// for parsing this family or includes it in the coverage denominator.
+pub(crate) fn coverage_family(path: &Path) -> Option<&'static str> {
+    let language = language_for_extension(path.extension()?.to_str())?;
+    matches!(language.counter, Counter::Tree { .. }).then_some(language.name)
+}
