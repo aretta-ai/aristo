@@ -40,6 +40,7 @@ use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, IntentEntry};
 
 use super::card::Card;
 use super::waiver;
+use crate::commands::show::split_site;
 use crate::workspace::Workspace;
 use crate::{CliError, CliResult};
 
@@ -174,9 +175,7 @@ fn format_source_path(file: &str, site: &str) -> String {
 }
 
 fn extract_line(site: &str) -> Option<u32> {
-    let after = site.split(" (line ").nth(1)?;
-    let trimmed = after.trim_end_matches(')');
-    trimmed.parse().ok()
+    split_site(site).1
 }
 
 /// What the dispatcher does after partitioning + tag-building. Surfaced
@@ -2272,6 +2271,7 @@ mod tests {
     fn extract_line_parses_walker_emitted_site_format() {
         assert_eq!(extract_line("fn foo (line 42)"), Some(42));
         assert_eq!(extract_line("fn really::long::path (line 1)"), Some(1));
+        assert_eq!(extract_line("fn Pick.x (line 99) (line 2)"), Some(2));
         assert_eq!(extract_line("fn x"), None);
         assert_eq!(extract_line(""), None);
     }

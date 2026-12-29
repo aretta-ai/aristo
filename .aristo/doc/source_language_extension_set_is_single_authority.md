@@ -1,6 +1,6 @@
 **Aristo verified intent — `source_language_extension_set_is_single_authority`**
 
-Both the annotation walk and the freshness preflight route their extension check through this one function, so they can never disagree on which files count as source. Filtering `.c`/`.h` in here but not in the freshness walk would silently stop drift detection for C files — they would be indexed once but never re-checked for staleness. `.h` is treated as C.
+The annotation walk and freshness preflight recognize exactly the same source extensions. Headers are C; all TypeScript and JavaScript dialects participate in drift detection even before their first annotation.
 
 <sub>Verify level: **test**</sub>
 

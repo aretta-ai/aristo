@@ -1,6 +1,6 @@
 ---
 name: aristo-authoring
-description: Teaches the coding agent how to write good Aristo annotations and use the Aristo CLI during the daily authoring loop.
+description: "Write Aristo intents and assumptions as Rust macros or C and TypeScript/JavaScript directives, and use the CLI during the daily authoring loop."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -10,15 +10,26 @@ When the user asks you to add annotations to their code, or when you proactively
 
 ## What annotations are
 
-Aristo annotations are **natural-language statements** attached to source code that describe properties of behavior. They are NOT comments, NOT type assertions, and NOT executable. They are intent captured in prose, optionally verified later by the proof system.
+Aristo annotations are **natural-language statements** about behavior, attached to source. They are not type assertions or executable checks. Rust uses macros; C and TypeScript/JavaScript use structured line comments.
 
-Two macros:
-- `aristo::intent` — describes what THIS code does (postconditions, invariants, behavioral promises).
-- `aristo::assume` — states a belief about something OUTSIDE this code (OS guarantees, library invariants, environment contracts).
+Before editing, run `aristo lang --file <path>` for the exact syntax of the target file, even in a Cargo workspace. Two annotation kinds:
+- `intent` — describes what THIS code does (postconditions, invariants, behavioral promises).
+- `assume` — states a belief about something OUTSIDE this code (OS guarantees, library invariants, environment contracts).
 
 If you find yourself writing "we assume" / "given that X holds" / "the OS provides" — it's probably an `assume`. Otherwise it's an `intent`.
 
-Each macro has TWO forms:
+**TypeScript / JavaScript** — no import or npm package. Stack directives above the declaration or statement. In JavaScript omit the type annotation:
+
+```ts
+// @aristo assume("The server supplies a finite delay in seconds.")
+// @aristo intent("The requested retry delay never exceeds thirty seconds.",
+//   verify = "neural", id = "retry_delay_capped")
+export const retryDelay = (seconds: number) => Math.min(seconds, 30);
+```
+
+Continue an open argument list on consecutive `//` lines. No blank line before the target. Comments and decorators can intervene, but JSDoc tags and decorators aren't directives. To target by name anywhere in the file, put `site = "retryDelay"` or `site = "Store.read"` **before** the text. C uses single-line directives; check its own sheet.
+
+**Rust** — two forms:
 - **Attribute form** — `#[aristo::intent(...)]` on an item (fn / struct / impl / trait / mod / type).
 - **Statement form** — `aristo::intent_stmt!(...)` inside a function body, attached to a statement, block, or loop. (Note: NOT `intent` as a bang macro — Rust requires distinct fn names for attribute vs function-like proc-macros within a single crate. The `_stmt` suffix makes the statement-position context explicit.)
 
@@ -29,13 +40,13 @@ Each macro has TWO forms:
 Why this matters:
 
 - **Rationale decays fast.** Five functions later, you'll remember WHAT the code does (the type signature already tells you) but not WHY you took the silent-skip path over erroring, or why you fixed the rule order. End-of-slice annotation passes systematically produce WHAT-annotations that fail the content gate.
-- **Intents are your chain-of-thought made visible.** When you choose between two implementations and pick one for a non-obvious reason, that reason IS the intent. Writing it down as you decide:
+- **Intents capture design decisions.** State the invariant and the failure a refactor could introduce. Writing it down as you decide:
   - Forces you to articulate the load-bearing claim, which sharpens the decision.
   - Gives the human reviewing your diff a preview of the design judgment, *before* the code lands, in the same hunk as the code.
   - Closes the loop with `aristo lint`, which will reject placeholder or weasel-worded intents written under deadline pressure.
 - **End-of-slice retros catch what slipped, not what was inevitable.** Reflection is for noticing the pattern across slices, not for the first-pass authoring of any individual intent.
 
-**The trap to avoid:** "I'll add the `#[aristo::intent]` annotations after I get the code working." By then the code DOES work, and the rationale that made one design plausible over another has been displaced by the next decision. You end up annotating effects ("returns true when X") instead of intents ("X is rejected here because Y silently breaks Z").
+**The trap to avoid:** "I'll add the intents after I get the code working." By then the code DOES work, and the rationale that made one design plausible over another has been displaced by the next decision. You end up annotating effects ("returns true when X") instead of intents ("X is rejected here because Y silently breaks Z").
 
 **Working pattern:** when you'd otherwise type a `//` comment explaining a non-obvious choice, ask: is this an intent? If yes (gate passes), write it as an intent attached to the load-bearing site. If no (just narrating WHAT), don't write the comment either — let the names do the work.
 
@@ -52,28 +63,30 @@ Apply this AT each design-decision point as you write, not as a retro pass. The 
 For every candidate annotation, ask:
 
 1. **Would a sharp reader of the code alone miss this?** If the property is obvious from the type signature, function name, or function body — don't write the intent.
-2. **Could a plausible refactor break this silently?** "Silently" is key: if Rust's type system, exhaustive matching, or test failures would catch the regression, the type system is already doing the work.
+2. **Could a plausible refactor break this silently?** Ask what the project's checker and tests actually catch. TypeScript types alone don't validate runtime input; JavaScript may have no type checks.
 3. **Does this save reverse-engineering effort?** If a new contributor or agent would otherwise have to read tests, callers, or commit history to recover this knowledge — that's where intents earn their keep.
 
 If both answers to (1) and (2) are no, **don't write the intent.** A perfectly-worded intent that fails the gate still adds noise.
 
 ## Reuse before novel: consult the canon catalogue
 
-Once a candidate passes the gate, check whether the shared **canon corpus** already captures the invariant before writing novel prose — binding to an existing entry gives reusable, often verification-backed proof instead of a one-off claim.
+If signed in, check whether the shared **canon corpus** already captures the invariant before writing novel prose. If offline or signed out, write the local claim and move on.
 
 ```bash
 aristo canon catalogue   # downloads the corpus to .aristo/catalogue.json (gitignored)
 ```
 
-Search the snapshot's `canonical_text` / `category` for your invariant. On a hit, either phrase the intent to align with the entry's `canonical_text` (so `aristo stamp` matches + binds it) or bind directly via `id = "kanon:<canon_id>"`; prefer `aristos`-tier entries (verification-backed). No match → write your own. (The snapshot is a proprietary, gitignored local cache — see `/aristo-catalogue`; never commit it.)
+Search the snapshot's `canonical_text` / `category` for your invariant. On a hit, align the wording with `canonical_text` and review any suggested match; prefer `aristos`-tier entries (verification-backed). No match → write your own. (The snapshot is a proprietary, gitignored local cache — see `/aristo-catalogue`; never commit it.)
 
 ### Accepting a canon match is the USER's decision — route it through the review flow
+
+**C and TS/JS:** show matches for review only. This CLI can't rewrite comment directives. Don't run `canon accept` or record an acceptance that triggers it.
 
 `aristo canon accept` is not a formality: it **rewrites the user's source** (annotation text → the canonical text, id → the tier-prefixed id) and creates a durable binding in the committed `.aristo/canon-matches.toml`. A wrong binding attaches the wrong proof obligations to the code — the decision belongs to the user.
 
 When `aristo stamp` surfaces a pending match for an annotation you just wrote, do NOT accept it inline. **Load the `aristo-intent-suggestions` skill and run its review flow** — its Stage A (pending PRIMARY matches) owns the presentation: `AskUserQuestion` menus with the `aristo canon list` / `aristo canon suggestions` output as the preview, per-match *Accept (rewrite + bind) / Reject / Skip* decisions, tier and confidence in view. Bring your sibling-entry disambiguation reasoning into the recommendation; return here afterwards for the post-accept instrumentation contract (below).
 
-Auto-accept without the review flow only when the user explicitly pre-authorized it for this task ("bind and accept without asking", a standing CLAUDE.md instruction). Never accept pending matches on OTHER annotations as a side effect of your task — they belong to the same review flow later; mention them and move on.
+For supported rewrites, auto-accept without the review flow only when the user explicitly pre-authorized it for this task ("bind and accept without asking", a standing CLAUDE.md instruction). Never accept pending matches on OTHER annotations as a side effect of your task — they belong to the same review flow later; mention them and move on.
 
 ## The shape of a good intent
 
@@ -99,7 +112,7 @@ Write intents as English sentences with the precision of a spec. Closer to POSIX
 
 ## Setting `verify`
 
-The `verify` field is **only on `intent`** (not on `assume`).
+The `verify` field is **only on `intent`** (not on `assume`). For local TS/JS checks, set `verify = "neural"` explicitly; use `verify = false` for documentation. The table describes claim shape, not backend availability: `"test"` does not run your test suite here, and `"full"` requires a supported server binding.
 
 Pick the level based on the **verifiability shape of the load-bearing claim** — not the importance of the intent, and not the testability of side claims.
 
@@ -109,11 +122,11 @@ Pick the level based on the **verifiability shape of the load-bearing claim** �
 | A design decision, a refactor-trap warning, or "intentional, not incomplete" guidance — reviewable by reading the code, not reducible to a runtime check | `verify = "neural"` |
 | A formal-proof candidate (algorithmic invariant amenable to a solver) | `verify = "full"` |
 | Pure coordination convention with no checkable shape | `verify = false` |
-| You're not sure and the project default is the right call | omit `verify` (or `verify = true`, same effect) |
+| Defer dispatch to the project default (not a substitute for explicit `"neural"` on local proofs) | omit `verify` or use `verify = true` |
 
 **Over-marking design-philosophy intents as `"test"` is the most common mistake.** It pollutes the verification pipeline with permanently-unverifiable entries; the user sees `status=unknown` forever and learns to ignore the signal.
 
-**Under-marking testable invariants as `"neural"` wastes the testing pipeline's stronger signal.** When a property reduces to a clean runtime assertion, prefer `"test"`.
+Where test verification is available, prefer `"test"` for a property that reduces to a clean runtime assertion.
 
 **Coupled rule:** if the intent body relies on "why" content to be load-bearing (a design judgment), it's almost certainly a `"neural"` intent, not a `"test"` one.
 
@@ -132,8 +145,8 @@ The code element an annotation attaches to is not just a label, it is the **scop
 - **The site should encompass exactly the code whose change could affect the invariant.** Ask: "if someone edits this code, does the intent need to be re-checked?" The smallest element for which the answer is *yes for every change inside it, and no for changes outside it* is the right site.
 - **Too broad is churn.** Annotating a large function, `impl`, or `mod` when the invariant only concerns a few lines means every unrelated edit inside that span marks the proof stale and re-queues a re-check. The user learns to ignore staleness, which defeats the signal.
 - **Too narrow is dangerous.** Annotating a tiny helper that does *not* contain the load-bearing logic means real changes to the code that actually governs the invariant never drift the hash, so a now-invalid proof keeps reporting as verified. This is the worse failure: silent staleness.
-- **Use the statement form to tighten scope.** When the enclosing function does more than the invariant covers, attach `aristo::intent_stmt!(...)` to the specific statement, block, or loop that carries the property rather than putting the attribute on the whole function. The statement's span becomes the staleness boundary.
-- **Use the attribute form when the whole item is the unit.** If any change to the function / struct / impl could plausibly affect the property, the item-level attribute is correct and a tighter scope would miss real drift.
+- **Use the statement form to tighten scope.** When the enclosing function does more than the invariant covers, attach `aristo::intent_stmt!(...)` (Rust) or `// @aristo intent(...)` (C, TS/JS) to the specific statement, block, or loop that carries the property rather than putting the annotation on the whole function. The statement's span becomes the staleness boundary.
+- **Annotate the item when the whole item is the unit.** If any change to the function, class or other declaration could plausibly affect the property, a tighter scope would miss real drift. For a TS/JS function with an implementation, the body hash excludes its signature.
 
 ## One annotation, one invariant
 
@@ -148,10 +161,10 @@ When you supply an `id` field, follow these rules:
 - **Snake_case** ASCII letters, digits, underscores. Must start with a letter.
 - **Describe the property**, not the code site. ✅ `balance_no_duplicate_cells` ❌ `balance_non_root_check`.
 - **Be specific.** ✅ `cell_payloads_lifetime_is_balance_op` ❌ `lifetime_thing`.
-- **NEVER use the `aret_` prefix** — reserved for stamp-assigned opaque IDs. The `aristo_check` cargo feature catches this at compile time.
-- **NEVER use the `aristos:` prefix** — reserved for server-bound IDs that `aristo sync` writes.
+- **NEVER use the `aret_` prefix** — reserved for stamp-assigned opaque IDs. Rust's `aristo_check` Cargo feature catches this at compile time; comments have no such check.
+- **NEVER write `aristos:` or `kanon:` ids by hand** — `aristo canon accept` applies those prefixes.
 
-If you're not sure of a good name, **omit `id` entirely** and let `aristo stamp` assign an opaque one (`aret_<hash>`). The user can promote it to a readable name later via `aristo rename`.
+If you omit `id`, Aristo assigns an opaque one (`aret_<hash>`). In Rust you can promote it later via `aristo rename`. For C and TS/JS, prefer a stable explicit id up front: this CLI can't rename comment directives.
 
 ## Parent linkage
 
@@ -159,7 +172,7 @@ When your annotation is a **strict sub-obligation** of another (its proof requir
 
 To find an existing parent's ID:
 ```
-aristo show fn <function_name>      # list annotations on a function
+aristo show "fn <function_name>"      # list annotations on a function
 aristo show <id>                    # show one annotation + its children
 ```
 
@@ -171,7 +184,7 @@ parent = ["balance_no_duplicate_cells", "balance_no_lost"]     // AND-semantics
 
 If your annotation supports a parent but isn't strictly required for the parent's proof, leave it **orphan** (no `parent`).
 
-## Common patterns
+## Common patterns (Rust syntax; use the per-file sheet for other languages)
 
 ### Struct invariant
 
@@ -377,7 +390,7 @@ The intent goes on the load-bearing site of the fix (the function, branch, or de
 2. Name the failure mode in the language a reviewer would use.
 3. Name the refactor that re-introduces the bug, when applicable (P-NAME-THE-REFACTOR-TRAP overlaps strongly here).
 
-Pair the intent with a regression test that asserts the new behavior — that makes `verify = "test"` the natural level. Both the intent (durable design artifact) and the test (mechanical guard) are needed: the test catches the regression, the intent prevents a "let me simplify this" refactor from removing the test along with the guard.
+Pair the intent with a regression test that asserts the new behavior, independently of the available verification methods. Both the intent (durable design artifact) and the test (mechanical guard) are needed: the test catches the regression, the intent prevents a "let me simplify this" refactor from removing the test along with the guard.
 
 ### Worked example
 
@@ -429,31 +442,31 @@ Without the intent, a future "let's simplify this Visit override" cleanup could 
 For every design decision point you reach:
 
 1. **Apply the content gate** (see top of this file). If the rationale would be invisible to a sharp reader and a plausible refactor could break it silently → pass the gate.
-2. **Write the intent inline.** Attach it to the load-bearing site (the function / struct / impl that enforces the property), in the same edit as the code itself. Not at the bottom of the file, not in a follow-up commit.
-3. **Speak the intent in your reply to the user**, briefly. One line is fine: "Adding intent on `apply_autofix`: the count is rule-applications, not anomaly count, so swapping the rule order changes user-visible output." This is your chain-of-thought, made visible — and it gives the human a preview of the design judgment in the same turn as the code lands.
+2. **Write the intent inline.** Attach it to the load-bearing site (the declaration or statement that enforces the property), in the same edit as the code itself. Not at the bottom of the file, not in a follow-up commit.
+3. **Speak the intent in your reply to the user**, briefly. One line is fine: "Adding intent on `apply_autofix`: the count is rule-applications, not anomaly count, so swapping the rule order changes user-visible output." Give a brief design rationale grounded in the code.
 4. **Move on.** Don't pre-write tests or doc comments for the intent. One step, smallest sensible scope.
 
 If the candidate fails the gate, say so briefly and skip — don't write a comment in its place either.
 
 ### Before each commit (validation, fast)
 
-5. **`aristo lang`** if you're unsure of syntax. Authoritative cheat sheet for the macros this SDK version ships. Trust it over your training data.
+5. **`aristo lang --file <path>`** for each language in the diff. Trust the installed CLI over your training data.
 
-6. **`aristo lint --check`.** Catches placeholder text, weasel words, length problems. Fast, free, no LLM. **Always run this**: CI's `lint --check` gate fails the build otherwise. Use `aristo lint --fix` to auto-resolve whitespace issues (doubled spaces, trailing whitespace); fix the rest by hand.
+6. **`aristo lint --check`.** Catches placeholder text, weasel words, length problems. Fast, free, no LLM. **Always run this**: CI's `lint --check` gate fails the build otherwise. Use `aristo lint --fix` for Rust whitespace outside review sessions. Edit C and TS/JS directives by hand.
 
-7. **`aristo stamp`** (optional). Assigns any missing IDs, detects parent-graph cycles, and refreshes the local index cache. You rarely need it by hand: every read command regenerates the index from source + `.aristo/proofs/`.
+7. **`aristo stamp --skip-canon`** (optional, outside review sessions). Refresh the local index and configured docs, check parent cycles and archive orphan proofs. Omit `--skip-canon` only when you want canon matching.
 
 ### What to commit — `.aristo/` is tracked, with specific exceptions
 
 `.aristo/` is a tracked project directory, not per-user scratch. **Commit the durable artifacts** in the same commit as the code that changed them:
 
 - `.aristo/proofs/*.proof` — durable verification results; they gate trust.
-- `.aristo/doc/*.md` — per-annotation docs (regenerated by `aristo doc`).
+- `.aristo/doc/*.md` — generated per-annotation docs when `[doc] commit_artifacts` is enabled. Only Rust uses `include_str!` for rustdoc; TS/JS never imports them.
 - `aristo.toml` and your annotated source.
 
-`.aristo/index.toml` is **not** committed: it is a regenerable local cache (gitignored). Every read command rebuilds it from your source plus `.aristo/proofs/` on demand, so there is nothing to stage and nothing to keep in sync. CI checks freshness with `aristo verify --audit`, not with a committed index.
+`.aristo/index.toml` is **not** committed: it's a regenerable, gitignored cache. CI checks proofs against source with `aristo verify --audit --strict`. Check unverified counts separately.
 
-Run `aristo doc` after editing annotation text and stage the resulting `doc/` changes **with** the source edit that caused them, or the committed docs drift from source and CI's `aristo doc --check` fails. (The deprecated `--hook` pre-commit hook automates this locally if you opt in.)
+When `[doc] commit_artifacts` is enabled, run `aristo stamp --skip-canon` or `aristo doc` after editing annotations and stage the resulting `doc/` changes **with** the source edit. Otherwise `aristo doc --check` can fail in CI.
 
 **Do NOT commit** these — per-user runtime, advisory, or ephemeral, and gitignored in this repo:
 
@@ -465,11 +478,11 @@ Run `aristo doc` after editing annotation text and stage the resulting `doc/` ch
 
 Rule of thumb: **results that gate trust get committed; runtime, review-session, and advisory state (and the regenerable index cache) do not.**
 
-**Working in another aristo repo?** `aristo init` does not yet wire these ignores for consumer repos, so a freshly-initialized project may surface the runtime/advisory paths above in `git status`. The policy is identical regardless — never stage them. If the repo's `.gitignore` is missing the `.aristo/` block, offer to add it (mirroring the durable-vs-ephemeral split above) rather than committing the noise.
+`aristo init` adds ignores for local state. Check older workspaces for missing entries rather than staging the noise.
 
 ### After a slice closes (deeper review, optional)
 
-8. **`aristo verify --filter id=<your-id>`.** Confirms a runtime claim via the configured verification method. Only meaningful for `verify = "test"` / `"full"` intents.
+8. **`aristo verify --filter id=<your-id>`.** Selects a claim for verification. For `neural`, use `/aristo-verify` to dispatch workers and review the result.
 
 9. **`aristo critique --filter file=path/to/new/module/`.** Deeper agentic critique — vocabulary inconsistencies, parent-shape concerns, rephrasing suggestions. Slower but produces actionable improvements. Apply judgment; suggestions are advisory.
 
@@ -484,6 +497,8 @@ You finish a slice with N new functions and zero intents, then promise yourself 
 Both outcomes are silent quality losses. The fix is structural: write intents as you write the code, one at a time, in the same edit. The lint+stamp gates catch sloppy prose; only the concurrent-authoring discipline catches missed intents.
 
 ## After accept: the instrumentation contract (probe, act, escalate)
+
+**Rust SUTs only.** Skip this section for TS/JS and C files. No Rust probe, Cargo feature or `aristo::instrument` macro applies to them.
 
 A canon match can arrive **carrying an instrumentation bundle** (`verification.instrumentation` on the suggestion — it persists into `.aristo/canon-matches.toml` at match time and survives `canon accept`). The bundle is the delivery half of the instrumentation handoff: it lists every `aristo::instrument` accessor the entry's routed conformance tests need from THIS repo. Each record carries the landing coordinates, the verbatim cfg-gated annotation, the expected symbol + signature, and the exact call the harness makes.
 
@@ -530,7 +545,7 @@ Concurrent authoring is the rule. **Diff mode is the one sanctioned exception**:
 2. **Find what's already covered vs. what drifted.** Cross-reference the index so you don't re-annotate covered sites and so you catch claims the change may have invalidated:
    ```bash
    aristo list --filter status=stale  # entries whose covered code drifted from its proof
-   aristo show fn <name>              # what's already annotated on a changed function
+   aristo show "fn <name>"              # what's already annotated on a changed function
    ```
    A **body-drifted** existing intent is a flag, not a backfill target: re-read it against the new code and decide whether the change *upheld* the claim (route it to `/aristo-verify` to refresh the now-stale proof) or *invalidated* it (the claim must be rewritten or the code fixed, then re-verified). Either way it is a verify concern, not a stamp: don't silently re-bless a now-false claim.
 
@@ -538,7 +553,7 @@ Concurrent authoring is the rule. **Diff mode is the one sanctioned exception**:
 
 4. **Propose, confirm, then write — no silent edits.** For each candidate that passes the gate, surface it via `AskUserQuestion` (the proposed intent text + its site in the `preview`) and write it only after the user confirms. Attach it to the load-bearing site, inline, exactly as in concurrent authoring. Batch the *proposals* into a navigable set (≤4 per page), but each is an individual decision — never bulk-insert.
 
-5. **Validate.** After the accepted intents are written: `aristo lint --check`. Same gate as the normal loop (the index regenerates on read, so no stamp step is needed).
+5. **Validate.** After writing the accepted intents, run `aristo lint --check`. If committing generated docs, refresh them with `aristo stamp --skip-canon` outside review sessions.
 
 ### Why diff mode is allowed when batching isn't
 
