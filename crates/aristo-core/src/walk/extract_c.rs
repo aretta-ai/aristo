@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use tree_sitter::{Node, Parser};
 
 use crate::index::{AnnotationKind, CoveredRegion};
+use crate::walk::directive::{self, Style};
 use crate::walk::extract::{
     make_annotation, AnnotationArgs, AnnotationForm, ExtractError, ExtractedAnnotation,
 };
@@ -93,6 +94,15 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             items.push(item);
         }
     }
+
+    if let Some(line) = macro_directive(root, source, &mut parser) {
+        return Err(ExtractError::CParse(format!(
+            "line {line}: @aristo directive inside a macro definition"
+        )));
+    }
+    let claims = directive::directives(root, source, Style::Slash)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ExtractError::CParse)?;
 
     // Pass 2: gather each contiguous run of directive comments and resolve it.
     // Comments are tree-sitter "extra" nodes interleaved among the top-level
@@ -185,16 +195,8 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         &mut found,
     );
 
-    // The C walker only sees comments in declaration or statement lists.
-    // Check the parser's complete comment stream before returning a partial
-    // inventory. Never interpret a skipped directive as an absent claim.
-    if let Some(line) = macro_directive(root, source, &mut parser) {
-        return Err(ExtractError::CParse(format!(
-            "line {line}: @aristo directive inside a macro definition"
-        )));
-    }
-    for directive in super::directive::directives(root, source, super::directive::Style::Slash) {
-        let d = directive.map_err(ExtractError::CParse)?;
+    // A directive outside a declaration or statement list cannot vanish.
+    for d in claims {
         if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
             return Err(ExtractError::CParse(format!(
                 "line {}: unknown or unsupported @aristo target",
@@ -208,17 +210,14 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
 // A macro's replacement list is one opaque preproc_arg token. Parse just
 // that token to distinguish an actual comment from a marker inside a string.
 pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> Option<usize> {
-    for arg in super::directive::nodes(root).filter(|n| n.kind() == "preproc_arg") {
+    for arg in directive::nodes(root).filter(|n| n.kind() == "preproc_arg") {
         let value = &source[arg.byte_range()];
-        if !value.contains(super::directive::DIRECTIVE_MARKER) {
+        if !value.contains(directive::DIRECTIVE_MARKER) {
             continue;
         }
         let tree = parser.parse(value, None)?;
-        for comment in super::directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
-            if !matches!(
-                super::directive::parse(comment, value, super::directive::Style::Slash),
-                Ok(None)
-            ) {
+        for comment in directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
+            if !matches!(directive::parse(comment, value, Style::Slash), Ok(None)) {
                 return Some(arg.start_position().row + comment.start_position().row + 1);
             }
         }
@@ -988,7 +987,7 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
     if !source.contains(['#', '\\']) {
         return uncertain;
     }
-    for part in super::directive::nodes(root) {
+    for part in directive::nodes(root) {
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
                 if let Some(name) = part.child_by_field_name("name") {

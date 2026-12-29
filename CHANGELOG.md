@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: every claim now passes the same parser checks before the walker starts resolving targets.
+
 - coverage: count implementations in C files and headers only for projects with an indexed C claim.
 
 - Go: compare every discovered function in a source tree to go/parser, including generic methods and external declarations.
