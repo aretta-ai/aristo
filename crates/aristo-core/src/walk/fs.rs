@@ -167,7 +167,7 @@ impl SourceLang {
 /// contain the marker, either as it is or in the UTF-16 their byte-order
 /// mark announces, the one other encoding TypeScript reads.
 fn may_spell_ts_directive(bytes: &[u8]) -> bool {
-    let marker = super::extract_ts::DIRECTIVE_MARKER;
+    let marker = super::directive::DIRECTIVE_MARKER;
     let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
     let utf16_marker =
         |unit: fn(u16) -> [u8; 2]| -> Vec<u8> { marker.encode_utf16().flat_map(unit).collect() };

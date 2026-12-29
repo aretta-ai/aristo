@@ -14,6 +14,7 @@
 //! its own focused tests for things like `target/` exclusion.
 
 pub mod count;
+mod directive;
 pub mod extract;
 pub mod extract_c;
 pub mod extract_ts;

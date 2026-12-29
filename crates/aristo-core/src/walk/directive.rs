@@ -1,14 +1,70 @@
 //! Only parser-confirmed line comments can start or continue a directive.
 //! Keep C's argument parser, including the leading site selector, but
-//! surface its errors: there is no TS macro expansion to diagnose them.
+//! let each front-end wrap diagnostics with the source language.
 
 use proc_macro2::{TokenStream, TokenTree};
 use tree_sitter::Node;
 
-use super::{error, text, DIRECTIVE_MARKER};
 use crate::index::AnnotationKind;
-use crate::walk::extract::{AnnotationArgs, ExtractError};
+use crate::walk::extract::{AnnotationArgs, ExtractedAnnotation};
 use crate::walk::extract_c::{strip_keyword, CArgs};
+
+pub(super) const DIRECTIVE_MARKER: &str = "@aristo";
+
+fn error(line: usize, reason: impl std::fmt::Display) -> String {
+    format!("line {line}: {reason}")
+}
+
+/// Open descent through statement and expression contexts without recursion
+/// on the Rust stack. Even interpolation inside a template is out of scope.
+pub(super) fn nodes(root: Node) -> impl Iterator<Item = Node> {
+    let mut cursor = root.walk();
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let node = cursor.node();
+        if matches!(
+            node.kind(),
+            "template_string" | "string" | "regex" | "jsx_text"
+        ) || !cursor.goto_first_child()
+        {
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    done = true;
+                    break;
+                }
+            }
+        }
+        Some(node)
+    })
+}
+
+pub(super) fn directives<'s, 't: 's>(
+    root: Node<'t>,
+    source: &'s str,
+) -> impl Iterator<Item = Result<Directive<Node<'t>>, String>> + 's {
+    let mut consumed = 0;
+    nodes(root).filter_map(move |n| {
+        if n.kind() != "comment" || n.start_byte() < consumed {
+            return None;
+        }
+        let result = parse(n, source).transpose()?;
+        if let Ok(d) = &result {
+            consumed = d.last.end_byte();
+        }
+        Some(result)
+    })
+}
+
+pub(super) fn hidden(root: Node, source: &str, rows: &[ExtractedAnnotation]) -> Option<usize> {
+    if !root.has_error() {
+        return None;
+    }
+    // Rows are always in directive order.
+    spelled(source).find(|line| rows.binary_search_by_key(line, |a| a.line).is_err())
+}
 
 pub(super) struct Directive<N> {
     pub kind: AnnotationKind,
@@ -26,7 +82,12 @@ fn following(node: Node) -> Option<Node> {
 
 fn comment<'s>(node: Node, source: &'s str) -> Option<&'s str> {
     (node.kind() == "comment").then_some(())?;
-    Some(text(node, source)?.strip_prefix("//")?.trim_start())
+    Some(
+        source
+            .get(node.byte_range())?
+            .strip_prefix("//")?
+            .trim_start(),
+    )
 }
 
 /// The annotation a comment's text opens, and the text after its keyword.
@@ -62,7 +123,7 @@ pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
 pub(super) fn parse<'t>(
     first: Node<'t>,
     source: &str,
-) -> Result<Option<Directive<Node<'t>>>, ExtractError> {
+) -> Result<Option<Directive<Node<'t>>>, String> {
     let Some(text) = comment(first, source) else {
         return Ok(None);
     };
@@ -94,7 +155,7 @@ pub(super) fn parse_with<'s, N: Copy>(
     line: usize,
     text: &str,
     next_line: impl Fn(N) -> Option<(N, &'s str)>,
-) -> Result<Option<Directive<N>>, ExtractError> {
+) -> Result<Option<Directive<N>>, String> {
     let Some((kind, keyword, args)) = opening(text) else {
         return Ok(None); // foreign directive, not an annotation
     };
@@ -189,7 +250,7 @@ impl<'t> Directive<Node<'t>> {
         verify = "test",
         id = "ts_blank_lines_detach_across_decorators"
     )]
-    pub fn adjacent(&self) -> Result<Node<'t>, ExtractError> {
+    pub fn adjacent(&self) -> Result<Node<'t>, String> {
         let blank = || {
             let kind = match self.kind {
                 AnnotationKind::Intent => "intent",
@@ -231,5 +292,32 @@ impl<'t> Directive<Node<'t>> {
             return Ok(next);
         }
         Err(error(self.line, "no adjacent @aristo target"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comments_are_visited_once_in_order() {
+        let source = "// @aristo intent(\"claim\",\n// id=\"foo\")\n// @aristo assume(\"check\")\nfunction f() {}";
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let lines: Vec<_> = directives(tree.root_node(), source)
+            .map(|d| d.unwrap().line)
+            .collect();
+        assert_eq!(lines, [1, 3]);
+    }
+
+    #[test]
+    fn malformed_directives_report_the_opening_line_before_language_context() {
+        let error: String = parse_with(1, 7, "@aristo intent(\"claim\",", |_| None)
+            .err()
+            .unwrap();
+        assert_eq!(error, "line 7: unclosed @aristo intent argument list");
     }
 }

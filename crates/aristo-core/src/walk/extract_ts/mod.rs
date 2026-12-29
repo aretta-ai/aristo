@@ -15,7 +15,7 @@
 //! rejected target overlapping a syntax error, an independent Oxc parse
 //! may supply the entire result, but only if it reports no diagnostics.
 
-mod directive;
+use super::directive::{self, nodes, DIRECTIVE_MARKER};
 mod names;
 mod oxc_fallback;
 mod statements;
@@ -56,9 +56,6 @@ impl TsDialect {
     }
 }
 
-/// Every directive carries this marker. Source without it holds no annotation.
-pub(super) const DIRECTIVE_MARKER: &str = "@aristo";
-
 /// Parse one TypeScript / JavaScript source string and return every Aristo
 /// directive annotation in it, in source order.
 #[aristo::intent(
@@ -95,12 +92,7 @@ fn unhidden(
     dialect: TsDialect,
     found: Annotations,
 ) -> Result<Annotations, ExtractError> {
-    if !root.has_error() {
-        return Ok(found);
-    }
-    // Rows are in directive order, so their lines only grow.
-    let seen = |line| found.rows.binary_search_by_key(&line, |a| a.line).is_ok();
-    match directive::spelled(source).find(|line| !seen(*line)) {
+    match directive::hidden(root, source, &found.rows) {
         None => Ok(found),
         Some(line) => oxc_fallback::resolve(root, source, dialect)
             .unwrap_or_else(|| Err(error(line, "@aristo directive hidden by a syntax error"))),
@@ -164,23 +156,16 @@ fn primary<'t>(
 ) -> Result<Annotations, ExtractError> {
     let mut found = Annotations::default();
     let mut names = None;
-    let mut consumed = 0;
-    for node in nodes(root).filter(|n| n.kind() == "comment") {
-        if node.start_byte() < consumed {
-            continue;
-        }
-        let Some(directive) = directive::parse(node, source)? else {
-            continue;
-        };
+    for directive in directive::directives(root, source) {
+        let directive = directive.map_err(ExtractError::TsParse)?;
         let line = directive.line;
-        consumed = directive.last.end_byte();
         let retry =
             |failed, reason| fallback(failed, line).unwrap_or_else(|| Err(error(line, reason)));
         let target = if let Some(site) = &directive.site {
             let index = names.get_or_insert_with(|| names::index(root, source));
             names::lookup(index, site, line)?.clone()
         } else {
-            let next = directive.adjacent()?;
+            let next = directive.adjacent().map_err(ExtractError::TsParse)?;
             let Some(target) = statements::adjacent(next, source) else {
                 return retry(next, "no supported @aristo target");
             };
@@ -252,30 +237,4 @@ fn code_end(mut node: Node) -> Option<usize> {
         }
     }
     Some(node.end_byte())
-}
-
-/// Open descent through statement and expression contexts without recursion
-/// on the Rust stack. Even interpolation inside a template is out of scope.
-fn nodes(root: Node) -> impl Iterator<Item = Node> {
-    let mut cursor = root.walk();
-    let mut done = false;
-    std::iter::from_fn(move || {
-        if done {
-            return None;
-        }
-        let node = cursor.node();
-        if matches!(
-            node.kind(),
-            "template_string" | "string" | "regex" | "jsx_text"
-        ) || !cursor.goto_first_child()
-        {
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    done = true;
-                    break;
-                }
-            }
-        }
-        Some(node)
-    })
 }
