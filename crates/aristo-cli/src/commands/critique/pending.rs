@@ -73,18 +73,26 @@ pub(crate) fn enqueue_pending(
     qdir.ensure_dirs()?;
     let mut enqueued = 0usize;
     for id in ids {
-        let Some(entry) = index.entries.get(*id) else {
+        let Some(task_toml) = current_task(id, index)? else {
             continue;
         };
-        let task = build_task(id, entry, index);
-        let task_toml = toml::to_string_pretty(&task).map_err(|e| CliError::Other {
-            message: format!("serializing critique task {}: {e}", id.as_str()),
-            exit_code: 1,
-        })?;
         queue::enqueue(&qdir, id, &task_toml)?;
         enqueued += 1;
     }
     Ok(enqueued)
+}
+
+pub(super) fn current_task(id: &AnnotationId, index: &IndexFile) -> CliResult<Option<String>> {
+    let Some(entry) = index.entries.get(id) else {
+        return Ok(None);
+    };
+    let task = build_task(id, entry, index);
+    toml::to_string_pretty(&task)
+        .map(Some)
+        .map_err(|e| CliError::Other {
+            message: format!("serializing critique task {id}: {e}"),
+            exit_code: 1,
+        })
 }
 
 fn build_task(focal_id: &AnnotationId, focal: &IndexEntry, index: &IndexFile) -> CritiqueTask {

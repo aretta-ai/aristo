@@ -225,9 +225,9 @@ fn parse_directive(comment_text: &str) -> Option<CDirective> {
     verify = "neural",
     id = "c_site_selector_stays_out_of_shared_grammar"
 )]
-struct CArgs {
-    site: Option<String>,
-    args: AnnotationArgs,
+pub(super) struct CArgs {
+    pub(super) site: Option<String>,
+    pub(super) args: AnnotationArgs,
 }
 
 impl syn::parse::Parse for CArgs {
@@ -529,7 +529,7 @@ fn is_aristo_directive(comment_text: &str) -> bool {
 /// Strip a directive keyword only at a real word boundary: `strip_keyword("inspect(…", "inspect")`
 /// succeeds, but `strip_keyword("inspected…", "inspect")` returns `None` — an
 /// `inspect`-prefixed longer identifier is not the `inspect` keyword.
-fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+pub(super) fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
     let rest = s.strip_prefix(kw)?;
     match rest.chars().next() {
         Some(c) if c.is_alphanumeric() || c == '_' => None,

@@ -8,9 +8,143 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
-- core: Aristo now finds statement annotations inside Rust trait default methods and includes their ID references in renames.
+- cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
+- cli: `aristo show` now finds TypeScript methods with quoted names such as `"x (line 99)"` by name or by `file:line`. Canon verification reports the annotation's line, not the number in the name.
+- aristo: re-anchored a self proof after the cited code moved by two lines. Strict audit still reports 9 fresh, 0 stale and 2 refuted.
+- cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so queuing or completing one cannot replace or drop the other's task.
+- cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
+- core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
+- cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
+- cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
+- cli: Aristo refuses to atomically write a file whose name ends in `.tmp`, so a target can never alias one of its staging files on case-insensitive or Windows file systems.
+- cli: corrected the backlog write claim, which wrongly called the backlog the only durable record of deferred items.
+- cli: the atomic-write claim now states its scope: names ending in `.tmp` are refused, and paths a file system resolves to a staging file through other aliases are outside the guarantee.
+- cli: the backlog write claim no longer lists every way a partial file could fail.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
+- cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
+- cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
+- cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
+- cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.
+- cli: reads recover from a corrupt or missing index and notice canon changes and deleted files.
+- cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
+- cli: nudge captures the session score and the review window from one inventory so they cannot disagree about new claims.
+- cli: statusline labels cached counts as potentially stale instead of showing a green verification signal.
+- cli: submit and apply identify which original claim or code hash changed and show how to fetch a new task.
+- cli: reruns leave the previous proof available to audit. A successful submission backs it up before replacement.
+- cli: applying an existing proof no longer consumes pending or claimed work for the same id.
+- cli: a mixed selection with an unavailable runner fails before migration, enqueue or server dispatch.
+- cli: a waiting submit or apply sees intervening edits. Queue status and pop do not require an index walk.
+- cli: concurrent dispatch and pop leave one worker per id. A broad rerun does not take a current task away from its worker.
+- cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
+- cli: critique and review see current claim text without a stamp, even for work queued before an edit.
+- cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
+- cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
+- cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
+- cli: `verify --audit --require-evidence` implies strict mode and fails on unverified neural claims or unavailable history. Unverified test claims await a runner.
+- cli: Git fixtures cover shallow history, lost proofs, project defaults and opt-outs in both audit modes.
+- skills: verification now teaches scoped dispatch to the per-id queue rather than the retired single-file request.
+- docs: the index decision records when reads re-check source, which proofs strict audit requires and how shallow history affects CI.
+- cli: strict audit no longer warns outside Git. Required evidence still needs history, and a shallow checkout still warns.
+- cli: new audit workflows fetch the full history needed to check for deleted proofs.
+- cli: the cached statusline counts counterexamples as refuted, not stale.
+- cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- core: TypeScript and JSX can use the same tree-sitter runtime as C.
+- core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
+- core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
+- core: mixed-extension fixtures distinguish statement claims from directive lookalikes in text.
+- core: a hand-written reference records claim order, arguments and body text instead of parser offsets.
+- core: the pending corpus checks exact LF and CRLF hashes and names the offending line for invalid claims.
+- cli: the stamp scenarios cover TypeScript alone and alongside Rust and C.
+- cli: malformed, detached and unclosed directives must identify their source line.
+- cli: the audit scenarios distinguish claim whitespace from a changed function body.
+- cli: a TypeScript claim must survive the queue, submission and offline audit.
+- cli: the inventory scenario pins both item selectors and directive line lookups.
+- cli: the project cheat sheet includes parent linkage, verification levels and notes.
+- cli: the same syntax guide must work for TSX and JavaScript inside a Rust project.
+- cli: the init scenario expects build excludes and no Rust setup advice.
+- cli: the package fixture separates authored code from dependencies and nested build output.
+- core: TypeScript accepts the same leading site selector as C, even when the claim spans comment lines.
+- core: only line comments in code start claims. A blank line before the target detaches a claim, even after a decorator.
+- core: a function target keeps its outer declaration separate from the block covered by a proof.
+- core: function claims record the directive line and hash the block without trailing comments.
+- core: type aliases cover their value, classes and modules their block.
+- core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
+- core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
+- core: Aristo now finds statement annotations inside Rust trait default methods and includes their ID references in renames.
+- core: a statement inherits its enclosing function site, including across control flow. Top-level statements use `stmt`.
+- core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
+- core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
+- core: valid targets survive unrelated parse errors. Retrying a decorated declaration must preserve its exact proof boundary.
+- core: all 64 reference claims and seven rejection fixtures now run in the regular suite.
+- core: the compatibility parser for modern TypeScript does not raise the minimum Rust version.
+- core: excessive nesting is rejected before the recursive parser runs, even when syntax recovery flattens the tree.
+- core: the second parser ties selectors and adjacent claims to the same byte range, without crossing blank lines.
+- core: a retry cannot erase the triggering claim or combine comments and target ranges from different parses.
+- core: the fallback records exact import types, variance annotations and overload bodies from the original file.
+- core: the fallback preserves bound arrows, object methods and computed brackets without inventing targets in multi-variable statements.
+- core: class expressions, accessors and enum members retain their owner and exclude delimiter semicolons on retry.
+- core: only a rejected target can trigger a second parse. Modern syntax no longer hides claims in otherwise valid files.
+- core: the corpus and unit tests now compare exact covered bytes, claim metadata and rejection lines across parsers.
+- core: stamping and freshness checks now visit the same eight TypeScript and JavaScript extensions, including declaration files.
+- cli: the regular suite checks TSX body hashes and links between Rust, C and TypeScript.
+- cli: all three malformed or detached directive cases run on every CLI test pass.
+- cli: regular scenarios check the TypeScript proof lifecycle from submission through whitespace edits and code drift.
+- cli: the TypeScript whitespace scenario runs in a sandbox, so a shallow CI checkout no longer adds a Git history warning to its audit output.
+- cli: `aristo show fn answer` works without shell quotes. Class, interface, field and constant sites can also be selected by name.
+- cli: the regular transcript checks every TypeScript item selector against the indexed directive line.
+- core: existing Rust and C projects keep their score and tier until a TypeScript or JavaScript claim appears.
+- core: coverage counts named functions, methods and bound arrows, not overload signatures or callback expressions.
+- core: coverage tests distinguish asserted function values from calls and skip declarations, tests and generated files.
+- cli: TypeScript regression tests cover files added after a stamp and project exclusions on all four score surfaces.
+- cli: `aristo lang` detects TypeScript and JavaScript and lists them as supported, not planned. Unsupported-file errors name the requested path.
+- cli: project and per-file guides now run as byte-for-byte CLI scenarios.
+- cli: `lang --help` lists the supported extensions and the TypeScript examples can be copied into one source file.
+- cli: `aristo init` excludes dist, build, out, .next and coverage trees when creating a TypeScript project configuration.
+- cli: CI checks generated configuration and verifies that vendored and built copies do not duplicate authored claims.
+- docs: the TypeScript front-end decision explains attachment, selectors, hash boundaries and the choice of a validated fallback.
+- docs: the TypeScript decision record covers the language front-end only; the Pi agent target is a separate proposal.
+- docs: CLAUDE.md section 12 records the maintainer sign-off for listing TypeScript and JavaScript as supported in the unsupported-language scenario.
+- cli: an interrupted verify command no longer leaves the queue locked, and other verify commands wait for a busy queue instead of failing after five seconds.
+- docs: the index decision says when strict audit accepts a removed proof for a claim that changed its verification method.
+- cli: strict audit accepts removing a verified proof when its claim no longer requests that method, and says to remove such a proof instead of re-verifying it.
+- skills: the worker guide explains TypeScript proof boundaries, copied hashes, validation and in-place retries.
+- skills: the authoring guide demonstrates two claims on one TypeScript function and explains when to use a name selector.
+- skills: authored review and critique distinguish a directive line from the declaration it covers in C and TypeScript.
+- skills: the critique guide shows how to requeue one stranded task after its worker stops.
+- skills: suggestions use the right syntax for each language and keep edits to comment directives explicit.
+- skills: all nine bundled descriptions load as strings, including descriptions with colons and examples.
+- cli: the claim that applying a proof never consumes a requested rerun stays neurally verified, as it was before the rerun fix.
+- core: clarified how forward-slash exclude patterns match across POSIX and Windows, including paths with repeated separators.
+- cli: `aristo verify --apply-verdicts` now exits non-zero and names any proof backup it cannot remove, without consuming queued reruns.
+- docs: the README shows how to annotate a TypeScript project and check a proof locally.
+- docs: the setup guide follows a TypeScript or Rust claim from installation to its first verification.
+- docs: the getting-started guide shows how to catch drift and choose between strict freshness and required evidence.
+- docs: the CI guide explains that neither audit policy fails on inconclusive verdicts yet and that the starter already fetches full history.
+- docs: the roadmap and glossary describe supported sources, what counts toward coverage and which operations remain language-specific.
+- docs: the TypeScript decision record lists follow-ups with today's behaviour instead of open questions.
+- core: a TypeScript compiler reference in scripts/ts-oracle lists every claim target and checks it against the golden TypeScript fixtures.
+- core: the TypeScript oracle injects claims and directive decoys into real code and checks that the injection changes no target.
+- cli: the TypeScript oracle scores extraction, drift detection and cold stamp time on pinned public corpora and local internal ones.
+- docs: the TypeScript oracle README explains how to reproduce the 240,442-claim comparison and how to inspect a failure.
+- ci: CI runs the TypeScript oracle's unit tests and its golden-fixture check.
+- ci: the CI workflow asks for a read-only GitHub token itself, so its jobs cannot write to the repository whatever the repository's default token setting is.
+- aristo: re-verified the eight self claims this work touched: six hold, and two older claims keep their counterexamples on record (a concurrent rename race and graph --out).
+- ci: the reason Aristo's own CI still runs the audit non-strict now names the two refuted claims and the lint warnings.
+- aristo: re-anchored the three self proofs whose cited lines moved when the stack was merged again, so strict audit reports 9 fresh, 0 stale and 2 refuted.
+- cli: a verify or critique task queued for a canon-bound id such as `kanon:zero` before this update is still claimed after it, under its own id, instead of being dropped as removed from source.
+- cli: a verify or critique task queued again after this update goes to one worker, not two. A copy that an earlier release queued under the id's old file name, as for a canon-bound id such as `kanon:zero`, is dropped when a worker reaches it.
+- cli: a result submitted without a pop also clears a copy of its task that an earlier release queued under the id's old file name, so no worker is handed the finished task.
+- cli: status, badge, metrics and the prompt hook open TypeScript and JavaScript files for the function count only when the index holds a claim in one. A Rust or C project no longer pays for JavaScript it never annotated.
+- core: a .ts or .js file that is not text, such as a video segment, is skipped unless it could hold a claim. It no longer fails stamp, list, status and lint.
+- core: a UTF-16 .ts or .js file with no claim is skipped as well. Only a file that spells the claim marker still fails the walk, so a claim is never dropped with its file.
+- core: a syntax error in a TypeScript or JavaScript file can no longer hide a claim. An unclosed JSX expression or attribute, or a missing backtick, could turn the claims below it into text, so `stamp` saw none there and archived their proofs. The file now fails the walk at the claim's line until it parses.
+- core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a block comment or a regex on the same line, as in `/* note */// @aristo intent("…")`. Such a claim was still dropped without an error.
+- core: a syntax error can no longer hide a TypeScript or JavaScript claim that follows a regex ending in a space, as in `/x /// @aristo intent("…")`. Such a claim was still dropped without an error.
+- core: if the fallback parser stops early in a TypeScript or JavaScript file, Aristo now reports a syntax error instead of silently losing later claims.
+- core: a zero-width space after the last statement of a TypeScript or JavaScript file no longer makes the fallback parser's result count as incomplete.
+- cli: strict audit no longer treats a removed proof as retired when the tracked copy is not valid UTF-8; it fails as a deleted proof.
+- cli: strict audit counts a counterexample that still matches its claim and code as refuted when the claim changes its verification method, and no longer says to remove that proof.
 
 ## [0.8.4] — 2026-10-19
 

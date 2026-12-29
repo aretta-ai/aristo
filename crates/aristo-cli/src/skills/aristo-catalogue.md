@@ -1,6 +1,6 @@
 ---
 name: aristo-catalogue
-description: Download and browse the Aristo canon catalogue — the full corpus of canon entries (reusable invariants/properties) you can bind annotations against. Runs `aristo canon catalogue` (logged-in only) to fetch this project's instance corpus to a gitignored local snapshot at `.aristo/catalogue.json`, then reads/searches that file to answer "what canon entries exist for X?" / "is there a canon entry about Y?" / "what can I bind to?". Read-only w.r.t. source; the snapshot is a local cache, never committed.
+description: "Download and browse the Aristo canon catalogue — the full corpus of canon entries (reusable invariants/properties) you can bind annotations against. Runs `aristo canon catalogue` (logged-in only) to fetch this project's instance corpus to a gitignored local snapshot at `.aristo/catalogue.json`, then reads/searches that file to answer \"what canon entries exist for X?\" / \"is there a canon entry about Y?\" / \"what can I bind to?\". Read-only w.r.t. source; the snapshot is a local cache, never committed."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -30,7 +30,7 @@ This requires sign-in — if it reports "requires authentication", tell the user
 
 Read `.aristo/catalogue.json` and answer the user's question from it. Each entry has:
 
-- `canon_id` — the id to bind against (e.g. `#[aristo::intent(..., id = "kanon:<canon_id>")]`)
+- `canon_id` — the id to match against, not an id prefix to paste into source
 - `canonical_text` — the invariant/property statement
 - `category`, `applies_to` — grouping + the kinds of items it applies to
 - `backed_by` — scopes that back it. Non-empty ⇒ `aristos` tier (verification-backed); empty ⇒ `kanon` tier (description-only)
@@ -40,6 +40,6 @@ To answer "is there a canon entry about X?", search `canonical_text` / `canon_id
 
 ## What this skill does NOT do
 
-- It does NOT stamp, bind, or edit source — use `/aristo-authoring` to write intents and `aristo canon accept` to bind a match.
+- It does NOT stamp, bind, or edit source — use `/aristo-authoring` to write intents and `aristo canon accept` to bind a supported match. For C and TS/JS comments, browse only until the CLI supports rewriting them.
 - It does NOT commit the snapshot — `.aristo/catalogue.json` is a gitignored local cache; treat it as disposable and refresh with `aristo canon catalogue`.
 - It does NOT run server-side verification — it only reads the downloaded corpus listing.
