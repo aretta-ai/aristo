@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: document prototype, macro and statement boundaries with runnable comment examples.
+
 - C comparison: check the declaration name and exact implementation bytes with libclang, on raw or preprocessed sources.
 
 - C: single function prototypes cover their signatures. Explicit names prefer a matching definition, never a local tag or an unrelated declaration.

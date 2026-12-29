@@ -73,3 +73,35 @@ separate targets. Only line comments count.
 The walker reads `.go` files without evaluating build constraints.
 `*_test.go` files participate in extraction but not coverage. The walk skips
 Go files under `vendor/` even in projects initialized before Go support.
+
+## C
+
+Use `// @aristo` or `/* @aristo ... */` above a definition or a
+statement inside a function. This does not change the C instrumentation
+syntax: `inspect` and `expose` still use line comments.
+
+```c
+// @aristo assume("The input is less than INT_MAX.", id = "below_max")
+/* @aristo intent("Increases the count by one.", parent = "below_max",
+                  verify = "neural", id = "increment_count") */
+int increment(int count) { return count + 1; }
+```
+
+- In a block, put `@aristo` immediately after `/*` and optional whitespace.
+  Keep the argument list inside that comment. A block can span lines; don't
+  add leading `*` characters to continuation lines. A claim in a string
+  or ordinary documentation text is not a directive.
+- A function or type definition covers the braces and their contents. A
+  single function prototype covers the whole declaration, including its
+  semicolon. Prototypes do not count as implementations. A claim inside a
+  function covers the following statement or declaration, including a local
+  typedef. A statement cannot be selected by name.
+- To select an item by name, use `site = "increment"` before the claim text.
+  A file-scope definition takes precedence over its prototype. A competing
+  type tag or a second definition makes the name ambiguous.
+- The walk reads source, not the preprocessor's output. Export qualifiers
+  and conditional code can leave a complete function and body recognizable.
+  A macro-generated name, function pointer variable or multi-function
+  declaration is not a single identified function. Use the
+  [Clang comparison](../scripts/source-oracle/README.md) to compare raw and
+  compiler-expanded input.

@@ -31,7 +31,8 @@
 //! - **The covered region is the item's brace-delimited body** (`{ ... }`) — a
 //!   function's block, or a type's field / enumerator list — hashed verbatim,
 //!   like a Rust `fn` block or struct body, so a code edit flips `body_hash`
-//!   while a prose-only edit to the directive does not.
+//!   while a prose-only edit to the directive does not. A prototype
+//!   covers its signature instead, including the semicolon.
 
 use std::collections::HashMap;
 use tree_sitter::{Node, Parser};
@@ -223,7 +224,7 @@ fn unique_sites(items: &[CItem], by_name: &mut HashMap<String, usize>) {
 /// resulting annotations (in run order = source order). A directive with
 /// `site` resolves by name; otherwise by adjacency to the item directly below
 /// the run. A directive with no resolvable target (unknown `site`, or no item
-/// below) is dropped.
+/// below) is diagnosed by the final pass.
 fn resolve_run(
     run: &[&Claim],
     items: &[CItem],
@@ -293,7 +294,7 @@ fn build_c_annotation(
     if item.body.kind() == "compound_statement" && !complete_body(item.body) {
         return None;
     }
-    // Body = the item's brace-delimited region (a function's `{ ... }` block,
+    // A prototype covers its signature. Other items cover their brace-delimited region (a function's `{ ... }` block,
     // or a type's `{ ... }` field / enumerator list), excluding the signature
     // and the directive — so a prose-only edit to the directive leaves
     // body_hash unchanged, and only a code edit to the body flips it.
