@@ -52,6 +52,13 @@ pub(super) fn extract(
         .parse(source, None)
         .ok_or_else(|| error("no parse tree".into()))?;
     let root = tree.root_node();
+    if style == directive::Style::C {
+        if let Some(line) = crate::walk::extract_c::macro_directive(root, source, &mut parser) {
+            return Err(error(format!(
+                "line {line}: @aristo directive inside a macro definition"
+            )));
+        }
+    }
     let mut rows = Vec::new();
     let mut index = None;
     for directive in directive::directives(root, source, style) {

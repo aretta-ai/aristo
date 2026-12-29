@@ -62,6 +62,13 @@ fn adjacent<'t>(_: Node<'t>, mut node: Node<'t>, _: &str) -> Option<Node<'t>> {
         if node.has_error() {
             return None;
         }
+        let mut previous = node.start_position().row;
+        for part in node.children(&mut node.walk()) {
+            if part.start_position().row > previous + 1 {
+                return None;
+            }
+            previous = part.end_position().row;
+        }
         node = node.named_child(node.named_child_count().checked_sub(1)?)?;
     }
     Some(node)
@@ -104,7 +111,8 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
     }
     names.reverse();
 
-    let mut n = owner.child_by_field_name("declarator")?;
+    let mut n =
+        crate::walk::extract_c::function_declarator(owner)?.child_by_field_name("declarator")?;
     loop {
         n = match n.kind() {
             "function_declarator" | "pointer_declarator" => n.child_by_field_name("declarator")?,
@@ -171,5 +179,29 @@ mod tests {
             let err = (LANGUAGE.extract)(&src).unwrap_err();
             assert!(err.to_string().contains("line 2:"), "{err}");
         }
+    }
+
+    #[test]
+    fn macros_and_detached_templates_are_not_targets() {
+        for (line, src) in [
+            (2, "#define API(f) f\n// @aristo intent(\"inline\")\nint API(name)(void) { return 1; }"),
+            (2, "#define A 1 \\\n // @aristo intent(\"one\")\nint f() { return A; }"),
+            (2, "#define B 1 \\\n /* @aristo intent(\"one\") */\nint f() { return B; }"),
+            (1, "// @aristo intent(\"detached\")\ntemplate<class T>\n\nT get(T n) { return n; }"),
+            (1, "// @aristo intent(\"detached\")\n[[nodiscard]]\n\nint get() { return 1; }"),
+        ] {
+            let err = (LANGUAGE.extract)(src).unwrap_err().to_string();
+            assert!(err.contains(&format!("line {line}:")), "{src}: {err}");
+        }
+        let src = r#"#define API
+const char *example = R"ex(
+// @aristo intent("not code")
+)ex";
+API int demo() { return 1; }
+// @aristo intent("real")
+int ready() { return 2; }"#;
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].site, "fn ready");
     }
 }

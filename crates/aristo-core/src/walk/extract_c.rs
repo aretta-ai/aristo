@@ -1105,6 +1105,10 @@ pub(super) fn function_declarator(node: Node) -> Option<Node> {
                 function = None;
                 current.child_by_field_name("declarator")?
             }
+            "reference_declarator" => {
+                function = None;
+                current.named_child(0)?
+            }
             "parenthesized_declarator" => current.named_child(0)?,
             "function_declarator" => {
                 let name = current.child_by_field_name("declarator")?;

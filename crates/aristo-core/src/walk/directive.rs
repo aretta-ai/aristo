@@ -255,6 +255,15 @@ pub(super) fn parse<'t>(
         Some((next, comment(next, source, style)?))
     })?;
     if let Some(d) = &directive {
+        // A block comment can be a child of the definition, outside
+        // the opaque replacement token but still on its logical line.
+        if style == Style::C
+            && std::iter::successors(first.parent(), Node::parent)
+                .any(|n| matches!(n.kind(), "preproc_def" | "preproc_function_def"))
+        {
+            return Err(error(d.line, "@aristo directive inside a macro definition"));
+        }
+
         if d.site.is_none() && !crate::walk::starts_line(source, first.start_byte()) {
             return Err(error(
                 d.line,
