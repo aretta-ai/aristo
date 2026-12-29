@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: check that the covered bytes belong to the adjacent declaration, not a later function on the same line as a variable.
+
 - C: a statement claim covers the actual declaration or statement, including local typedefs under #if, never an argument or expression fragment.
 
 - core: keep site selection in the shared comment grammar and out of the Rust macro arguments.

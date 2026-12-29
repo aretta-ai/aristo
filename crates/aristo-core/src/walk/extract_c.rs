@@ -113,15 +113,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
                     continue;
                 }
                 if child.start_position().row != last + 1 {
-                    resolve_run(
-                        &run,
-                        last_directive_row,
-                        &items,
-                        &by_name,
-                        &item_at_row,
-                        source,
-                        &mut found,
-                    );
+                    resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
                     run.clear();
                     last_directive_row = None;
                 }
@@ -137,15 +129,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         } else {
             // Any non-comment node ends the run; its adjacent item (if any) was
             // recorded in pass 1, so `resolve_run` finds it by row.
-            resolve_run(
-                &run,
-                last_directive_row,
-                &items,
-                &by_name,
-                &item_at_row,
-                source,
-                &mut found,
-            );
+            resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
             run.clear();
             last_directive_row = None;
             // Statement-form directives live inside function bodies; descend.
@@ -161,15 +145,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             }
         }
     }
-    resolve_run(
-        &run,
-        last_directive_row,
-        &items,
-        &by_name,
-        &item_at_row,
-        source,
-        &mut found,
-    );
+    resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
 
     // A directive outside a declaration or statement list cannot vanish.
     for d in claims {
@@ -219,7 +195,6 @@ fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim
 /// below) is dropped.
 fn resolve_run(
     run: &[&Claim],
-    block_end_row: Option<usize>,
     items: &[CItem],
     by_name: &HashMap<String, usize>,
     item_at_row: &HashMap<usize, usize>,
@@ -229,13 +204,17 @@ fn resolve_run(
     if run.is_empty() {
         return;
     }
-    // Adjacency is measured from the last aristo directive of any kind, so an
-    // interleaved foreign directive (inspect/expose) does not detach the run.
-    let adjacent = block_end_row.and_then(|r| item_at_row.get(&(r + 1)).copied());
     for pending in run {
         let target = match &pending.site {
             Some(name) => by_name.get(name).copied(),
-            None => adjacent,
+            None => pending.adjacent().ok().and_then(|target| {
+                let idx = *item_at_row.get(&target.start_position().row)?;
+                // A row match can be an unrelated item after an unsupported
+                // declaration. Require containment in the actual syntax node.
+                let body = items[idx].body;
+                (target.start_byte() <= body.start_byte() && body.end_byte() <= target.end_byte())
+                    .then_some(idx)
+            }),
         };
         if let Some(idx) = target {
             if let Some(ann) = build_c_annotation(pending, &items[idx], pending.line, source) {
@@ -974,6 +953,17 @@ mod tests {
         ] {
             let error = extract_from_c_source(source).unwrap_err().to_string();
             assert!(error.contains(&format!("line {line}:")), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_row_match_must_belong_to_the_adjacent_declaration() {
+        for src in [
+            "// @aristo intent(\"state\")\nint state; int other(void) { return 2; }",
+            "// @aristo intent(\"attribute gap\")\n[[nodiscard]]\n\nint f(void) { return 1; }",
+        ] {
+            let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains("line 1:"), "{err}");
         }
     }
 

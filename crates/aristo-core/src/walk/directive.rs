@@ -388,7 +388,14 @@ impl<'t> Directive<Node<'t>> {
                 if child.start_position().row > prev.end_position().row + 1 {
                     return Err(blank());
                 }
-                if !matches!(child.kind(), "comment" | "decorator" | "attribute_list") {
+                if !matches!(
+                    child.kind(),
+                    "comment"
+                        | "decorator"
+                        | "attribute_list"
+                        | "attribute_declaration"
+                        | "attribute_specifier"
+                ) {
                     break;
                 }
                 prev = child;
