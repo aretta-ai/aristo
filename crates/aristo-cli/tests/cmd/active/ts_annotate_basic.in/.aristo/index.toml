@@ -1,0 +1,24 @@
+[__meta__]
+schema_version = 1
+
+[label_text]
+kind = "intent"
+text = "The label is rendered as text."
+verify = "neural"
+status = "unknown"
+text_hash = "sha256:7b381e82fba327b4bbdd18b3dc0fa702226d7d2091c9e24e8815506933fc82cd"
+body_hash = "sha256:418f4900659052afdd6c4bedfee6a22fb970e1abbf40f585fa2728a671529903"
+file = "Label.tsx"
+site = "fn Label (line 3)"
+covered_region = "function"
+
+[positive_limit]
+kind = "intent"
+text = "The limit never drops below one."
+verify = "neural"
+status = "unknown"
+text_hash = "sha256:6da45eec9bc45c02d5e2462cd656f595bf32e64994445a89b7e9b33a789639b3"
+body_hash = "sha256:7b597574cdc7317b7a6bf7f6057868dcd875127dd5717cb43476879503accfff"
+file = "limit.ts"
+site = "fn limit (line 1)"
+covered_region = "function"
