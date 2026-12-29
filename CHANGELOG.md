@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: comment parsers share name lookup rules so a local declaration cannot hide a public site.
+
 - cli: the file-extension list and default build exclusions for new projects come from the registered parsers.
 
 - lang: use the registry for directory and per-file detection while retaining the existing CLI syntax sheets.

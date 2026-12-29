@@ -127,7 +127,7 @@ const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modul
 
 impl SourceLanguage {
     /// Read `path` as source text; `None` when the file can hold no
-    /// annotation. Only TypeScript and JavaScript skip that way: `.ts` is
+    /// annotation. For example, `.ts` is
     /// also a video container and a script need not be UTF-8, so a file
     /// that is not text fails the walk only if it could spell a directive.
     fn read(&self, path: &Path) -> std::io::Result<Option<String>> {
@@ -136,7 +136,7 @@ impl SourceLanguage {
         };
         match String::from_utf8(std::fs::read(path)?) {
             Ok(source) => Ok(Some(source)),
-            Err(e) if may_spell_ts_directive(e.as_bytes()) => {
+            Err(e) if may_spell_directive(e.as_bytes()) => {
                 Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             }
             Err(_) => Ok(None),
@@ -146,8 +146,8 @@ impl SourceLanguage {
 
 /// Whether bytes that are not UTF-8 could still spell a directive: they
 /// contain the marker, either as it is or in the UTF-16 their byte-order
-/// mark announces, the one other encoding TypeScript reads.
-fn may_spell_ts_directive(bytes: &[u8]) -> bool {
+/// mark announces, also used by TypeScript.
+fn may_spell_directive(bytes: &[u8]) -> bool {
     let marker = super::directive::DIRECTIVE_MARKER;
     let contains = |needle: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
     let utf16_marker =

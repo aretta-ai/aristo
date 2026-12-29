@@ -168,7 +168,9 @@ fn primary<'t>(
             |failed, reason| fallback(failed, line).unwrap_or_else(|| Err(error(line, reason)));
         let target = if let Some(site) = &directive.site {
             let index = names.get_or_insert_with(|| names::index(root, source));
-            names::lookup(index, site, line)?.clone()
+            super::names::lookup(index, site, line)
+                .map_err(ExtractError::TsParse)?
+                .clone()
         } else {
             let next = directive.adjacent().map_err(ExtractError::TsParse)?;
             let Some(target) = statements::adjacent(next, source) else {
