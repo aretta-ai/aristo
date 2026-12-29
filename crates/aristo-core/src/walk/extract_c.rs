@@ -224,6 +224,32 @@ fn resolve_run(
     }
 }
 
+/// Preprocessor branches and unexpanded type macros can produce recovery
+/// nodes inside a complete C definition. They do not change the body range.
+/// A missing delimiter or a wholly unparsed expression is different.
+pub(super) fn complete_body(body: Node) -> bool {
+    if !body.has_error() {
+        return true;
+    }
+    let Some(end) = body
+        .child_count()
+        .checked_sub(1)
+        .and_then(|i| body.child(i))
+    else {
+        return false;
+    };
+    if end.kind() != "}" || end.is_missing() {
+        return false;
+    }
+    !directive::nodes(body).any(|n| {
+        n.is_error()
+            && n.parent().is_some_and(|p| {
+                matches!(p.kind(), "return_statement" | "expression_statement")
+                    && p.named_child_count() == 1
+            })
+    })
+}
+
 /// Build one [`ExtractedAnnotation`] from a directive attached to a C item.
 /// Reuses the (already-parsed) shared argument grammar and annotation builder
 /// verbatim, so hashing and field semantics are identical across languages.
@@ -233,6 +259,9 @@ fn build_c_annotation(
     line: usize,
     source: &str,
 ) -> Option<ExtractedAnnotation> {
+    if item.body.kind() == "compound_statement" && !complete_body(item.body) {
+        return None;
+    }
     // Body = the item's brace-delimited region (a function's `{ ... }` block,
     // or a type's `{ ... }` field / enumerator list), excluding the signature
     // and the directive — so a prose-only edit to the directive leaves
@@ -963,6 +992,35 @@ mod tests {
             "// @aristo intent(\"attribute gap\")\n[[nodiscard]]\n\nint f(void) { return 1; }",
         ] {
             let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains("line 1:"), "{err}");
+        }
+    }
+
+    #[test]
+    fn c_recovery_preserves_complete_bodies_without_inventing_a_declarator() {
+        for (signature, body) in [
+            ("API int read(void)", "{ return 1; }"),
+            ("int EXPORT read(unsigned long n)", "{ return (int)n; }"),
+            ("static int read(_Atomic(int) *x)", "{ return *x; }"),
+            ("int read(x) int x;", "{ return x; }"),
+            ("int read(int x)", "{ EACH(i) { x += i; } return x; }"),
+            (
+                "int read(int x)",
+                "{\n#if A\n x++;\n#else\n x--;\n#endif\n return x;\n}",
+            ),
+        ] {
+            let src = format!("// @aristo intent(\"read\")\n{signature} {body}");
+            let rows = extract(&src);
+            assert_eq!(rows[0].site, "fn read", "{src}");
+            assert_eq!(rows[0].body_hash, crate::hash::body_hash(body));
+        }
+        for broken in [
+            "int read(void) { return +; }",
+            "int read(void) {",
+            "API(read) { return 1; }",
+        ] {
+            let src = format!("// @aristo intent(\"read\")\n{broken}");
+            let err = extract_from_c_source(&src).unwrap_err();
             assert!(err.to_string().contains("line 1:"), "{err}");
         }
     }
