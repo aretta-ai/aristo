@@ -41,10 +41,8 @@ use std::path::{Path, PathBuf};
 use syn::visit::Visit;
 
 use crate::walk::extract::ExtractError;
-use crate::walk::fs::{
-    language_for_extension, walk_for_freshness_with, FsWalkError, SourceLang, WalkOptions,
-};
-use crate::walk::TsDialect;
+use crate::walk::fs::{walk_for_freshness_with, FsWalkError, WalkOptions};
+use crate::walk::language::{language_for_extension, Counter};
 
 /// Per-module fn count. `BTreeMap` for deterministic ordering across
 /// runs and machines.
@@ -89,22 +87,30 @@ pub(crate) fn count_fns_per_module_scoped(
             path: abs.clone(),
             source,
         };
-        let count = match language_for_extension(abs.extension().and_then(|s| s.to_str())) {
-            Some(SourceLang::Rust) => {
+        let Some(language) = language_for_extension(abs.extension().and_then(|s| s.to_str()))
+        else {
+            continue;
+        };
+        let count = match language.counter {
+            Counter::Rust => {
                 let source = std::fs::read_to_string(&abs).map_err(io_error)?;
                 count_fns_in_source(&source).map_err(|source| FsWalkError::Parse {
                     path: abs.clone(),
                     source,
                 })?
             }
-            Some(SourceLang::TypeScript(dialect)) if include_ts && !skip_ts_file(rel) => {
+            Counter::Tree {
+                grammar,
+                body,
+                skip,
+            } if include_ts && !skip(rel) => {
                 let source = std::fs::read(&abs).map_err(io_error)?;
                 // Not text, so not a script: `.ts` is also a video container,
                 // and recovering a parse from binary data takes minutes.
                 if std::str::from_utf8(&source).is_err() {
                     continue;
                 }
-                count_ts_fns(&mut parser, dialect, &source)
+                count_tree_fns(&mut parser, grammar(), body, &source)
             }
             _ => continue,
         };
@@ -113,7 +119,7 @@ pub(crate) fn count_fns_per_module_scoped(
     Ok(out)
 }
 
-fn skip_ts_file(rel: &Path) -> bool {
+pub(super) fn skip_ts_file(rel: &Path) -> bool {
     let name = rel.file_name().unwrap_or_default().to_string_lossy();
     name.ends_with(".d.ts")
         || name.contains(".test.")
@@ -121,12 +127,13 @@ fn skip_ts_file(rel: &Path) -> bool {
         || rel.iter().any(|part| part == "__tests__")
 }
 
-fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[u8]) -> u32 {
-    let language = match dialect {
-        TsDialect::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        TsDialect::Tsx => tree_sitter_typescript::LANGUAGE_TSX,
-    };
-    if parser.set_language(&language.into()).is_err() {
+fn count_tree_fns(
+    parser: &mut tree_sitter::Parser,
+    language: tree_sitter::Language,
+    body: fn(tree_sitter::Node) -> Option<tree_sitter::Node>,
+    source: &[u8],
+) -> u32 {
+    if parser.set_language(&language).is_err() {
         return 0;
     }
     let Some(tree) = parser.parse(source, None) else {
@@ -138,7 +145,7 @@ fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[
     let mut cursor = tree.walk();
     let mut count = 0;
     loop {
-        if ts_function_body(cursor.node()).is_some_and(|body| !body.is_missing()) {
+        if body(cursor.node()).is_some_and(|body| !body.is_missing()) {
             count += 1;
         }
         if !cursor.goto_first_child() {
@@ -151,7 +158,7 @@ fn count_ts_fns(parser: &mut tree_sitter::Parser, dialect: TsDialect, source: &[
     }
 }
 
-fn ts_function_body(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+pub(super) fn ts_function_body(node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
     // Inspect function expressions at their binding: callbacks and IIFEs
     // have no independent site. Signatures have no body.
     let mut value = match node.kind() {

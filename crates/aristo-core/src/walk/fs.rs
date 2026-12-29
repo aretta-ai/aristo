@@ -18,9 +18,8 @@ use std::path::{Path, PathBuf};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use crate::config::IndexConfig;
-use crate::walk::extract::{extract_from_source, ExtractError, ExtractedAnnotation};
-use crate::walk::extract_c::extract_from_c_source;
-use crate::walk::extract_ts::{extract_from_ts_source, TsDialect};
+use crate::walk::extract::{ExtractError, ExtractedAnnotation};
+use crate::walk::language::{language_for_extension, SourceLanguage};
 
 /// One annotation discovered during a filesystem walk. Wraps
 /// [`ExtractedAnnotation`] with the file path (relative to the walk root)
@@ -126,23 +125,13 @@ impl WalkOptions {
 /// also skipped.
 const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modules"];
 
-/// The source languages Aristo extracts annotations from, selected by file
-/// extension. Each dispatches to its own front-end but produces the same
-/// [`ExtractedAnnotation`] records.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceLang {
-    Rust,
-    C,
-    TypeScript(TsDialect),
-}
-
-impl SourceLang {
+impl SourceLanguage {
     /// Read `path` as source text; `None` when the file can hold no
     /// annotation. Only TypeScript and JavaScript skip that way: `.ts` is
     /// also a video container and a script need not be UTF-8, so a file
     /// that is not text fails the walk only if it could spell a directive.
-    fn read(self, path: &Path) -> std::io::Result<Option<String>> {
-        let SourceLang::TypeScript(_) = self else {
+    fn read(&self, path: &Path) -> std::io::Result<Option<String>> {
+        if self.strict_utf8 {
             return std::fs::read_to_string(path).map(Some);
         };
         match String::from_utf8(std::fs::read(path)?) {
@@ -151,14 +140,6 @@ impl SourceLang {
                 Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
             }
             Err(_) => Ok(None),
-        }
-    }
-
-    fn extract(self, source: &str) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
-        match self {
-            SourceLang::Rust => extract_from_source(source),
-            SourceLang::C => extract_from_c_source(source),
-            SourceLang::TypeScript(dialect) => extract_from_ts_source(source, dialect),
         }
     }
 }
@@ -177,21 +158,6 @@ fn may_spell_ts_directive(bytes: &[u8]) -> bool {
             [0xFE, 0xFF, ..] => contains(&utf16_marker(u16::to_be_bytes)),
             _ => false,
         }
-}
-
-#[aristo::intent(
-    "The annotation walk and freshness preflight recognize exactly the same \
-     source extensions. Headers are C; all TypeScript and JavaScript dialects \
-     participate in drift detection even before their first annotation.",
-    verify = "test",
-    id = "source_language_extension_set_is_single_authority"
-)]
-pub(super) fn language_for_extension(ext: Option<&str>) -> Option<SourceLang> {
-    match ext? {
-        "rs" => Some(SourceLang::Rust),
-        "c" | "h" => Some(SourceLang::C),
-        ext => TsDialect::for_extension(ext).map(SourceLang::TypeScript),
-    }
 }
 
 /// Walk `root` recursively, parse every source file, and collect the
@@ -261,7 +227,7 @@ pub fn walk_directory_with(
         else {
             continue;
         };
-        let annotations = lang.extract(&source).map_err(|source| FsWalkError::Parse {
+        let annotations = (lang.extract)(&source).map_err(|source| FsWalkError::Parse {
             path: abs_path.to_path_buf(),
             source,
         })?;
