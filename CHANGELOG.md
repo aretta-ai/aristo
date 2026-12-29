@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: document source syntax and count executable methods, constructors and local functions in coverage.
+
 - tests: a Roslyn comparison checks C# directive placement and exact body hashes on real projects.
 
 - lang: the C# syntax sheet includes a runnable example, overload selection and partial types.
