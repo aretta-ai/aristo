@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Status, VerifyLevel, VerifyMethod};
 
 use crate::commands::index::{atomic_write, workspace_or_error};
-use crate::commands::show::load_index;
+use crate::commands::show::{load_index, site_line};
 use crate::filter::Filter;
 use crate::{CliError, CliResult};
 
@@ -404,20 +404,6 @@ fn file_of(entry: &IndexEntry) -> &str {
         IndexEntry::Intent(e) => &e.file,
         IndexEntry::Assume(e) => &e.file,
     }
-}
-
-/// Parse the trailing `(line N)` suffix the index stamper writes onto
-/// every site string. Returns `None` if the suffix isn't present;
-/// the caller treats absent line as "filter doesn't match" (strict).
-fn site_line(entry: &IndexEntry) -> Option<u32> {
-    let site = match entry {
-        IndexEntry::Intent(e) => &e.site,
-        IndexEntry::Assume(e) => &e.site,
-    };
-    let open = site.rfind("(line ")?;
-    let after = &site[open + "(line ".len()..];
-    let close = after.rfind(')')?;
-    after[..close].trim().parse().ok()
 }
 
 /// Verify-level → human label appended to the node label (in

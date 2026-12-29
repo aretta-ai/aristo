@@ -1,6 +1,6 @@
 ---
 name: aristo-intent-suggestions
-description: Orchestrates the §17 proof-tree review loop. A choice-based explorer that (1) initiates the canon match, (2) reviews pending PRIMARY matches (your own annotations), and (3) reviews dragged-in SUGGESTIONS (the sibling invariants of the same proof objective). Drives the user through `AskUserQuestion` menus, finds placement sites, confirms each write, and adopts via the existing `stamp --refresh-canon → canon accept` pipeline. All state lands in an `intent-review` session; the SDK is the sole writer.
+description: "Orchestrates the §17 proof-tree review loop. A choice-based explorer that (1) initiates the canon match, (2) reviews pending PRIMARY matches (your own annotations), and (3) reviews dragged-in SUGGESTIONS (the sibling invariants of the same proof objective). Drives the user through `AskUserQuestion` menus, finds placement sites, confirms each write, and records decisions in an `intent-review` session. After it closes, bind confirmed additions through `stamp --refresh-canon → canon accept`."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -13,11 +13,13 @@ in the suggestions backlog?"), follow this orchestration exactly.
 This skill is a **choice-based explorer**: you drive the user through `AskUserQuestion` menus
 rather than free-form prose. The structure below was playtested and approved (§6A). You never
 write `.aristo/` state files directly — every decision goes through `aristo session decide` and
-every adoption goes through `agent writes #[aristo::intent] → aristo stamp --refresh-canon → aristo canon accept`.
-The CLI is the single write path; the agent writes source, the SDK manages state.
+every supported adoption goes through `agent adds intent → aristo stamp --refresh-canon → aristo canon accept` **after the session closes**.
+Check `aristo lang --file <path>` per target before offering writes. For C and TS/JS comments,
+show the match but don't offer Accept or Adopt until the CLI can rewrite them. Never simulate
+a binding by hand. The agent writes new annotations; the SDK manages state.
 
 The skill is the **orchestrator for the whole loop**, not just a suggestions consumer (D9):
-1. **initiate** the canon match (run `aristo stamp --refresh-canon`; `stamp`/`critique` run the same match step as a side-effect),
+1. **initiate** the canon match (run `aristo stamp --refresh-canon` before starting a session),
 2. review **pending PRIMARY matches** — your own annotations the match flagged (new + carried-over),
 3. review **SUGGESTIONS** — the proof-objective cluster dragged in alongside each primary.
 
@@ -38,13 +40,13 @@ guard.
 
 ## Step 0 — check for an active review session (FIRST, BEFORE ANY WORK)
 
-Run `aristo session active`. Three cases:
+Run `aristo session active`. If it prints an id, run `aristo session status` for the kind and subject. Three cases:
 
 - **Empty stdout** → no active session; proceed normally.
-- **Stdout shows a session id with `kind: intent-review`** → a prior intent-review session is
+- **Status shows `kind: intent-review`** → a prior intent-review session is
   in flight (e.g., a previous turn that didn't reach exit). Resume it: jump to the ROOT menu
   (Step 3) with that session id; do NOT re-run the match — the user has unfinished triage first.
-- **Stdout shows a session id with a different `kind` (e.g., `critique-review`, `proof-review`)**
+- **Status shows a different `kind` (e.g., `critique-review`, `proof-review`)**
   → REFUSE. Print: "an aristo `<kind>` session is currently active (id=<id>, subject=<subject>).
   Exit it first with `aristo session exit` (or `aristo session exit --defer-undecided` to park
   open items), then re-invoke `/aristo-intent-suggestions`." Stop here. Do not run the match,
@@ -67,18 +69,17 @@ just a **recipe of existing CLI flags** — no new machinery, no new grammar.
 | **status** | "what's pending?", "just the counts" | `aristo canon suggestions --counts` → print the table, **no session, no writes**, done |
 | **matches** | "only the matches", "review my own annotations" | run **Stage A only** (skip Stage B) |
 | **suggestions** | "only the suggestions" | run **Stage B only** (skip Stage A) |
-| **for `<file>`** | "for src/storage/wal.rs" | add `--filter file=<path>[:LO-HI]` across both stages |
-| **cluster `<objective>`** | "only the WAL cluster" | add `--filter parent=<kanon:objective>` across both stages (free — leaves carry `parent=`) |
+| **for `<file>`** | "for src/storage/wal.rs" | scope to `--filter file=<path>[:LO-HI]` |
+| **cluster `<objective>`** | "only the WAL cluster" | scope to `--filter parent=<kanon:objective>` |
 
-Modes are **orthogonal and compose** (e.g. "backlog suggestions for src/storage/wal.rs"
-= skip the match + Stage B only + `--filter file=core/storage/wal.rs`). Reuse the **existing
-`--filter` grammar verbatim** (`id=`, `file=[:LO-HI]`, `parent=`, `status=`) — it already exists
-for `critique`/`canon`; wire it through, don't reinvent.
+Modes compose. Apply filters to `aristo canon suggestions`. For Stage A, intersect
+`aristo canon list` with `aristo list --filter …` by annotation id; `canon list` itself
+takes no filter. Keep out-of-scope entries out of the menus.
 
 - **status** short-circuits before any session: print the counts table from
   `aristo canon suggestions --counts`, then stop.
-- **backlog** skips Step 2's match entirely (no `stamp --refresh-canon`); the session seeds purely from
-  carried-over items, and the entry Q&A then only offers the "carried-over" bucket.
+- **backlog** skips Step 2's match entirely. Review only carried-over entries from the
+  existing cache and queue. Defer any adoption that would require a re-match.
 - **matches** / **suggestions** drop the other stage from the run.
 
 *(Deferred fast-follow modes — `staged`, `new`, `triage`, `resume` — are not in v1. If the user
@@ -90,17 +91,14 @@ Unless the user chose **status** (short-circuit) or **backlog**, run the match
 step so the cache + suggestions queue are fresh:
 
 ```bash
-aristo stamp --refresh-canon    # default; matches new/changed annotations, fills the cache + queue
+aristo stamp --refresh-canon    # refresh matches across the project, not just the review scope
 # backlog mode: skip this entirely — review only what's already queued
 ```
 
-`aristo stamp --refresh-canon` is the purpose-built match trigger: it loads the (regenerated) index and
-runs `POST /canon/match` without a stamp pipeline, so it needs no committed index and no prior
-stamp. Primaries land in `canon-matches.toml`, dragged-in clusters land in the
-`.aristo/canon-suggestions-queue/` (after the client-side dedup: drop members already bound /
-pending / rejected, and collapse clusters sharing one objective into one task). `aristo stamp`
-and `aristo critique` run the same match step as a bundled side-effect, but `stamp --refresh-canon` is
-the standalone primary.
+This runs a real stamp: it refreshes the local index and configured docs, and requests
+fresh canon matches when enabled and signed in. Check the output — a skipped match
+isn't an empty result. Primaries land in `.aristo/canon-matches.toml`; clusters go to
+`.aristo/canon-suggestions-queue/`.
 
 ## Step 3 — open the session and show the ROOT menu
 
@@ -179,16 +177,16 @@ so larger sets **paginate** (e.g. 5 siblings = a page of 4 + a page of 1); say "
   ```
 
   When you show the **placement** (Phase 3), give enough context that the target scope is
-  unambiguous: include the signature line of the item the annotation attaches to (the `fn` / `impl`
-  / `struct` / etc. it sits directly above) **and** the first 1-2 lines inside that scope's body,
+  unambiguous: include the target declaration (function, class, `impl`, etc.)
+  **and** the first 1-2 lines inside its body,
   so the user can see *what* they are annotating, not just a bare insertion point. Render this
-  surrounding code as plain context and mark only the new annotation line as an addition. In a
-  ` ```diff ` fence, prefix just that one line with `+` (renders green); leave the existing code
+  surrounding code as plain context and mark only new annotation lines as additions. In a
+  ` ```diff ` fence, prefix only those lines with `+` (renders green); leave the existing code
   unprefixed. Never prefix the existing code or the suggested text with `−`. Shape (placeholders):
 
   ```diff
-  + #[aristo::intent(text = "<canonical text>", parent = "<kanon:objective>")]
-    <signature line of the target fn / impl / struct>
+  + #[aristo::intent("<canonical text>", parent = "<bound objective id>")]
+    <signature line of the target Rust declaration>
         <first 1-2 lines of its body, as plain context>
   ```
 - **The canonical text is fixed by canon.** "Edit text/site first" edits the *site* (or hands the
@@ -202,10 +200,12 @@ Read the open primaries from the match cache:
 aristo canon list      # the primary-match cache (your own annotations); NOT the suggestions queue
 ```
 
-Present them as a **navigable batch** (≤4/page, paginate). For each match the menu offers:
+For each id, check the current wording and file via `aristo show <id>`, and read the
+pending match's `canonical_text` from `.aristo/canon-matches.toml`. Present a **navigable
+batch** (≤4/page, paginate). If the claim has changed, defer and re-match later.
 
 ```
-per match:  Accept (rewrite + bind) · Reject (keep your wording) · Skip · Back
+per match:  Accept (if rewritable: rewrite + bind) · Reject (keep your wording) · Skip · Back
   preview on Accept = a labeled before/after (NOT a diff): "Your text:" = your current wording,
     "Match (NEW):" = the canonical text it becomes on accept (see the snippet rule above)
   preview on the card = aristo canon suggestions <objective>
@@ -213,7 +213,7 @@ per match:  Accept (rewrite + bind) · Reject (keep your wording) · Skip · Bac
 
 Record each decision against the session:
 
-- **Accept** → `aristo session decide --item match:<annotation-id>#<canon-id> --bucket accepted`.
+- **Accept** (supported Rust annotation only) → `aristo session decide --item match:<annotation-id>#<canon-id> --bucket accepted`.
   The kind's `on_accept` rewrites the annotation to canonical text, **sets `verify` to the canon
   tier's level** (`aristos:` → `"full"`, `kanon:` → `"neural"`, overriding any prior value), and
   binds (reuse of `aristo canon accept`). The annotation already exists — accept rewrites it.
@@ -247,16 +247,16 @@ cluster gate:  Explore cluster · Reject cluster · Skip · Back
   but **KEEP any member that independently matched on its own** (already bound in the index, or
   pending/accepted in the cache). The seeding primary is never discarded. Discarded members are
   fingerprinted so they don't re-surface. Go to the next cluster.
-- **Explore cluster** → `aristo session decide --item cluster:<key> --bucket accepted`, then ADOPT
-  the objective (see ADOPT below; if the objective already exists in source, skip it) and proceed
-  to the three-phase sibling flow.
+- **Explore cluster** → `aristo session decide --item cluster:<key> --bucket accepted`.
+  This records the decision, not a binding. If the objective is missing in source,
+  propose its placement via ADOPT below. Then proceed to the sibling flow.
 
 ### The three-phase sibling flow (for an explored cluster)
 
 **PHASE 1 — batch-DECIDE siblings** (multi-Q, navigable, ≤4/page):
 
 ```
-per sibling:  Adopt · Reject · Skip      preview = the sibling's block from aristo canon suggestions <objective>
+per sibling:  Adopt (supported sites only) · Reject · Skip      preview = the sibling's block from aristo canon suggestions <objective>
 ```
 
 When you surface the suggested text for the decision, label it `Suggested intent (NEW):` (see the
@@ -286,39 +286,41 @@ boundary" for the full rationale.
 ```
 per adopt:  Confirm — write here · Try a different site · Edit text/site first · Skip
   preview on Confirm         = the target scope's signature line + first 1-2 body lines as plain
-                               context, with ONLY the new annotation line marked as an addition (a
-                               single `+`/green line); never a removal block, never a bare insertion point
+                               context, marking ONLY new annotation lines with `+`;
+                               never a removal block, never a bare insertion point
   preview on Different site   = the next candidate site (compare by arrowing)
   each candidate carries a confidence (HIGH/MEDIUM) in its sub-line
 ```
 
 ### ADOPT(entry) — the shared write micro-flow (D4)
 
-Used for the parent objective AND each confirmed sibling. **Confirm → write → stamp → accept:**
+For the objective AND each sibling, split the decision from the write:
 
-1. `agent finds a candidate site (applies_to + canonical_text + description)`
-2. **AskUserQuestion: confirm this site?** — *no* → re-find another site and re-ask; *yes* →
-3. `agent writes #[aristo::intent(text=<canonical_text>, parent="<kanon:objective>")]` at the site
-   (the canonical text verbatim — do NOT reword it).
-4. `aristo stamp --refresh-canon` — re-matches; the new annotation becomes a pending primary.
-5. `aristo canon accept` — binds it.
-6. Record `aristo session decide --item sibling:<key>#<canon-id> --bucket accepted --note "adopted"`.
-
-Adoption funnels back through the **existing `stamp --refresh-canon → /canon/match → canon accept` pipeline** —
-there is no new source-mutation command; the agent writes code, the CLI manages state (the same
-seam as the `aristo-authoring` skill).
+1. Find the site using `applies_to`, `canonical_text` and `description`. Check
+   `aristo lang --file <path>` and stop if the CLI can't rewrite this site.
+2. **AskUserQuestion: confirm this placement and binding?** If no, re-find or defer.
+   If yes, keep the confirmed site, text, tier and canon id for after exit. For a sibling,
+   record `aristo session decide --item sibling:<key>#<canon-id> --bucket accepted --note "placement approved; binding pending"`.
+   No stamp inside a session; this decision alone writes no source.
+3. **After EXIT below**, recheck the site and approval. If anything changed, ask again.
+   Add the confirmed Rust attribute with the canonical text verbatim. Bind the objective
+   first; use its actual bound id as `parent` on dependent leaves, never on itself.
+4. Run `aristo stamp --refresh-canon` and inspect `aristo canon list`. Only for the exact
+   approved pending pair, run `aristo canon accept <annotation-id> <canon-id>` (both bare).
+   If missing or different, report the unbound annotation; don't invent a match.
 
 ## EXIT — close the session
 
 When every item is decided, or the user picks "Exit / Stop":
 
-- **All decided** → `aristo session exit` (strict close; succeeds because every item has a bucket).
-- **Stopped early** → `aristo session exit --defer-undecided` (open items move to the per-kind
-  **backlog**; the next session surfaces them — never silently dropped).
-- **Abort entirely** → `aristo session abort --yes` (destructive; discards every decision).
+- **All decided** → `aristo session exit` (strict close).
+- **Stopped early** → explicitly mark unvisited items `pending`, then
+  `aristo session exit --defer-undecided`. The guard knows only items in the session.
+- **Abort entirely** → only on explicit request: `aristo session abort --yes`. This does
+  not undo source edits or bindings. Discard any buffered placements.
 
-Run `aristo stamp --refresh-canon` to re-match any adopted/applied edits **after** the session closes
-(the session guard blocks the match while a session is open).
+Only after successful close, finish authorized ADOPT writes (steps 3–4). Never re-match in
+backlog mode or after a stop request. Report any placements still pending separately.
 
 ## What this skill does NOT do
 
@@ -340,7 +342,7 @@ Run `aristo stamp --refresh-canon` to re-match any adopted/applied edits **after
 - ❌ Rendering a Stage B suggestion (sibling/objective) as a `−`/`+` diff or an all-`−` block. The
   same removal-block confusion as Stage A applies: nothing of the user's is touched. Show the
   suggested text labeled `Suggested intent (NEW):`, and the placement as plain context with only
-  the new annotation line marked `+` (green).
+  the new annotation lines marked `+` (green).
 - ❌ Inventing a bespoke decision card. The card is `aristo canon suggestions <objective>` output, reused.
 - ❌ Cramming more than 4 questions onto one page. The picker caps at 4 — paginate and say
   "page 1 of 2".
@@ -353,4 +355,4 @@ Run `aristo stamp --refresh-canon` to re-match any adopted/applied edits **after
 - ❌ Opening a session for **status** mode. Status is `aristo canon suggestions --counts` only —
   no session, no writes.
 - ❌ Starting an intent-review session and walking away without `exit` / `exit --defer-undecided`
-  / `abort`. Every other aristo mutation refuses until the session closes; always reach a close.
+  / `abort`. An open session blocks stamp and verification.

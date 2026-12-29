@@ -1,6 +1,6 @@
 ---
 name: aristo-help
-description: Orientation for the Aristo skill suite. Summarizes each bundled skill (what it does + the benefit) and gives example end-to-end scenario flows — new-project setup, PR review, canon-bound deep verify, and failure → fix-or-waive. Start here if you're not sure which `/aristo-*` skill to reach for.
+description: "Orientation for the Aristo skill suite. Summarizes each bundled skill (what it does + the benefit) and gives example end-to-end scenario flows — new-project setup, PR review, canon-bound deep verify, and failure → fix-or-waive. Start here if you're not sure which `/aristo-*` skill to reach for."
 sdk_version: {{SDK_VERSION}}
 ---
 
@@ -10,13 +10,13 @@ When the user invokes this skill (typically `/aristo-help`, or "what aristo skil
 
 ## The skills
 
-- **`aristo-authoring`** — capture intent *as you code*. Annotate the non-obvious decisions (a chosen invariant, a refactor trap, a deliberate-not-incomplete choice) with `#[aristo::intent]` while the rationale is fresh. **Benefit:** the *why* is recorded at the load-bearing site, in the user's words, where it can be verified — not lost to a stale comment.
+- **`aristo-authoring`** — capture intent *as you code*. Annotate the non-obvious decisions (a chosen invariant, a refactor trap, a deliberate-not-incomplete choice) with `#[aristo::intent(...)]` (Rust) or `// @aristo intent(...)` (C, TS/JS) while the rationale is fresh. **Benefit:** the *why* is recorded at the load-bearing site, in the user's words, where it can be verified — not lost to a stale comment.
 
-- **`aristo-instrumenting`** — apply the `aristo::instrument::*` macros (`Inspect` derive, `expose_pub` attribute, `yield_point!` function-like) to make private SUT state observable to verification harnesses. Counterpart to `aristo-authoring` for the mechanical layer (annotations are claims about behavior; instrumentation makes state checkable). **Benefit:** harness-side observability without copy-pasted macro code per consumer.
+- **`aristo-instrumenting`** — apply the Rust-only `aristo::instrument::*` macros (`Inspect` derive, `expose_pub` attribute, `yield_point!` function-like) to make private SUT state observable to verification harnesses. Counterpart to `aristo-authoring` for the mechanical layer (annotations are claims about behavior; instrumentation makes state checkable). **Benefit:** harness-side observability without copy-pasted macro code per consumer.
 
-- **`aristo-verify`** — verify intents and review the results. Opens a scope × mode menu (changed·neural by default, offline; full/both run server proofs in the background, sign-in gated), dispatches local one-shot workers and/or a server session, then walks the verdicts card by card (subject-only failure + success cards; fix-or-waive). **Benefit:** every claim is checked against the code, and nothing it concludes lands until the user accepts it.
+- **`aristo-verify`** — verify intents and review the results. Opens a scope × mode menu (changed·neural by default, offline; full/both run server proofs in the background, sign-in gated), dispatches local one-shot workers and/or a server session, then walks the verdicts card by card (subject-only failure + success cards; fix-or-waive). **Benefit:** review the evidence for each checked claim. `aristo verify --submit-verdict` writes the local proof **before** review. Review records decisions; it doesn't authorize a commit.
 
-- **`aristo-critique`** — agentic prose-review of the annotations themselves (rephrasing, parent-shape, vocabulary, scope, clarity). Advisory only; never blocks, never edits source. **Benefit:** opinionated feedback that makes the claims sharper, opt-in.
+- **`aristo-critique`** — agentic prose-review of the annotations themselves (rephrasing, parent-shape, vocabulary, scope, clarity). Advisory only; a suggested rewrite needs explicit confirmation. **Benefit:** opinionated feedback that makes the claims sharper, opt-in.
 
 - **`aristo-intent-suggestions`** — review **canon matches**: the server's suggested canonical wording for your annotations, plus the sibling invariants of the same proof objective. **Benefit:** bind your claims to a shared catalog and adopt the related invariants you didn't think to write — high proof reuse.
 
@@ -31,20 +31,20 @@ When the user invokes this skill (typically `/aristo-help`, or "what aristo skil
 ## Example scenario flows
 
 **New project → first verified claim.**
-`aristo init` → write code + `/aristo-authoring` (annotate the why) → `/aristo-verify` (changed·neural) → `/aristo-authored-review` (look over what you wrote) → commit (proofs travel with the code; the index regenerates) → `/aristo-status` to see the tier tick up.
+`cargo install aristo-cli` → `aristo init` → `aristo lang --file <path>` → write code + `/aristo-authoring` (TS/JS: `verify = "neural"`, no `cargo add` or npm package) → `aristo stamp --skip-canon` → `/aristo-verify` (changed·neural) → `/aristo-authored-review` → `/aristo-status`.
 *Yields:* the intent behind the code is captured, checked, and reviewed before it ships.
 
-**PR review (CI).** On a pull request, an automated pass critiques the annotations added/modified and authors any missing intents on the changed code, then comments back — comment-only by default, no silent source mutation.
+**PR review (CI).** On a pull request, a configured CI pass critiques the annotations added/modified and authors any missing intents on the changed code, then comments back — comment-only by default, no silent source mutation.
 *Yields:* intent coverage + prose quality enforced at review time, not after merge.
 
-**Canon-bound deep verify.** Sign in (`aristo auth login --server https://<org>.aretta.ai`; the org host is your Aretta dashboard's hostname) → `/aristo-verify` (full / both — server proofs in the background) → `/aristo-intent-suggestions` to adopt the matched canonical wording + sibling invariants.
+**Canon-bound deep verify (requires server support and a rewritable annotation; not TS/JS directives yet).** Sign in (`aristo auth login --server https://<org>.aretta.ai`; the org host is your Aretta dashboard's hostname) → `/aristo-intent-suggestions` to review and bind matches → `/aristo-verify` (full / both) for eligible canon-bound claims.
 *Yields:* claims bound to the shared catalog with reusable, server-verified proofs.
 
-**Failure → fix-or-waive.** `/aristo-verify` surfaces a ✗ refuted card (the claim, the tested call-path, the violating path in *your* code) → **Fix in code** (edit + re-verify) or **Waive** (`aristo verify --accept <id> --because <reason>` — a tracked known-gap that the strict ratchet flips back to red if it ever starts passing).
+**Failure → fix-or-waive.** `/aristo-verify` surfaces a ✗ refuted card (the claim, the tested call-path, the violating path in *your* code) → **Fix in code** (edit + re-verify) or, for a canon-bound property, **Waive** (`aristo verify --accept <id> --because <reason>` — a tracked known-gap that the strict ratchet flips back to red if it ever starts passing).
 *Yields:* refutations are loud and actionable; accepted gaps are reasoned and can't silently rot.
 
 ## Notes
 
 - Proactive nudges (annotate after N edits, review at a pause, verify backlog, score/tier changes) come from the unified nudge engine and are configurable via `[nudges] aggressiveness = off|low|medium|high` in `aristo.toml`.
 - Everything here is **subject-only**: the skills surface the user's own code and claims, never any internal verification model.
-- All skills are installed per-agent with `aristo install-skills`; check for updates with `aristo install-skills --check`.
+- All skills are installed per-agent with `aristo install-skills --agent <name>`; check for updates with `aristo install-skills --check`.

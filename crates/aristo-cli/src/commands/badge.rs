@@ -28,11 +28,11 @@ use std::path::{Path, PathBuf};
 
 use badge_maker::{BadgeBuilder, Logo, Style as BmStyle};
 
-use aristo_core::badge::{compute_tier, Tier, TierComputation};
+use aristo_core::badge::{Tier, TierComputation};
 use aristo_core::index::{IdNamespace, IndexEntry, IndexFile, Status};
-use aristo_core::walk::{count_fns_per_module_with, WalkOptions};
 
 use crate::commands::index::workspace_or_error;
+use crate::commands::metrics::compute_project_tier;
 use crate::commands::show::load_index;
 use crate::{CliError, CliResult};
 
@@ -103,18 +103,7 @@ pub(crate) fn run(out: Option<PathBuf>, style: Style, metric: Metric) -> CliResu
     let index = load_index(&ws)?;
 
     let counters = Counters::from(&index);
-    // Walk the workspace source for the per-module fn surface that
-    // the coverage score needs as its denominator. The badge command
-    // is read-only against the index, so we don't propagate walk
-    // options from any config write path — `WalkOptions::none()` is
-    // the conservative default and matches what slice 31 shipped.
-    let fn_counts =
-        count_fns_per_module_with(&ws.root, &WalkOptions::none()).map_err(|e| CliError::Other {
-            message: format!("failed to walk source for badge coverage: {e}"),
-            exit_code: 1,
-        })?;
-    let default_method = ws.load_config().verify.default_method;
-    let computation = compute_tier(&index, &fn_counts, default_method);
+    let computation = compute_project_tier(&ws, &index)?;
 
     let svg = render_svg(&counters, &computation, style, metric);
 
@@ -382,7 +371,7 @@ mod tests {
             [(std::path::PathBuf::from("src/lib.rs"), 1u32)]
                 .into_iter()
                 .collect();
-        compute_tier(&index, &fn_counts, None)
+        aristo_core::badge::compute_tier(&index, &fn_counts, None)
     }
 
     // ─── parse surface ───────────────────────────────────────────────
