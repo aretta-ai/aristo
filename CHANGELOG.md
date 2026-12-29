@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: compare a target's indentation to the opening comment, not its continuation. Ignore a leading BOM and examples inside docstrings.
+
 - Python: CLI tests now cover project detection and drift after editing a decorated function.
 
 - Python: attach hash-comment claims to classes, decorated, async or nested functions and in-function statements; hash the exact suite tokens.

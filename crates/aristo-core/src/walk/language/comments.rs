@@ -65,7 +65,7 @@ pub(super) fn extract(
             *names::lookup(names, key, d.line)
                 .map_err(|_| fail(&format!("ambiguous @aristo site '{site}'")))?
         } else {
-            adjacent(d.last, d.adjacent().map_err(error)?, source)
+            adjacent(d.first, d.adjacent().map_err(error)?, source)
                 .ok_or_else(|| fail("detached or invalid @aristo target"))?
         };
         if target.has_error()

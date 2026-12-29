@@ -44,7 +44,7 @@ Select a definition in the same file with site = "Service.handle" before the tex
     strict_utf8: false,
     extract: |s| {
         comments::extract(
-            s,
+            s.strip_prefix('\u{feff}').unwrap_or(s),
             "Python",
             grammar(),
             Style::Hash,
@@ -76,13 +76,24 @@ fn body(n: Node) -> Option<Node> {
     n.child_by_field_name("body")
 }
 
+fn indentation(n: Node, source: &str) -> usize {
+    let start = n.start_byte();
+    source[start - n.start_position().column..start]
+        .chars()
+        .fold(0, |col, c| match c {
+            '\t' => col + 8 - col % 8,
+            '\x0c' => 0,
+            _ => col + 1,
+        })
+}
+
 // A leading comment in a suite precedes the block in the concrete tree.
 // Never follow a trailing comment through an implicit dedent.
-fn adjacent<'t>(last: Node<'t>, mut n: Node<'t>, _: &str) -> Option<Node<'t>> {
+fn adjacent<'t>(first: Node<'t>, mut n: Node<'t>, source: &str) -> Option<Node<'t>> {
     if n.kind() == "block" {
         n = n.named_child(0)?;
     }
-    if n.start_position().column != last.start_position().column {
+    if indentation(n, source) != indentation(first, source) {
         return None;
     }
     if n.kind() == "decorated_definition" {
@@ -108,7 +119,10 @@ fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
         "class_definition" => ("class", Type, n.child_by_field_name("body")?, n),
         k if k.ends_with("_statement") => {
             let owner = std::iter::successors(n.parent(), Node::parent)
-                .find(|item| item.kind() == "function_definition")?;
+                .find(|item| matches!(item.kind(), "function_definition" | "class_definition"))?;
+            if owner.kind() == "class_definition" {
+                return None;
+            }
             ("fn", Statement, n, owner)
         }
         _ => return None,
@@ -165,6 +179,48 @@ class Service:
         assert_eq!(rows[3].body_hash, body_hash("return inner(x)"));
         assert_eq!(rows[2].body_hash, rows[4].body_hash);
         assert_eq!(rows[3].covered_region, CoveredRegion::Statement);
+    }
+
+    #[test]
+    fn attachment_uses_the_opening_hash_not_the_last_continuation() {
+        let good =
+            "\u{feff}# @aristo intent(\"good\",\r\n    # id=\"answer\")\r\ndef café(): return 42";
+        let rows = (LANGUAGE.extract)(good).unwrap();
+        assert_eq!(rows[0].site, "fn café");
+        assert_eq!(rows[0].line, 1);
+    }
+
+    #[test]
+    fn a_continuation_cannot_carry_a_claim_out_of_a_suite() {
+        let dedent = "def f():\n    return 0\n    # @aristo intent(\"inner\",\n# id=\"for_f\")\ndef g(): return 1";
+        let err = (LANGUAGE.extract)(dedent).unwrap_err().to_string();
+        assert!(err.contains("line 3:"), "{err}");
+    }
+
+    #[test]
+    fn docstring_example_stays_text_despite_unrelated_recovery() {
+        let source = "# @aristo intent(\"answer\")\ndef f():\n    \"\"\"\n    # @aristo intent(\"example\")\n    \"\"\"\n    return 42\nbad =";
+        let rows = (LANGUAGE.extract)(source).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].site, "fn f");
+    }
+
+    #[test]
+    fn leading_tabs_are_expanded_as_in_python() {
+        let src = "def f():\n\t# @aristo intent(\"under tab\")\n        return 2";
+        assert_eq!(
+            (LANGUAGE.extract)(src).unwrap()[0].body_hash,
+            body_hash("return 2")
+        );
+    }
+
+    #[test]
+    fn statements_cannot_borrow_an_owner_across_a_class_body() {
+        let src = "def f():\n    class A:\n        # @aristo intent(\"attr\")\n        value = 1";
+        assert!((LANGUAGE.extract)(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 3:"));
     }
 
     #[test]

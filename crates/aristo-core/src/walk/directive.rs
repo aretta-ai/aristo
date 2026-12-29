@@ -100,6 +100,7 @@ pub(super) struct Directive<N> {
     pub site: Option<String>,
     pub args: AnnotationArgs,
     pub line: usize,
+    pub first: N,
     pub last: N,
 }
 
@@ -135,7 +136,7 @@ fn opening(text: &str) -> Option<(AnnotationKind, &'static str, &str)> {
 
 /// A recovery elsewhere in a file must not turn a literal's example
 /// annotation into a missing claim. Inspect the token at this exact marker.
-fn in_string(root: Node, row: usize, column: usize) -> bool {
+fn in_string(root: Node, row: usize, column: usize, style: Style) -> bool {
     let start = tree_sitter::Point::new(row, column);
     let end = tree_sitter::Point::new(row, column + DIRECTIVE_MARKER.len());
     let Some(token) = root.descendant_for_point_range(start, end) else {
@@ -147,7 +148,7 @@ fn in_string(root: Node, row: usize, column: usize) -> bool {
             matches!(
                 n.kind(),
                 "raw_string_literal" | "string_literal" | "verbatim_string_literal"
-            )
+            ) || (style == Style::Hash && n.kind() == "string")
         })
 }
 
@@ -163,7 +164,7 @@ fn spelled<'a>(root: Node<'a>, source: &'a str, style: Style) -> impl Iterator<I
                 if style == Style::Hash {
                     return before.ends_with('#')
                         && opening(&line[at..]).is_some()
-                        && !in_string(root, row, at);
+                        && !in_string(root, row, at, style);
                 }
                 let head = before.trim_end_matches('/');
                 // ECMAScript reads a byte-order mark as whitespace.
@@ -171,7 +172,7 @@ fn spelled<'a>(root: Node<'a>, source: &'a str, style: Style) -> impl Iterator<I
                 let slashes = before.len() - head.len();
                 (slashes == 2 || (slashes > 2 && !opens_line))
                     && opening(&line[at..]).is_some()
-                    && !in_string(root, row, at)
+                    && !in_string(root, row, at, style)
             })
             .then_some(row + 1)
     })
@@ -254,6 +255,7 @@ pub(super) fn parse_with<'s, N: Copy>(
                     site,
                     args,
                     line,
+                    first,
                     last,
                 }));
             }
