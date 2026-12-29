@@ -187,6 +187,12 @@ or `aristo badge` for the README badge. No stamp is needed. When
 the local index is missing or out of date, reads regenerate it in
 memory without writing it back.
 
+For a script or an agent, `aristo list --json` returns every matching
+annotation in id order, with its `text`, `text_hash`, `body_hash`,
+`covered_region` and, when known, its one-based `line`. Narrow it with
+`--filter`. `aristo show --json <id>` adds details such as child
+annotations.
+
 The statusline is different: **`cached (may be stale)`** means its
 counts come from the local snapshot. Even a check mark can predate
 your edits. To refresh the snapshot without contacting the canon

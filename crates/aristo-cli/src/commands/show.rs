@@ -309,7 +309,7 @@ fn show_by_file_line(
     let matches: Vec<(&AnnotationId, &IndexEntry)> = index
         .entries
         .iter()
-        .filter(|(_, e)| entry_file(e) == file && entry_line(e) == Some(line))
+        .filter(|(_, e)| entry_file(e) == file && site_line(e) == Some(line))
         .collect();
 
     if matches.is_empty() {
@@ -342,7 +342,7 @@ fn site_matches(site: &str, kind: ItemKind, name: &str) -> bool {
     // Index entry's `site` is e.g. `"fn balance_non_root (line 3010)"` (per
     // build_entries in commands/index.rs). Match the leading kind + name
     // tokens regardless of trailing line annotation.
-    let head = site.split(" (line ").next().unwrap_or(site);
+    let (head, _) = split_site(site);
     let expected_prefix = format!("{} {name}", kind.label());
     head == expected_prefix || head.starts_with(&format!("{expected_prefix}::"))
 }
@@ -361,11 +361,17 @@ fn entry_file(entry: &IndexEntry) -> &str {
     }
 }
 
-fn entry_line(entry: &IndexEntry) -> Option<u32> {
-    let site = entry_site(entry);
-    let after = site.split(" (line ").nth(1)?;
-    let num = after.trim_end_matches(')');
-    num.parse().ok()
+/// Only the final ` (line N)` is stamped by the index. A quoted
+/// TypeScript method name can itself contain ` (line 99)`.
+pub(super) fn split_site(site: &str) -> (&str, Option<u32>) {
+    match site.rsplit_once(" (line ") {
+        Some((item, line)) => (item, line.strip_suffix(')').and_then(|n| n.parse().ok())),
+        None => (site, None),
+    }
+}
+
+pub(super) fn site_line(entry: &IndexEntry) -> Option<u32> {
+    split_site(entry_site(entry)).1
 }
 
 // ─── Did-you-mean ──────────────────────────────────────────────────────────
@@ -782,6 +788,28 @@ pub(crate) fn verify_label(level: VerifyLevel) -> String {
 // silently leak into `--json` output without a deliberate update.
 
 #[derive(Debug, Serialize)]
+pub(super) struct AnnotationDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<u32>,
+    covered_region: &'static str,
+    text: String,
+    text_hash: String,
+    body_hash: String,
+}
+
+impl AnnotationDetails {
+    pub(super) fn from_entry(entry: &IndexEntry) -> Self {
+        Self {
+            line: site_line(entry),
+            covered_region: covered_region_label(entry),
+            text: entry_text(entry).to_string(),
+            text_hash: entry_text_hash(entry),
+            body_hash: entry_body_hash(entry),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct ShowRecord {
     pub id: String,
     pub kind: &'static str,
@@ -790,10 +818,8 @@ pub(crate) struct ShowRecord {
     pub status: String,
     pub file: String,
     pub site: String,
-    pub covered_region: &'static str,
-    pub text: String,
-    pub text_hash: String,
-    pub body_hash: String,
+    #[serde(flatten)]
+    details: AnnotationDetails,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -843,10 +869,7 @@ impl ShowRecord {
             status: status_label(entry_status(entry)).to_string(),
             file: entry_file(entry).to_string(),
             site: entry_site(entry).to_string(),
-            covered_region: covered_region_label(entry),
-            text: entry_text(entry).to_string(),
-            text_hash: entry_text_hash(entry),
-            body_hash: entry_body_hash(entry),
+            details: AnnotationDetails::from_entry(entry),
             linked,
             verified_outcome: outcome,
             last_verified_at_commit: commit,
@@ -1242,6 +1265,13 @@ mod tests {
             ItemKind::Struct,
             "answer"
         ));
+    }
+
+    #[test]
+    fn site_matches_keeps_a_line_marker_inside_the_name() {
+        let site = "fn Pick.x (line 99) (line 2)";
+        assert!(site_matches(site, ItemKind::Fn, "Pick.x (line 99)"));
+        assert!(!site_matches(site, ItemKind::Fn, "Pick.x"));
     }
 
     #[test]
