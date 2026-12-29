@@ -196,6 +196,12 @@ fn annotations(index: sites::Index<'_>) -> Result<Annotations, ExtractError> {
         else {
             continue;
         };
+        if d.site.is_none() && !crate::walk::starts_line(source, start) {
+            return Err(error(
+                line,
+                "trailing @aristo directive needs an explicit site",
+            ));
+        }
         consumed = d.last + 1;
         let target = match &d.site {
             Some(name) => index.named(name, line)?,

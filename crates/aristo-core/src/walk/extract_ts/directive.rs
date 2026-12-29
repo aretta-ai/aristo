@@ -66,11 +66,20 @@ pub(super) fn parse<'t>(
     let Some(text) = comment(first, source) else {
         return Ok(None);
     };
-    parse_with(first, first.start_position().row + 1, text, |last| {
+    let directive = parse_with(first, first.start_position().row + 1, text, |last| {
         let next =
             following(last).filter(|n| n.start_position().row == last.end_position().row + 1)?;
         Some((next, comment(next, source)?))
-    })
+    })?;
+    if let Some(d) = &directive {
+        if d.site.is_none() && !crate::walk::starts_line(source, first.start_byte()) {
+            return Err(error(
+                d.line,
+                "trailing @aristo directive needs an explicit site",
+            ));
+        }
+    }
+    Ok(directive)
 }
 
 #[aristo::intent(
@@ -89,20 +98,37 @@ pub(super) fn parse_with<'s, N: Copy>(
     let Some((kind, keyword, args)) = opening(text) else {
         return Ok(None); // foreign directive, not an annotation
     };
-    let mut args = args
-        .trim_start()
-        .strip_prefix('(')
-        .ok_or_else(|| error(line, format!("expected @aristo {keyword}(...)")))?
-        .to_owned();
+    let mut args = args.trim_start().to_owned();
+    if !args.starts_with('(') {
+        return Err(error(line, format!("expected @aristo {keyword}(...)")));
+    }
     let mut last = first;
     loop {
         // Let the Rust lexer recognize a balanced argument list. Counting
         // parentheses by hand misreads quoted delimiters and raw strings.
-        if let Some(inner) = args.trim_end().strip_suffix(')') {
-            if let Ok(tokens) = inner.parse::<TokenStream>() {
+        if args.trim_end().ends_with(')') {
+            if let Ok(tokens) = args.parse::<TokenStream>() {
+                let mut iter = tokens.into_iter();
+                let Some(TokenTree::Group(group)) = iter.next() else {
+                    return Err(error(line, "invalid directive arguments"));
+                };
+                if iter.next().is_some() {
+                    return Err(error(line, "unexpected tokens after argument list"));
+                }
+                let mut tokens = group.stream();
                 if too_complex(tokens.clone()) {
                     return Err(error(line, "annotation arguments too deeply nested"));
                 }
+                // A physical newline terminates a Rust // comment. Fold
+                // continuations inside literals only after lexing comments.
+                if args.contains('\n') {
+                    tokens = tokens
+                        .to_string()
+                        .replace('\n', " ")
+                        .parse()
+                        .map_err(|_| error(line, "invalid continued arguments"))?;
+                }
+
                 let CArgs { site, args } = syn::parse2(tokens).map_err(|e| error(line, e))?;
                 return Ok(Some(Directive {
                     kind,
@@ -119,7 +145,14 @@ pub(super) fn parse_with<'s, N: Copy>(
                 format!("unclosed @aristo {keyword} argument list"),
             ));
         };
-        args.push(' ');
+        if opening(more).is_some() {
+            return Err(error(
+                line,
+                format!("unclosed @aristo {keyword} argument list"),
+            ));
+        }
+        args.push('\n');
+
         args.push_str(more);
         last = next;
     }

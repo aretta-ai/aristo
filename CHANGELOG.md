@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- TypeScript: trailing comments no longer claim the next function, and a continued argument list cannot hide another directive. Older source caches are re-read.
+
 - cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
 - cli: `aristo show` now finds TypeScript methods with quoted names such as `"x (line 99)"` by name or by `file:line`. Canon verification reports the annotation's line, not the number in the name.
 - aristo: re-anchored a self proof after the cited code moved by two lines. Strict audit still reports 9 fresh, 0 stale and 2 refuted.

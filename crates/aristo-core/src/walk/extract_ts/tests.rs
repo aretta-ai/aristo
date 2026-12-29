@@ -506,9 +506,27 @@ export const first = 1, second = () => 2;
 }
 
 #[test]
-fn trailing_comment_can_start_a_directive_but_cannot_cross_a_closing_brace() {
-    let anns = extract("function a() {} // @aristo intent(\"b\"\n// )\nfunction b() {}");
-    check(&anns[0], "fn b", Function, "{}");
+fn continuations_never_swallow_another_directive() {
+    let first = "// @aristo intent(\"a\", // details\n";
+    rejects(
+        &format!("{first}// @aristo intent(\"b\")\nfunction f() {{}}"),
+        1,
+    );
+    let rows = extract(&format!("{first}// id=\"first\")\nfunction f() {{}}"));
+    assert_eq!(rows[0].id.as_deref(), Some("first"));
+}
+
+#[test]
+fn trailing_directives_do_not_claim_the_next_function() {
+    rejects(
+        "function a() {} // @aristo intent(\"a\")\nfunction b() {}",
+        1,
+    );
+    rejects(
+        "function a() {} // @aristo intent(\"a\"\n// )\nfunction b() {}",
+        1,
+    );
+
     rejects(
         "function a() {\n// @aristo intent(\"b\")\n}\nfunction b() {}",
         2,
