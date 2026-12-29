@@ -77,6 +77,24 @@ fn adjacent<'t>(_: Node<'t>, mut node: Node<'t>, _: &str) -> Option<Node<'t>> {
     Some(node)
 }
 
+/// Return the parameter-bearing declarator and the qualified name.
+/// A conversion operator wraps an abstract declarator inside its name.
+fn declarator(node: Node) -> Option<(Node, Node)> {
+    if let Some(function) = crate::walk::extract_c::function_declarator(node) {
+        return Some((function, function.child_by_field_name("declarator")?));
+    }
+    let name = node.child_by_field_name("declarator")?;
+    let mut op = name;
+    while op.kind() == "qualified_identifier" {
+        op = op.child_by_field_name("name")?;
+    }
+    if op.kind() != "operator_cast" {
+        return None;
+    }
+    let function = op.child_by_field_name("declarator")?;
+    (function.kind() == "abstract_function_declarator").then_some((function, name))
+}
+
 /// A single declaration includes its template and linkage qualifiers.
 /// A declaration inside a function is a statement, not a selector target.
 fn prototype(node: Node) -> Option<Node> {
@@ -87,7 +105,7 @@ fn prototype(node: Node) -> Option<Node> {
     if !special && !matches!(node.kind(), "declaration" | "field_declaration") {
         return None;
     }
-    crate::walk::extract_c::function_declarator(node)?;
+    declarator(node)?;
     let mut outer = node;
     while let Some(parent) = outer.parent() {
         if !matches!(
@@ -141,7 +159,7 @@ fn template_key(node: Node, decl: Node, source: &str) -> String {
 /// Keep parameter types, qualifiers and constraints; the spelling of a
 /// parameter name (or its absence) does not affect the overload.
 fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
-    let Some(decl) = crate::walk::extract_c::function_declarator(node) else {
+    let Some((decl, _)) = declarator(node) else {
         return comments::exact(node, name, source);
     };
     let Some(parameters) = decl.child_by_field_name("parameters") else {
@@ -189,12 +207,16 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
     };
     let mut names = scope(owner, source)?;
 
-    let mut n =
-        crate::walk::extract_c::function_declarator(owner)?.child_by_field_name("declarator")?;
+    let (_, mut n) = declarator(owner)?;
     loop {
         n = match n.kind() {
             "function_declarator" | "pointer_declarator" => n.child_by_field_name("declarator")?,
             "reference_declarator" | "parenthesized_declarator" => n.named_child(0)?,
+            "operator_cast" => {
+                let end = n.child_by_field_name("declarator")?.start_byte();
+                names.push(source.get(n.start_byte()..end)?.trim_end());
+                break;
+            }
             "qualified_identifier" => {
                 if let Some(scope) = n.child_by_field_name("scope") {
                     names.push(identifier(scope, source)?);
@@ -419,5 +441,26 @@ class Reader { public: int get() const { return 1; } };
         let named = format!("{src}\n// @aristo intent(site=\"C::C\", \"which constructor?\")");
         let err = (LANGUAGE.extract)(&named).unwrap_err().to_string();
         assert!(err.contains("line 8: ambiguous"), "{err}");
+    }
+
+    #[test]
+    fn conversion_and_call_operators_are_distinct() {
+        let src = r#"struct Number {
+    // @aristo intent("conversion")
+    explicit operator bool() const { return n != 0; }
+    int n;
+    // @aristo intent("invocation")
+    int operator()() const { return n; }
+};
+// @aristo intent(site="Number::operator bool", "status")
+// @aristo intent(site="Number::operator()", "call")"#;
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows.len(), 4);
+        for pair in rows.chunks_exact(2) {
+            assert_eq!(pair[0].site, "fn Number::operator bool");
+            assert_eq!(pair[0].body_hash, body_hash("{ return n != 0; }"));
+            assert_eq!(pair[1].site, "fn Number::operator()");
+            assert_eq!(pair[1].body_hash, body_hash("{ return n; }"));
+        }
     }
 }
