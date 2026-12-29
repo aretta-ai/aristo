@@ -38,9 +38,12 @@ missing neural evidence. Once a proof exists, changing the expression above make
 - By default the next declaration or in-method statement is the target. To select by name
   within this file, use `site = "Billing.Invoice.Balance(decimal,decimal)"` as the **first**
   argument. Omit the signature only if unique. Constructors use `<init>`. The selector is
-  syntactic, not a compiler identity: it doesn't resolve aliases, generic arity, interface
-  qualification or parameter passing modes. Use adjacency when in doubt. Ambiguity,
-  malformed arguments, unsupported targets and errors in the target are diagnostic.
+  syntactic, not a compiler identity: it doesn't resolve aliases. Include `ref`, `in` or
+  `out` before the parameter type when selecting by signature, e.g. `C.Read(ref int)`.
+  Generic arity and explicit interfaces distinguish overloads even when their displayed
+  sites coincide. Use adjacency for these. Ambiguity, malformed arguments, unsupported
+  targets and errors in the target are diagnostic.
+
 - Methods, constructors and local functions cover their block including braces, or the
   expression without the arrow or terminal semicolon. The signature and constructor
   initializer aren't in a block hash. A bodiless method covers the declaration itself.

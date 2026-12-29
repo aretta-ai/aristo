@@ -144,7 +144,7 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
             unescape(&source[name.byte_range()])
         };
         if let Some(params) = n.child_by_field_name("parameters").filter(|_| callable(n)) {
-            part.push_str(&parameters(params, source));
+            part.push_str(&parameters(params, source, false));
         }
         names.push(part);
     }
@@ -152,33 +152,77 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
     names.join(".")
 }
 
-fn parameters(params: Node, source: &str) -> String {
-    let mut cursor = params.walk();
-    let mut types: Vec<_> = params
-        .named_children(&mut cursor)
-        .filter(|p| p.kind() == "parameter")
-        .filter_map(|p| p.child_by_field_name("type"))
-        .map(|ty| &source[ty.byte_range()])
-        .collect();
+fn passing_mode<'s>(p: Node, source: &'s str) -> Option<&'s str> {
+    p.named_children(&mut p.walk())
+        .filter(|n| n.kind() == "modifier")
+        .map(|n| &source[n.byte_range()])
+        .find(|s| matches!(*s, "ref" | "in" | "out"))
+}
+
+fn parameters(params: Node, source: &str, include_modes: bool) -> String {
+    let mut types = Vec::new();
+    for p in params
+        .named_children(&mut params.walk())
+        .filter(|n| n.kind() == "parameter")
+    {
+        let Some(ty) = p.child_by_field_name("type") else {
+            if include_modes {
+                types.push(source[p.byte_range()].to_owned());
+            }
+            continue;
+        };
+        let ty = &source[ty.byte_range()];
+        if let (true, Some(mode)) = (include_modes, passing_mode(p, source)) {
+            types.push(format!("{mode} {ty}"));
+        } else {
+            types.push(ty.to_owned());
+        }
+    }
     // A trailing params array's fields live on the parameter list itself.
     if let Some(ty) = params.child_by_field_name("type") {
-        types.push(&source[ty.byte_range()]);
+        types.push(source[ty.byte_range()].to_owned());
     }
     format!("({})", types.join(","))
 }
 
 fn unescape(name: &str) -> String {
-    name.replace('@', "")
+    let mut result = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some((prefix, suffix)) = rest.split_once('\\') {
+        result.push_str(prefix);
+        let width = if suffix.starts_with('U') { 8 } else { 4 };
+        let value = suffix
+            .strip_prefix(['u', 'U'])
+            .and_then(|s| s.get(..width))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        if let Some(ch) = value {
+            result.push(ch);
+            rest = &suffix[width + 1..];
+        } else {
+            result.push('\\');
+            rest = suffix;
+        }
+    }
+    result.push_str(rest);
+    result.retain(|ch| ch != '@');
+    result
 }
 
 // The public site uses the declared identifier. Identity also
 // includes each owner's generic arity, interface and passing modes.
-fn selector(node: Node, name: &str, source: &str) -> (String, Option<String>) {
-    let bare = node
+fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
+    let mut spellings = vec![name.to_owned()];
+    if let Some(params) = node
         .child_by_field_name("parameters")
         .filter(|_| callable(node))
-        .and_then(|params| name.strip_suffix(&parameters(params, source)))
-        .map(str::to_owned);
+    {
+        if let Some(bare) = name.strip_suffix(&parameters(params, source, false)) {
+            spellings[0] = format!("{bare}{}", parameters(params, source, true));
+            spellings.push(bare.to_owned());
+        }
+    }
+
     let mut key = unescape(name);
     for owner in std::iter::successors(Some(node), Node::parent) {
         if owner.child_by_field_name("name").is_none() {
@@ -205,14 +249,8 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Option<String>) {
                         if p.child_by_field_name("type").is_none() {
                             key.push_str(&source[p.byte_range()]);
                         }
-                        for modifier in p
-                            .named_children(&mut p.walk())
-                            .filter(|n| n.kind() == "modifier")
-                        {
-                            let mode = &source[modifier.byte_range()];
-                            if matches!(mode, "ref" | "in" | "out") {
-                                key.push_str(mode);
-                            }
+                        if let Some(mode) = passing_mode(p, source) {
+                            key.push_str(mode);
                         }
                     }
                 }
@@ -220,7 +258,7 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Option<String>) {
             }
         }
     }
-    (key, bare)
+    (key, spellings)
 }
 
 #[cfg(test)]
@@ -235,6 +273,23 @@ mod tests {
     use crate::index::CoveredRegion::*;
 
     #[test]
+    fn escaped_names_cannot_hide_a_competing_overload() {
+        for spelling in [r"\u0046", r"@\U00000046"] {
+            let src = format!("class C {{ int {spelling}(int x) => 1; int F(double x) => 2; }}\n// @aristo intent(site=\"C.F\", \"which?\")");
+            let err = extract(&src).expect_err(&src).to_string();
+            assert!(err.contains("line 2:"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_value_selector_does_not_name_a_reference_parameter() {
+        let src = "class C { int Read(ref int x) => x; }\n// @aristo intent(site=\"C.Read(int)\", \"by value\")";
+        assert!(extract(src).unwrap_err().to_string().contains("line 2:"));
+        let by_ref = src.replace("Read(int)", "Read(ref int)");
+        assert_eq!(extract(&by_ref).unwrap()[0].body_hash, body_hash("x"));
+    }
+
+    #[test]
     fn declared_sites_use_identifier_values_not_accessors_or_escape_prefixes() {
         let src = "class C { public int Value { get {\n// @aristo intent(\"local\")\nint @Run() => 17; return Run(); } } }";
         let row = &extract(src).unwrap()[0];
@@ -245,7 +300,7 @@ mod tests {
     #[test]
     fn selectors_keep_distinct_callables_even_when_display_names_match() {
         for (decls, site) in [
-            ("abstract class C { public abstract int F(int n); public int F(ref int n) => 2; }", "C.F(int)"),
+            ("abstract class C { public abstract int F(int n); public int F(ref int n) => 2; }", "C.F"),
             ("abstract class C { public abstract int F(); public int F<T>() => 2; }", "C.F()"),
             ("abstract class C { public abstract int F(); } class C<T> { public int F() => 2; }", "C.F"),
             ("interface I { int F(); } abstract class C : I { public abstract int F(); int I.F() => 2; }", "C.F"),

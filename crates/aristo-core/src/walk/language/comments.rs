@@ -14,7 +14,7 @@ type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
 /// one identity before a definition can take precedence over a signature.
 pub(super) struct Selector {
     pub normalize: fn(&str) -> String,
-    pub identify: fn(Node, &str, &str) -> (String, Option<String>),
+    pub identify: fn(Node, &str, &str) -> (String, Vec<String>),
 }
 
 pub(super) fn extract(
@@ -106,11 +106,11 @@ fn selectors<'t>(
         }
         if let Some((_, name)) = site.split_once(' ') {
             let declaration = region == CoveredRegion::Function && node == body;
-            let (key, alias) = (selector.identify)(node, name, source);
-            for spelling in std::iter::once(name).chain(alias.as_deref()) {
+            let (key, spellings) = (selector.identify)(node, name, source);
+            for spelling in spellings {
                 names::record(
                     &mut aliases,
-                    (selector.normalize)(spelling),
+                    (selector.normalize)(&spelling),
                     false,
                     key.clone(),
                 );
