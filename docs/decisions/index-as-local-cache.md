@@ -1,11 +1,11 @@
 # ADR: `.aristo/index.toml` is a gitignored local cache; status is sourced from `.aristo/proofs/`
 
-**Status:** Accepted (Option B). Implementation staged across slices 1 to 7.
+**Status:** Accepted (Option B). Migration complete; §4 defines the current CI policies.
 **Supersedes (by reference, per "specs are immutable"):** meta `DECISIONS.md` **D1** (index committed), **G8** (status as an index-resident field), **B3** (staleness model), **J5** (mtime freshness preflight). Those records are not edited; this ADR is the new authority.
 
 ## Context
 
-Today `.aristo/index.toml` is committed to git and a pre-commit hook runs `aristo stamp` on every commit to keep it in lockstep with source. That coupling is the source of real friction:
+Before the migration, `.aristo/index.toml` was committed to git and a pre-commit hook ran `aristo stamp` on every commit to keep it in lockstep with source. That coupling caused friction:
 
 - The pre-commit hook lives in `.git/hooks/`, which git never tracks, so a fork contributor gets no hook. The hook also hard-calls `aristo` under `set -e`, so a contributor without the binary has every commit aborted by `command not found`.
 - `stamp --check` / `doc --check` red-fail PRs on committed-artifact drift the contributor cannot fix without the binary.
@@ -23,7 +23,7 @@ Therefore the index can become a gitignored, regenerable local cache with **no l
 ## Decision
 
 1. **`.aristo/index.toml` becomes gitignored.** It is a local convenience cache, not a tracked artifact.
-2. **`aristo stamp` / `aristo index` stay, but become optional.** They refresh the local cache and archive orphan proofs; nothing requires them to run.
+2. **`aristo stamp` is optional for reads.** It refreshes the local cache and can archive orphan proofs. Use `aristo stamp --skip-canon` to refresh without a canon lookup.
 3. **Read commands call an in-memory regeneration directly** rather than depending on a committed index. A new `load_index(ws)` prefers a fresh local cache and otherwise regenerates from source + proofs + canon-matches.
 4. **`status` is sourced from `.aristo/proofs/`** via `merge_status_from_proofs`: anchors valid -> the proof's verdict; anchors drifted -> `Stale`; no proof -> `Unknown`.
 5. **Freshness is enforced in CI by regenerate-and-audit-proofs**, not by checking a committed index is in sync.
@@ -41,7 +41,7 @@ The durable, git-tracked state after this change: in-source annotations + `.aris
 
 ### 1.1 `load_index` (replaces `read_index`)
 
-Lives in `crates/aristo-cli/src/commands/show.rs` (or a promoted `index_load.rs`). Prefers a fresh local cache; otherwise regenerates in memory. Never errors on a missing index.
+Lives in `crates/aristo-cli/src/commands/show.rs`. Prefers a fresh local cache; otherwise regenerates in memory. A missing index is not an error. The sketch below shows the original seam; see the [as-built freshness checks](#read-freshness-as-built) for cache validation.
 
 ```rust
 pub(crate) fn load_index(ws: &Workspace) -> CliResult<IndexFile> {
@@ -79,13 +79,13 @@ This subsumes both halves of `merge_status_from_prev` (the prior-status carry an
 
 ### 1.3 Performance
 
-Every read now pays a source walk + N proof parses (N bounded by terminal-proof count). Acceptable for `list/metrics/status/badge/doc/graph`. **Statusline is the exception** (must never walk per render): `load_index` keeps the local cache as the hot path behind a cheap mtime gate, and statusline must **degrade-to-cache (never walk per render)**, refreshed only by `stamp`/`verify`.
+Ordinary reads walk included paths and check their contents. A cache hit saves extraction, not proof validation. **Statusline is the exception:** it must never walk source per render. Cached counts are not a freshness check.
 
 ## 2. Writer disposition
 
 | Writer | Under Option B |
 |---|---|
-| **stamp** | Writes the gitignored local cache only; never required. `merge_status_from_prev` -> `merge_status_from_proofs`. `archive_orphan_proofs` redefined as set-difference of on-disk proof ids minus walked entry ids. |
+| **stamp** | Refreshes the gitignored local cache and renders documentation; never required before reading status. `merge_status_from_prev` -> `merge_status_from_proofs`. `archive_orphan_proofs` redefined as set-difference of on-disk proof ids minus walked entry ids. |
 | **verify/apply** | Index-status write becomes conditional (local-cache-only). The durable record is the `.proof`, already stamped before the index write. |
 | **critique/apply** | Drops the index write. `critique_is_current` reads the `.critique` file's `critiqued_at_text_hash`. The two `IntentEntry` cache fields are deleted. |
 | **canon/accept, unbind** | Drop the index write; keep the durable source id-prefix rewrite + canon-matches update. Binding reconstructs via `derive_bindings_from_cache`. |
@@ -105,7 +105,28 @@ Every read now pays a source walk + N proof parses (N bounded by terminal-proof 
 
 - **gitignore:** add the single targeted line `.aristo/index.toml` (never `.aristo/`, which would untrack `proofs/`/`doc/`/`expectations.toml` and break `cargo doc`'s `include_str!`). `git rm --cached .aristo/index.toml` committed. Rewrite the `.gitignore` rationale block.
 - **init:** keep creating a local `index.toml` cache (zero `git status` surprise once gitignored); rewrite the module doc; `aristo init` writes/patches the consumer `.gitignore` with the index line.
-- **CI:** replace `aristo.yml` `stamp --check` with `verify --audit --strict`. **Strictness policy (corrected, M2):** `--strict` must red on `Stale`, `Counterexample`, orphan proof, **and `Unknown`-with-a-verify-level-declared, and any `.proof` deletion.** Without that, a careless or malicious PR hides a regression the committed-index diff would have shown. Keep `doc --check` and `lint --check` (both self-regenerate via `load_index`; `doc --check` stays byte-stable because default rendering is status-free).
+- **CI:** replace `aristo.yml` `stamp --check` with `verify --audit --strict`.
+  **Freshness policy:** `--strict` fails on `Stale`, `Counterexample`,
+  orphan proofs, and a tracked proof missing from a claim that still
+  exists. Removing a claim and its proof together is informational.
+  So is removing a verified proof whose claim no longer requests the
+  proof's method, such as a claim moved from `neural` to `test`; a
+  counterexample or an unreadable proof is never retired this way. A
+  proof kept after such a change is `Stale`, and the audit says to
+  remove it rather than re-verify it. Never-verified `Unknown` claims
+  are reported, not failures. The
+  deletion check compares current files with tracked proofs at HEAD
+  and the GitHub PR/push base, or the first parent locally. If history
+  is unavailable, warn once and skip that check; use `fetch-depth: 0`
+  in CI to enable it. **Opt-in evidence policy:** `--require-evidence`
+  requires `--audit`, implies `--strict`, and additionally fails on
+  unavailable deletion history and `Unknown` claims whose resolved
+  verification method is `neural`, including the project default.
+  Unverified `test` claims are reported as awaiting a test runner;
+  they are not coverage failures. `full` claims have no local coverage
+  requirement. Documentation-only claims and assumptions carry no
+  verification obligation. Inconclusive verdicts are reported separately
+  and are not counted as fresh. Keep `doc --check` and `lint --check`.
 - **preflight / J5:** delete `freshness_check` + `emit_advisory_if_stale` + all call sites + the mtime plumbing in statusline. Proof-anchor drift (via `verify --audit` / `merge_status_from_proofs`) is the real freshness signal.
 - **pre-commit hook:** prepend `command -v aristo >/dev/null 2>&1 || exit 0`; demote `aristo stamp` to optional local-cache refresh; keep `aristo doc` (load-bearing for `include_str!`).
 - **cross-repo:** `aretta-ai/aristo-action` must redefine its `stamp` check vocabulary in lockstep.
@@ -131,13 +152,13 @@ The proofs-join **preserves**, it does not strengthen, the trust model. Neural v
 ## Consequences
 
 - **Gained:** the fork-PR showstopper, the binary-required-to-commit, the index merge-conflict class, and the "you forgot to regenerate" red-CI all disappear. The trust model's polarity is corrected (durable state committed, derived cache gitignored).
-- **Traded:** the committed-index review diff (reconstruct via `verify --audit --summary`), hand-editability of the index, and the single-file project view. The read path moves from "parse a file" to "regenerate-or-cache".
-- **Conditional:** freshness enforcement is preserved only if the §4 `verify --audit --strict` policy (Unknown-with-verify-level + proof-deletion) is built. Skipping it yields a weaker gate than today.
+- **Traded:** the committed-index review diff, hand-editability of the index, and the single-file project view. Use `aristo verify --audit` for the current proof summary.
+- **Conditional:** `--strict` protects existing evidence, not coverage of new claims. Deletion detection requires tracked proofs and the comparison history. Without that history, only `--require-evidence` fails closed. Choose that policy to gate unverified neural claims as well; neither policy reruns a verifier.
 
 ## Implementation notes (as-built, slices 1-2)
 
 - **Divergence logger deferred.** The §5 slice-1 "compute-both divergence logger" was prototyped in `stamp::run` but removed: it polluted `aristo stamp` stderr and broke the `cli_scenarios` snapshot. The join was instead validated once by hand on the dogfood repo (14 committed proofs classified Neural×7 / Inconclusive×3 / Stale×4, all benign: the committed index left them `Unknown` because `apply-verdicts` was never run), and is covered by the `proofs_join_tests` unit suite plus the `regenerate_index` integration test. `merge_status_from_proofs` is exercised in production via `regenerate_index` (the index-absent path of `load_index`), so it is not dead code.
-- **Known gap — deleted-proof refuted-sibling leak (ACCEPTED under the non-adversarial threat model).** Status is sourced only from proofs, so deleting a sibling's Counterexample `.proof` drops that sibling to `Unknown`; the `check_index_ground` refuted-sibling guard then does not fire and a focal proof grounding in it can reach terminal-clean. Tracked by the `#[ignore]`d test `deleted_counterexample_proof_must_not_let_sibling_relax`. **Resolution (2026-06):** the threat model is non-adversarial (internal company devs + their agents, who want correctness and broad verification and may trip over non-intuitive workflows, not attackers). `.proof` files remain git-tracked, so a deletion is a visible diff caught in review. The audit deliberately does not red on `Unknown` (that would fail every fresh repo), so it does not enforce this; the git-tracked-deletion mitigation is accepted instead. The real fix is DX: make workflows intuitive enough that accidental deletions don't happen.
+- **A missing proof is not a verdict.** Deleting a sibling's Counterexample `.proof` can leave it `Unknown`, so the in-memory join alone can't enforce the refuted-sibling guard. The ignored `deleted_counterexample_proof_must_not_let_sibling_relax` test records this limitation of the join. With history available, §4's strict audit catches deletion of a tracked proof while the sibling claim still exists. A plain audit does not.
 - **Unknown-vs-Stale semantics (intentional).** For an anchor-matching but validation-invalid proof (attempts=0, method mismatch, refuted sibling), the live `apply` path leaves the entry `Unknown`; the join sets `Stale`. Both are non-clean (the safety invariant holds); `Stale` is the more honest signal (a present-but-rejected proof is a drift indicator). Documented here so present-vs-absent status need not be byte-identical.
 
 ## Implementation notes (as-built, slices 3-7 — migration COMPLETE)
@@ -145,9 +166,19 @@ The proofs-join **preserves**, it does not strengthen, the trust model. Neural v
 All seven slices shipped on branch `feat/optionb-index-cache`; full `aristo-cli` suite green at each commit. Deviations from the original plan, and why:
 
 - **Slices 3-5 reader swaps:** every read path (`list/metrics/status/review/show/nudge/badge/lint/doc/graph/verify/critique` + the canon/rename writers) calls `show::load_index`; 5 duplicate local `read_index` copies deleted. `statusline` deliberately stays on `read_index` (cache-only, graceful-on-absent — it must never walk per render).
-- **`load_index` is prefer-cache, not always-regenerate.** It reads a present `index.toml` (fast path), else regenerates. Always-regenerating was tried and reverted: it broke ~15 `cli_scenarios` fixtures (which run in-place with hand-crafted committed indexes), and a stale *local* cache is no worse than the old committed index was — both are refreshed by `aristo stamp`, and a fresh clone (no cache) regenerates correctly. `verify --audit` always regenerates, so the freshness gate is never fooled by a stale cache.
-- **`verify --audit` (§4) shipped** reds (under `--strict`) on `Stale` / `Counterexample` / orphan-proof, but NOT on never-verified `Unknown` (reding on `Unknown` would fail every fresh, not-yet-verified repo). The deleted-proof leak is therefore mitigated structurally and by threat model, NOT by the audit: `.proof` files stay git-tracked after the flip (only `index.toml` is gitignored), so deleting one is a visible diff in review, and the threat model is non-adversarial (see below). The audit does not catch a deletion (the deleted entry just reads `Unknown`).
-- **CI gate flip bundled into slice 7** (not slice 6): `stamp --check` only loses meaning once `index.toml` is untracked. `aristo.yml` now runs `verify --audit` (NON-strict in the dogfood because 4 pre-existing proofs are genuinely stale — their code drifted; they need re-verification via the `aristo-verify` skill before flipping to `--strict`). Fresh consumer repos get `--strict` from the `init --ci` starter.
-- **J5 mtime preflight retired** (slice 6): `preflight.rs` + all 13 call sites deleted; `statusline` staleness now reads the proofs-join status, not a file-mtime heuristic. Hook gained the `command -v aristo || exit 0` guard.
+- **Original cache policy:** the first implementation trusted any present index, partly to support hand-authored scenario fixtures. That could hide new claims or show a verified claim after an edit. The [current policy](#read-freshness-as-built) checks generated caches instead.
+- **Audit (§4):** always regenerate from source and proofs, regardless of the cache. The original strict gate rejected stale, refuted and orphan proofs. It now also checks for lost tracked proofs separately from never-verified claims. The stronger evidence policy remains opt-in so projects can adopt verification incrementally.
+- **CI gate flip bundled into slice 7** (not slice 6): `stamp --check` lost its role once the index was untracked. The SDK's own workflow initially ran the non-strict audit pending re-verification of stale proofs. The `aristo init --ci` consumer starter uses the action's strict audit. Set `fetch-depth: 0` on its checkout step for deletion checks.
+- **J5 mtime preflight retired** (slice 6): `preflight.rs` and all 13 call sites were deleted. The hook gained the `command -v aristo || exit 0` guard.
 - **Slice 7 flip:** `/.aristo/index.toml` gitignored (root-anchored so test fixtures keep their committed indexes) + `git rm --cached`; `aristo init` now seeds the cache, gitignores it (`ensure_gitignored`), and the grep gate holds (only `statusline` + one test call `read_index`).
 - **Verified end-state:** on a repo with no committed `index.toml`, `aristo status` / `list` / `doc` / `verify --audit` all regenerate from source + proofs and work with no `aristo stamp` ever run.
+
+### Read freshness (as built)
+
+`init` seeds a snapshot from existing claims if they can be indexed. It skips the optional cache with a warning if indexing fails. Both `init` and `stamp` store a content fingerprint alongside the cache payload in a TOML comment when the inputs stay stable during generation. The fingerprint covers the CLI version, included source paths and bytes, config and canon matches. The header also records a digest of the cache payload. Equal mtimes or file sizes alone never establish freshness.
+
+`show::load_index` reuses a matching generated inventory but clears cached verdicts and rejoins the current proofs. If the cache is missing, unreadable, untagged or mismatched, it regenerates in memory. **Reads never create, repair or refresh the cache on disk.** A matching id and text hash can preserve critique hints, not verification status.
+
+One compatibility exception remains: a nonempty, untagged schema-v1 inventory with no generation metadata is treated as a hand-authored snapshot. Whether to keep supporting those fixtures this way is open. The audit bypasses even that exception.
+
+`aristo statusline` stays cache-only and labels snapshot counts **`cached (may be stale)`**. A check mark describes the snapshot, not the working tree. Use `aristo status` for current counts; no stamp is needed.

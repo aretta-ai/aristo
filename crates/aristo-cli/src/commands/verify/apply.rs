@@ -9,6 +9,7 @@
 //! mechanical (see `validator.rs`).
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use aristo_core::hash::body_hash;
@@ -37,6 +38,7 @@ pub(crate) fn run_apply_verdicts(
     let mut updates: Vec<(AnnotationId, Status)> = Vec::new();
     let mut rejections: Vec<(PathBuf, ValidatorReport)> = Vec::new();
     let mut parse_errors: Vec<(PathBuf, String)> = Vec::new();
+    let mut backup_errors = Vec::new();
 
     for path in collect_proof_files(&proofs_dir)? {
         let id = match id_from_filename(&path) {
@@ -82,31 +84,18 @@ pub(crate) fn run_apply_verdicts(
     if !updates.is_empty() {
         apply_status_updates(ws, index, &updates)?;
         aristo::intent_stmt!(
-            "After `--apply-verdicts` accepts a proof, sweep any straggler \
-             queue state for that id: (a) delete the .proof.bak from the \
-             prior attempt, (b) clear the claimed/<id>.toml (no-op if the \
-             worker already cleared it via submit-verdict), (c) clear any \
-             pending/<id>.toml that survived an out-of-band submit (rare; \
-             happens if a user manually wrote a .proof file without going \
-             through the queue pop/submit cycle). Belt-and-suspenders: \
-             the submit-verdict path is the primary clear, this is the \
-             safety net for replay and out-of-band-submit cases.",
+            "Applying a valid proof retires its backup but never consumes a \
+             pending or claimed rerun. The proof may predate that task; only \
+             successful submission completes it.",
             verify = "neural",
             id = "apply_sweeps_queue_stragglers_after_accept"
         );
-        let qdir = crate::pipeline::queue::QueueDir::for_pipeline(
-            ws,
-            crate::commands::verify::pending::PIPELINE_NAME,
-        );
         for (id, _) in &updates {
-            let bak = crate::commands::verify::pending::proof_bak_path_for(ws, id);
-            if bak.is_file() {
-                let _ = std::fs::remove_file(&bak);
-            }
-            crate::pipeline::queue::submit_done(&qdir, id)?;
-            let pending_path = qdir.pending_path(id);
-            if pending_path.is_file() {
-                let _ = std::fs::remove_file(&pending_path);
+            let bak = super::pending::proof_bak_path_for(ws, id);
+            match fs::remove_file(&bak) {
+                Ok(()) => {}
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => backup_errors.push((bak, e)),
             }
         }
     }
@@ -119,7 +108,14 @@ pub(crate) fn run_apply_verdicts(
         eprintln!("error: {}: {}", path.display(), rep.render());
     }
 
-    if rejected > 0 || !parse_errors.is_empty() {
+    for (path, err) in &backup_errors {
+        eprintln!(
+            "error: cannot remove proof backup {}: {err}",
+            path.display()
+        );
+    }
+
+    if rejected > 0 || !parse_errors.is_empty() || !backup_errors.is_empty() {
         Err(CliError::Silent { exit_code: 1 })
     } else {
         Ok(())
@@ -257,7 +253,7 @@ pub(crate) fn write_proof_atomic(path: &Path, pf: &ProofFile) -> CliResult<()> {
     atomic_write(path, &toml_text)
 }
 
-fn collect_proof_files(dir: &Path) -> CliResult<Vec<PathBuf>> {
+pub(super) fn collect_proof_files(dir: &Path) -> CliResult<Vec<PathBuf>> {
     let mut out = Vec::new();
     let entries = fs::read_dir(dir).map_err(|e| CliError::Other {
         message: format!("read_dir {}: {e}", dir.display()),
