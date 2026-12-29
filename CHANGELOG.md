@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: reopen indexes stamped before block claims were supported, even when the source bytes are unchanged.
+
 - C: document prototype, macro and statement boundaries with runnable comment examples.
 
 - C comparison: check the declaration name and exact implementation bytes with libclang, on raw or preprocessed sources.
