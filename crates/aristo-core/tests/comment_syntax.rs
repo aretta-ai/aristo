@@ -40,6 +40,14 @@ const EXAMPLES: &[Example] = &[
         body: "if x > 0: # keep\n        INNER\n        return x\n    return 0",
         statement: "return x",
     },
+    Example {
+        file: "example.go",
+        prefix: "//",
+        source: "package sample\nFIRST\nfunc (q Box) Read(x int) int BLOCK\nLAST",
+        name: "Box.Read",
+        body: "{ /* keep */ if x > 0 {\nINNER\nreturn x\n}; return 0 }",
+        statement: "return x",
+    },
 ];
 
 impl Example {

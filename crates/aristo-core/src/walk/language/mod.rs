@@ -3,6 +3,7 @@
 
 mod comments;
 mod csharp;
+mod go;
 mod python;
 
 use super::count::{skip_ts_file, ts_function_body};
@@ -165,6 +166,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     csharp::LANGUAGE,
     python::LANGUAGE,
     python::STUB,
+    go::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,
