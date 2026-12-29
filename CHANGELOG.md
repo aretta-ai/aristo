@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- lang: report the first root source filename in lexical order even when the language has more than one grammar.
+
 - C++: detect a CMake project from sources under subdirectories even when the only script at the root is Python.
 
 - C++: name a conversion operator by its conversion type, distinguishing it from an overloaded call operator.

@@ -99,12 +99,22 @@ pub fn detect_project(root: &Path) -> Option<(&'static SourceLanguage, String)> 
         .iter()
         .find_map(|language| (language.manifest)(root).map(|signal| (language, signal)))
         .or_else(|| {
-            LANGUAGES
-                .iter()
-                .filter(|l| l.infer_from_source)
-                .find_map(|language| {
-                    root_file(root, language.extensions).map(|file| (language, file))
+            // A language may have several grammars. Grammar registration
+            // order must not override the lexical tie-break within a language.
+            std::fs::read_dir(root)
+                .ok()?
+                .flatten()
+                .filter_map(|entry| {
+                    let dialect = language_for_path(root, &entry.path())?;
+                    if !dialect.infer_from_source {
+                        return None;
+                    }
+                    let rank = LANGUAGES.iter().position(|l| l.name == dialect.name)?;
+                    let file = entry.file_name().into_string().ok()?;
+                    Some(((rank, file), dialect))
                 })
+                .min_by(|a, b| a.0.cmp(&b.0))
+                .map(|((_, file), dialect)| (dialect, file))
         })
 }
 
