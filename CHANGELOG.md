@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Go: skip comments in receiver types and never assign a function literal's internal statements to a different function.
+
 - Go: line-comment claims cover functions, including receiver methods, and individual statements. Signatures count only when implemented.
 
 - Python: selectors now recognize Unicode-equivalent identifiers and diagnose collisions without changing the covered bytes.

@@ -80,7 +80,9 @@ fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
         }
         (n, CoveredRegion::Function, block.unwrap_or(n))
     } else if n.kind().ends_with("_statement") || n.kind().ends_with("_declaration") {
-        let owner = std::iter::successors(n.parent(), Node::parent).find(|item| callable(*item))?;
+        let owner = std::iter::successors(n.parent(), Node::parent)
+            .take_while(|item| item.kind() != "func_literal")
+            .find(|item| callable(*item))?;
         (owner, CoveredRegion::Statement, n)
     } else {
         return None;
@@ -94,7 +96,11 @@ fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
         loop {
             match ty.kind() {
                 "generic_type" => ty = ty.child_by_field_name("type")?,
-                "parenthesized_type" | "pointer_type" => ty = ty.named_child(0)?,
+                "parenthesized_type" | "pointer_type" => {
+                    ty = ty
+                        .named_children(&mut ty.walk())
+                        .find(|child| child.kind() != "comment")?
+                }
                 "type_identifier" => break,
                 _ => return None,
             }
@@ -135,6 +141,24 @@ func assembly(x int) int
         assert_eq!(rows[1].body_hash, body_hash("return m[k]"));
         assert_eq!(rows[2].site, "fn Queue.Len");
         assert_eq!(rows[3].body_hash, body_hash("func assembly(x int) int"));
+    }
+
+    #[test]
+    fn a_receiver_comment_is_not_the_receiver_type() {
+        let src = "package p\ntype T int\n// @aristo intent(\"read\")\nfunc (t * /* ref */ T) Read() int { return int(*t) }";
+        assert_eq!((LANGUAGE.extract)(src).unwrap()[0].site, "fn T.Read");
+        let trailing = "package p\nfunc A() {} // @aristo intent(\"one\")\nfunc B() {}";
+        assert!((LANGUAGE.extract)(trailing)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2: trailing"));
+    }
+
+    #[test]
+    fn statements_inside_a_function_literal_do_not_claim_the_outer_function() {
+        let src = "package p\nfunc Main() {\n f := func() int {\n// @aristo intent(\"inner\")\nreturn 1\n}; _ = f\n}";
+        let err = (LANGUAGE.extract)(src).unwrap_err().to_string();
+        assert!(err.contains("line 4:"), "{err}");
     }
 
     #[test]
