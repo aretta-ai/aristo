@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Go: compare every discovered function in a source tree to go/parser, including generic methods and external declarations.
+
 - Go: keep vendored Go dependencies out of the annotation and freshness walks, including projects initialized before Go support.
 
 - Go: skip comments in receiver types and never assign a function literal's internal statements to a different function.
