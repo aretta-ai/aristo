@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: the source walk now reads line-comment claims on methods and expression bodies without building the project.
+
 - C#: the parser now ships with Aristo, without a local .NET installation.
 
 - tests: each registered comment grammar can now use one fixture for source boundaries, named sites, syntax errors, exclusions and drift.

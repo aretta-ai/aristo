@@ -1,6 +1,9 @@
 //! One owner per source extension. Dialects of a language share its
 //! display name and coverage policy, but may use different grammars.
 
+mod comments;
+mod csharp;
+
 use super::count::{skip_ts_file, ts_function_body};
 use super::fs::SourceError;
 use super::{extract_from_c_source, extract_from_source, extract_from_ts_source};
@@ -158,6 +161,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     },
     typescript(TsDialect::TypeScript),
     typescript(TsDialect::Tsx),
+    csharp::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,

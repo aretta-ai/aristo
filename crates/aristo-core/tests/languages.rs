@@ -68,3 +68,20 @@ fn clients_can_still_match_all_source_errors() {
     };
     assert_eq!(kind, "C");
 }
+
+#[test]
+fn csharp_claims_are_in_the_walk() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("Order.cs"),
+        "class Order {\n// @aristo intent(\"zero\")\nint F() => 0;\n}",
+    )
+    .unwrap();
+    let claims = aristo_core::walk::walk_directory(root.path()).unwrap();
+    assert_eq!(claims.len(), 1);
+    assert_eq!(claims[0].annotation.site, "fn Order.F()");
+    assert_eq!(
+        claims[0].annotation.body_hash,
+        aristo_core::hash::body_hash("0")
+    );
+}
