@@ -374,3 +374,26 @@ fn cpp_counts_methods_in_cmake_projects_with_helper_scripts() {
         3,
     );
 }
+
+#[test]
+fn cpp_bad_scope_never_invents_a_free_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("api.hpp");
+    let source = r#"namespace net {
+class API Reader {
+public:
+    static int Read(int x) { x++; return x; }
+    // @aristo intent("ready")
+    static int Ready() { return 2; }
+};
+}"#;
+    fs::write(&file, source).unwrap();
+    let err = aristo_core::walk::walk_directory(dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("line 5"), "{err}");
+    let valid = source.replace("class API", "class");
+    fs::write(&file, format!("int unrelated = ;\n{valid}")).unwrap();
+    let rows = aristo_core::walk::walk_directory(dir.path()).unwrap();
+    assert_eq!(rows[0].annotation.site, "fn net::Reader::Ready");
+}

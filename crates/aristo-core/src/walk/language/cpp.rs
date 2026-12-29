@@ -134,31 +134,7 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
     } else {
         return None;
     };
-    let mut friend = false;
-    let mut names = Vec::new();
-    for item in std::iter::successors(owner.parent(), Node::parent) {
-        match item.kind() {
-            // A friend is a namespace function, not a method of any enclosing class.
-            "friend_declaration" => friend = true,
-            "namespace_definition" => {
-                if let Some(name) = item.child_by_field_name("name") {
-                    names.push(source.get(name.byte_range())?);
-                }
-            }
-            "class_specifier" | "struct_specifier" | "union_specifier" if !friend => {
-                let name = item.child_by_field_name("name").or_else(|| {
-                    let alias = item.parent().filter(|n| n.kind() == "type_definition")?;
-                    alias
-                        .child_by_field_name("declarator")
-                        .filter(|n| n.kind() == "type_identifier")
-                })?;
-                names.push(identifier(name, source)?);
-            }
-            "function_definition" | "lambda_expression" => return None,
-            _ => {}
-        }
-    }
-    names.reverse();
+    let mut names = scope(owner, source)?;
 
     let mut n =
         crate::walk::extract_c::function_declarator(owner)?.child_by_field_name("declarator")?;
@@ -181,6 +157,66 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
         }
     }
     Some((format!("fn {}", names.join("::")), kind, body))
+}
+
+// Recovery can spend a class's closing brace on a method, leaving later
+// methods as apparently valid free functions. Count only grammar tokens
+// in damaged siblings: a brace in a string or comment cannot open a scope.
+fn unmatched_scope_before(parent: Node, child: Node) -> bool {
+    parent
+        .children(&mut parent.walk())
+        .take_while(|n| *n != child)
+        .filter(Node::has_error)
+        .flat_map(crate::walk::directive::nodes)
+        .filter(|n| !n.is_missing())
+        .map(|token| match token.kind() {
+            "{" => 1i64,
+            "}" => -1,
+            _ => 0,
+        })
+        .sum::<i64>()
+        != 0
+}
+
+#[aristo::intent(
+    "A recovered C++ declaration cannot establish a method's owner when \
+     earlier malformed siblings leave unmatched braces. Braces in comments \
+     and strings do not affect ownership.",
+    verify = "test",
+    id = "cpp_recovery_preserves_method_ownership"
+)]
+fn scope<'s>(owner: Node, source: &'s str) -> Option<Vec<&'s str>> {
+    let mut friend = false;
+    let mut names = Vec::new();
+    let mut child = owner;
+    for item in std::iter::successors(owner.parent(), Node::parent) {
+        if item.has_error() && unmatched_scope_before(item, child) {
+            return None;
+        }
+        child = item;
+        match item.kind() {
+            // A friend is a namespace function, not a method of any enclosing class.
+            "friend_declaration" => friend = true,
+            "namespace_definition" => {
+                if let Some(name) = item.child_by_field_name("name") {
+                    names.push(source.get(name.byte_range())?);
+                }
+            }
+            "class_specifier" | "struct_specifier" | "union_specifier" if !friend => {
+                let name = item.child_by_field_name("name").or_else(|| {
+                    let alias = item.parent().filter(|n| n.kind() == "type_definition")?;
+                    alias
+                        .child_by_field_name("declarator")
+                        .filter(|n| n.kind() == "type_identifier")
+                })?;
+                names.push(identifier(name, source)?);
+            }
+            "function_definition" | "lambda_expression" => return None,
+            _ => {}
+        }
+    }
+    names.reverse();
+    Some(names)
 }
 
 fn identifier<'s>(n: Node, source: &'s str) -> Option<&'s str> {
