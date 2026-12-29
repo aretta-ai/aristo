@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: bare selectors reject overloaded methods even when only one overload has a body. A matching definition still takes priority over its declaration.
+
 - C++: cover signature-only declarations, including pure virtual methods and templates, without mistaking friends or anonymous members for another function.
 
 - C++: report claims in continued macros, macro-generated names and detached templates on the directive line without treating raw strings as code.

@@ -126,7 +126,9 @@ fn selectors<'t>(
             continue;
         }
         if let Some((_, name)) = site.split_once(' ') {
-            let declaration = region == CoveredRegion::Function && node == body;
+            let declaration = region == CoveredRegion::Function
+                && body.start_byte() <= node.start_byte()
+                && body.end_byte() >= node.end_byte();
             let (key, spellings) = (selector.identify)(node, name, source);
             for spelling in spellings {
                 names::record(

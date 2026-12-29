@@ -40,7 +40,10 @@ Use adjacency for overloads. Macros and build flags are not evaluated.
             Style::C,
             adjacent,
             &region,
-            &comments::EXACT,
+            &comments::Selector {
+                normalize: str::to_owned,
+                identify: selector,
+            },
         )
     },
     counter: Counter::Tree {
@@ -97,6 +100,25 @@ fn prototype(node: Node) -> Option<Node> {
         return None;
     }
     Some(outer)
+}
+
+/// Prefer a definition only over a prototype of that very overload.
+/// Keep parameter types, qualifiers and constraints; the spelling of a
+/// parameter name (or its absence) does not affect the overload.
+fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
+    let Some(decl) = crate::walk::extract_c::function_declarator(node) else {
+        return comments::exact(node, name, source);
+    };
+    let Some(parameters) = decl.child_by_field_name("parameters") else {
+        return comments::exact(node, name, source);
+    };
+    let mut key = name.to_string();
+    key.push_str(&crate::walk::extract_c::declarator_key(
+        decl,
+        source,
+        parameters.start_byte(),
+    ));
+    (key, vec![name.to_owned()])
 }
 
 fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
@@ -243,5 +265,22 @@ int ready() { return 2; }"#;
             assert_eq!(rows[0].site, format!("fn {select}"));
             assert_eq!(rows[0].body_hash, body_hash(expected));
         }
+    }
+
+    #[test]
+    fn a_prototype_only_yields_to_its_own_overload() {
+        for decls in [
+            "struct C { int read(int); int read(double) { return 7; } };",
+            "struct C { int read(int) const; int read(int) { return 7; } };",
+            "struct C { int read(int) &; int read(int) && { return 7; } };",
+            "struct C { int read(int); int read(double); };",
+        ] {
+            let src = format!("{decls}\n// @aristo intent(site=\"C::read\", \"overload\")");
+            let err = (LANGUAGE.extract)(&src).unwrap_err().to_string();
+            assert!(err.contains("line 2: ambiguous"), "{err}");
+        }
+        let src = "struct C { int read(int) const; }; int C::read(int x) const { return x; }\n// @aristo intent(site=\"C::read\", \"reader\")";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("{ return x; }"));
     }
 }
