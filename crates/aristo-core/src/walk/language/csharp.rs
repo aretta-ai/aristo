@@ -51,24 +51,145 @@ fn body(n: Node) -> Option<Node> {
     Some(body)
 }
 
+#[aristo::intent(
+    "A C# expression body excludes the arrow and terminating semicolon. A statement claim covers only that statement, not its enclosing method.",
+    verify = "test",
+    id = "csharp_expression_and_statement_boundaries"
+)]
 fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
-    if !callable(n) {
-        return None;
+    use CoveredRegion::*;
+    if callable(n) {
+        return Some((
+            format!("fn {}", qualified(n, source)),
+            Function,
+            body(n).unwrap_or(n),
+        ));
     }
-    let mut path = Vec::new();
-    for item in std::iter::successors(Some(n), Node::parent) {
-        if let Some(name) = item.child_by_field_name("name") {
-            let mut name = source.get(name.byte_range())?.to_owned();
-            if callable(item) {
-                name.push_str(source.get(item.child_by_field_name("parameters")?.byte_range())?);
+    match n.kind() {
+        "property_declaration" => Some((format!("field {}", qualified(n, source)), Field, n)),
+        "class_declaration"
+        | "struct_declaration"
+        | "enum_declaration"
+        | "interface_declaration"
+        | "record_declaration" => {
+            let kind = n.kind().strip_suffix("_declaration")?;
+            Some((format!("{kind} {}", qualified(n, source)), Type, n))
+        }
+        "block" => statement(n, source),
+        kind if kind.ends_with("_statement") => statement(n, source),
+        _ => None,
+    }
+}
+
+fn statement<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
+    let owner = std::iter::successors(n.parent(), Node::parent).find(|&item| callable(item))?;
+    Some((
+        format!("fn {}", qualified(owner, source)),
+        CoveredRegion::Statement,
+        n,
+    ))
+}
+
+fn qualified(node: Node, source: &str) -> String {
+    let mut names = Vec::new();
+    for n in std::iter::successors(Some(node), Node::parent) {
+        if n.kind() == "compilation_unit" {
+            // In grammar ABI 14 a file-scoped namespace is a sibling, not a parent.
+            let mut c = n.walk();
+            if let Some(ns) = n
+                .named_children(&mut c)
+                .find(|x| x.kind() == "file_scoped_namespace_declaration")
+                .and_then(|x| x.child_by_field_name("name"))
+            {
+                names.push(source[ns.byte_range()].to_owned());
+            };
+        }
+        let Some(name) = n.child_by_field_name("name") else {
+            continue;
+        };
+        let mut part = if n.kind() == "constructor_declaration" {
+            "<init>".to_owned()
+        } else {
+            source[name.byte_range()].to_owned()
+        };
+        if let Some(params) = n.child_by_field_name("parameters").filter(|_| callable(n)) {
+            let mut cursor = params.walk();
+            let mut types: Vec<_> = params
+                .named_children(&mut cursor)
+                .filter_map(|p| p.child_by_field_name("type"))
+                .map(|ty| &source[ty.byte_range()])
+                .collect();
+            // A trailing params array's fields live on the parameter list itself.
+            if let Some(ty) = params.child_by_field_name("type") {
+                types.push(&source[ty.byte_range()]);
             }
-            path.push(name);
+            part.push_str(&format!("({})", types.join(",")));
+        }
+        names.push(part);
+    }
+    names.reverse();
+    names.join(".")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn extract(
+        source: &str,
+    ) -> Result<Vec<crate::walk::ExtractedAnnotation>, crate::walk::fs::SourceError> {
+        (LANGUAGE.extract)(source)
+    }
+    use crate::hash::body_hash;
+    use crate::index::CoveredRegion::*;
+
+    #[test]
+    fn syntax_boundaries() {
+        let src = include_str!("../../../tests/fixtures/csharp/targets.cs");
+        for source in [src.to_owned(), src.replace('\n', "\r\n")] {
+            let rows = extract(&source).unwrap();
+            let expected = [
+                ("record Shop.Point", Type, "public record Point(int X);"),
+                ("fn Shop.Cart.<init>(int)", Function, "{ N = n; }"),
+                ("field Shop.Cart.N", Field, "public int N { get; init; }"),
+                ("fn Shop.Cart.Read(int)", Function, "n + 1"),
+                (
+                    "fn Shop.Cart.Read(string).Len(string)",
+                    Function,
+                    "s.Length",
+                ),
+                ("fn Shop.Cart.Read(string)", Statement, "return Len(text);"),
+                (
+                    "fn Shop.Cart.Filter(int[])",
+                    Function,
+                    "from n in ns where n > 0 select n",
+                ),
+            ];
+            assert_eq!(rows.len(), expected.len());
+            for (row, (site, region, body)) in rows.iter().zip(expected) {
+                assert_eq!(row.site, site);
+                assert_eq!(row.covered_region, region);
+                assert_eq!(row.body_hash, body_hash(body), "{site}");
+            }
         }
     }
-    path.reverse();
-    Some((
-        format!("fn {}", path.join(".")),
-        CoveredRegion::Function,
-        body(n).unwrap_or(n),
-    ))
+
+    #[test]
+    fn reject_detached_ambiguous_and_broken_targets() {
+        for rest in [
+            "intent(\"x\")\n\nvoid F(){}",
+            "intent(\"x\"\nvoid F(){}",
+            "intent(\"x\")\nvoid F() { int y = ; }",
+            "intent(site = \"C.F\", \"x\")\nvoid F(){} void F(int i){}",
+            "intent(site = \"Missing\", \"x\")\nvoid F(){}",
+        ] {
+            let err = extract(&format!("class C {{\n// @aristo {rest}\n}}")).unwrap_err();
+            assert!(err.to_string().contains("C#: line 2"), "{err}");
+        }
+    }
+
+    #[test]
+    fn select_a_specific_overload_across_the_file() {
+        let rows = extract("class C { void F(){} int F(int i) => i; }\n// @aristo assume(site = \"C.F(int)\", \"x\")").unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("i"));
+    }
 }

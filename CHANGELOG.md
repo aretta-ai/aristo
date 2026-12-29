@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: select overloaded methods by parameter types and distinguish statement, property, type and local-function regions.
+
 - C#: the source walk now reads line-comment claims on methods and expression bodies without building the project.
 
 - C#: the parser now ships with Aristo, without a local .NET installation.
