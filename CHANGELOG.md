@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: the file-extension list and default build exclusions for new projects come from the registered parsers.
+
 - lang: use the registry for directory and per-file detection while retaining the existing CLI syntax sheets.
 
 - core: project discovery and syntax selection share the language registry, with manifests taking precedence over loose source files.

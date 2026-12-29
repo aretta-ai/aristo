@@ -172,10 +172,6 @@ fn detect_for_dir(cwd: &Path) -> CliResult<(&'static SourceLanguage, String)> {
     detect_project(cwd).ok_or_else(|| unsupported_error(None))
 }
 
-pub(super) fn is_typescript_project(cwd: &Path) -> bool {
-    detect_project(cwd).is_some_and(|(language, _)| language.name == "TypeScript")
-}
-
 fn detect_for_file(path: &Path) -> CliResult<(&'static SourceLanguage, String)> {
     let language = language_for_extension(path.extension().and_then(|s| s.to_str()))
         .ok_or_else(|| unsupported_error(Some(path)))?;
@@ -185,6 +181,30 @@ fn detect_for_file(path: &Path) -> CliResult<(&'static SourceLanguage, String)> 
         path.display().to_string()
     };
     Ok((language, via))
+}
+
+pub(crate) fn extension_help() -> String {
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for language in aristo_core::walk::language::LANGUAGES {
+        let extensions = language.extensions.iter().map(|ext| format!(".{ext}"));
+        if let Some((_, exts)) = groups.iter_mut().find(|(name, _)| *name == language.name) {
+            exts.extend(extensions);
+        } else {
+            groups.push((language.name, extensions.collect()));
+        }
+    }
+    let labels = groups
+        .into_iter()
+        .map(|(name, extensions)| {
+            let label = if name == "TypeScript" {
+                "TypeScript/JavaScript"
+            } else {
+                name
+            };
+            format!("{label} ({})", extensions.join(", "))
+        })
+        .collect::<Vec<_>>();
+    format!("Detect by file extension: {}.", labels.join(", "))
 }
 
 fn unsupported_error(file: Option<&Path>) -> CliError {

@@ -20,6 +20,7 @@ pub enum Syntax {
 pub struct SourceLanguage {
     pub name: &'static str,
     pub syntax: Syntax,
+    pub build_output: &'static [&'static str],
     manifest: fn(&Path) -> Option<String>,
     infer_from_source: bool,
     pub extensions: &'static [&'static str],
@@ -42,6 +43,13 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
     SourceLanguage {
         name: "TypeScript",
         syntax: Syntax::TypeScript,
+        build_output: &[
+            "**/dist/**",
+            "**/build/**",
+            "**/out/**",
+            "**/.next/**",
+            "**/coverage/**",
+        ],
         infer_from_source: false,
         manifest: match dialect {
             TsDialect::TypeScript => typescript_signal,
@@ -132,6 +140,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     SourceLanguage {
         name: "Rust",
         syntax: Syntax::Rust,
+        build_output: &[],
         infer_from_source: false,
         manifest: |root| {
             let manifest = root.join("Cargo.toml");
@@ -149,6 +158,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,
+        build_output: &[],
         extensions: C_EXTENSIONS,
         infer_from_source: true,
         manifest: c_signal,

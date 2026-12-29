@@ -42,3 +42,16 @@ fn language_choice_prefers_manifests_to_loose_source_files() {
         assert!(signal.ends_with(file), "{signal}");
     }
 }
+
+#[test]
+fn only_build_products_are_excluded_in_a_new_config() {
+    use aristo_core::walk::language::language_for_extension;
+    let rust = language_for_extension(Some("rs")).unwrap();
+    let js = language_for_extension(Some("js")).unwrap();
+    assert!(rust.build_output.is_empty());
+    assert_eq!(
+        js.build_output,
+        language_for_extension(Some("ts")).unwrap().build_output
+    );
+    assert!(js.build_output.contains(&"**/dist/**"));
+}

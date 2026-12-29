@@ -192,3 +192,26 @@ fn cargo_toml_wins_over_c_files_in_a_mixed_dir() {
         .success()
         .stdout(contains("Detected language: Rust"));
 }
+
+#[test]
+fn all_registered_extensions_have_syntax_help() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = aristo_in(tmp.path())
+        .args(["lang", "--help"])
+        .assert()
+        .success();
+    let help = String::from_utf8_lossy(&help.get_output().stdout);
+    for language in aristo_core::walk::language::LANGUAGES {
+        for extension in language.extensions {
+            assert!(help.contains(&format!(".{extension}")), "{help}");
+            aristo_in(tmp.path())
+                .args(["lang", "--file", &format!("example.{extension}")])
+                .assert()
+                .success()
+                .stdout(contains(format!(
+                    "# Aristo annotation syntax — {}",
+                    language.name
+                )));
+        }
+    }
+}
