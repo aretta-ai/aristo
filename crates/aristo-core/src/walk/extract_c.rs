@@ -94,7 +94,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         }
     }
 
-    unique_sites(&items, &mut by_name);
+    unique_sites(&items, &mut by_name, source);
     if let Some(line) = macro_directive(root, source, &mut parser) {
         return Err(ExtractError::CParse(format!(
             "line {line}: @aristo directive inside a macro definition"
@@ -207,29 +207,97 @@ fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim
 
 /// A bare selector cannot distinguish a type tag from a function of
 /// the same name. Only a single implementation can displace a prototype.
-fn unique_sites(items: &[CItem], by_name: &mut HashMap<String, usize>) {
+fn unique_sites(items: &[CItem], by_name: &mut HashMap<String, usize>, source: &str) {
     if by_name.len() == items.len() {
         return;
     }
+    let mut repeated = std::collections::HashSet::new();
     for (idx, item) in items.iter().enumerate() {
         let Some(first) = by_name.get_mut(&item.name) else {
             continue;
         };
-        if *first == idx {
+        let previous = &items[*first];
+        if previous.body == item.body {
             continue;
         }
-        let previous = &items[*first];
-        if item.region == previous.region {
-            let declared = |item: &CItem| item.body.kind() == "declaration";
-            if declared(item) != declared(previous) {
-                if declared(previous) {
-                    *first = idx;
+        let declared = |item: &CItem| item.body.kind() == "declaration";
+        if item.region == CoveredRegion::Function && previous.region == item.region {
+            let signature = |entry: &CItem| {
+                let owner = if declared(entry) {
+                    entry.body
+                } else {
+                    entry.body.parent()?
+                };
+                let ty = owner.child_by_field_name("type")?;
+                let mut key = String::new();
+                let declarator = owner.child_by_field_name("declarator")?;
+                for part in owner.named_children(&mut owner.walk()) {
+                    if part == ty || part.kind() == "type_qualifier" || part == declarator {
+                        key.push_str(&declarator_key(part, source, part.start_byte()));
+                    }
                 }
-                continue;
+                Some(key)
+            };
+            if matches!((signature(previous), signature(item)), (Some(a), Some(b)) if a == b) {
+                match (declared(previous), declared(item)) {
+                    (true, true) => {
+                        repeated.insert(&item.name);
+                        continue;
+                    }
+                    (true, false) => {
+                        *first = idx;
+                        continue;
+                    }
+                    (false, true) => continue,
+                    (false, false) => {}
+                }
             }
         }
         by_name.remove(&item.name);
     }
+    for name in repeated {
+        if by_name
+            .get(name)
+            .is_some_and(|&idx| items[idx].body.kind() == "declaration")
+        {
+            by_name.remove(name);
+        }
+    }
+}
+
+/// Match the type tokens, ignoring comments and parameter names. C
+/// includes return declarators; C++ overloads start at the parameter list.
+pub(super) fn declarator_key(decl: Node, source: &str, start: usize) -> String {
+    let mut key = String::new();
+    for token in crate::walk::directive::nodes(decl) {
+        if token.start_byte() < start || token.child_count() != 0 || token.kind() == "comment" {
+            continue;
+        }
+        if token.kind() == "identifier" && is_parameter_name(token) {
+            continue;
+        }
+        key.push(' ');
+        key.push_str(&source[token.byte_range()]);
+    }
+    key
+}
+
+fn is_parameter_name(mut n: Node) -> bool {
+    while let Some(parent) = n.parent() {
+        match parent.kind() {
+            "parameter_declaration" | "optional_parameter_declaration" => {
+                return parent.child_by_field_name("declarator") == Some(n);
+            }
+            "reference_declarator" => n = parent,
+            "pointer_declarator" | "array_declarator"
+                if parent.child_by_field_name("declarator") == Some(n) =>
+            {
+                n = parent
+            }
+            _ => break,
+        }
+    }
+    false
 }
 
 /// Resolve one contiguous run of directives to their target items and push the
@@ -1028,6 +1096,50 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn repeated_declarations_need_a_single_compatible_implementation() {
+        for source in [
+            "int read(int);\nint read(float n) { return 1; }",
+            "int read(int *);\nint read(int n) { return 1; }",
+            "int *read(int);\nint read(int n) { return 1; }",
+            "const int *read(int);\nint *read(int n) { return 0; }",
+            "int (*read(int))(float);\nint (*read(int n))(double) { return 0; }",
+            "int read(int);\nint read(int n);",
+        ] {
+            let src = format!("{source}\n// @aristo intent(site=\"read\", \"type\")");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 3:"));
+        }
+        for source in [
+            "int *read(int);\nint *read(int n) { return 0; }",
+            "extern int read(int);\nint read(int n) { return 0; }",
+            "int (*read(int))(float);\nint (*read(int n))(float) { return 0; }",
+        ] {
+            let src = format!("{source}\n// @aristo intent(site=\"read\", \"type\")");
+            assert_eq!(
+                extract(&src)[0].body_hash,
+                crate::hash::body_hash("{ return 0; }")
+            );
+        }
+
+        let src = "int read(int);\nint read(int n);\nint read(int x) { return 2; }\n// @aristo intent(site=\"read\", \"type\")";
+        assert_eq!(
+            extract(src)[0].body_hash,
+            crate::hash::body_hash("{ return 2; }")
+        );
+    }
+
+    #[test]
+    fn a_tag_and_a_typedef_for_the_same_body_are_one_target() {
+        let src = "typedef struct Node {int n;} Node;\n// @aristo intent(site=\"Node\", \"type\")";
+        assert_eq!(
+            extract(src)[0].body_hash,
+            crate::hash::body_hash("{int n;}")
+        );
     }
 
     #[test]

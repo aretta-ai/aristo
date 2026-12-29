@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: repeated prototypes now select only a compatible implementation, and a tag with an identical typedef stays one target.
+
 - C: a macro in a different conditional branch no longer hides a literal function declaration.
 
 - C: claims now account for tags declared alongside objects or aliases and report a second unresolved block on the same line.
