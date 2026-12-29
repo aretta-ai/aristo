@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: distinguish a claim about a class or namespaced type from a claim about a method inside it.
+
 - C++: reject recovered methods whose enclosing type is lost rather than silently calling them free functions.
 
 - C++: bare selectors reject overloaded methods even when only one overload has a body. A matching definition still takes priority over its declaration.

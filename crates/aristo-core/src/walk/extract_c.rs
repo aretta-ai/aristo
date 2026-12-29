@@ -891,7 +891,7 @@ fn c_item<'t>(node: &Node<'t>, source: &str) -> Option<CItem<'t>> {
         }
         // `struct Name { ... };` / `union` / `enum` — a bare tagged definition
         // is a top-level specifier (not wrapped in a `declaration`).
-        "struct_specifier" | "union_specifier" | "enum_specifier" => {
+        "class_specifier" | "struct_specifier" | "union_specifier" | "enum_specifier" => {
             c_tagged_type_item(node, source)
         }
         // `typedef struct { ... } Name;` — the site name is the new typedef
@@ -899,6 +899,16 @@ fn c_item<'t>(node: &Node<'t>, source: &str) -> Option<CItem<'t>> {
         "type_definition" => c_typedef_type_item(node, source),
         _ => None,
     }
+}
+
+/// The enclosing typedef is the declared name, not a second selector
+/// for the same byte range.
+pub(super) fn type_region<'t>(node: Node<'t>, source: &str) -> Option<(String, Node<'t>)> {
+    if node.parent().is_some_and(|n| n.kind() == "type_definition") {
+        return None;
+    }
+    let item = c_item(&node, source)?;
+    (item.region == CoveredRegion::Type).then_some((item.site, item.body))
 }
 
 /// A bare top-level `struct Name { ... };` (also union / enum): name and body
@@ -942,6 +952,7 @@ fn c_typedef_type_item<'t>(td: &Node<'t>, source: &str) -> Option<CItem<'t>> {
 
 fn type_keyword(spec: &Node) -> Option<&'static str> {
     match spec.kind() {
+        "class_specifier" => Some("class"),
         "struct_specifier" => Some("struct"),
         "union_specifier" => Some("union"),
         "enum_specifier" => Some("enum"),

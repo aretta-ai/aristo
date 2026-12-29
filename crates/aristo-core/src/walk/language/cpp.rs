@@ -131,6 +131,23 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
             .take_while(|p| p.kind() != "lambda_expression")
             .find(|p| p.kind() == "function_definition")?;
         (owner, CoveredRegion::Statement, node)
+    } else if matches!(
+        node.kind(),
+        "struct_specifier"
+            | "class_specifier"
+            | "union_specifier"
+            | "enum_specifier"
+            | "type_definition"
+    ) {
+        let (site, body) = crate::walk::extract_c::type_region(node, source)?;
+        let (keyword, name) = site.split_once(' ')?;
+        let mut parts = scope(node, source)?;
+        parts.push(name);
+        return Some((
+            format!("{keyword} {}", parts.join("::")),
+            CoveredRegion::Type,
+            body,
+        ));
     } else {
         return None;
     };
@@ -318,5 +335,26 @@ int ready() { return 2; }"#;
         let src = "struct C { int read(int) const; }; int C::read(int x) const { return x; }\n// @aristo intent(site=\"C::read\", \"reader\")";
         let rows = (LANGUAGE.extract)(src).unwrap();
         assert_eq!(rows[0].body_hash, body_hash("{ return x; }"));
+    }
+
+    #[test]
+    fn types_and_methods_have_separate_qualified_sites() {
+        let src = r#"namespace data {
+// @aristo intent("box")
+struct Box { int value() const { return 3; } };
+// @aristo intent("reader")
+class Reader { public: int get() const { return 1; } };
+// @aristo intent(site="data::Box::value", "read")
+}"#;
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].site, "struct data::Box");
+        assert_eq!(
+            rows[0].body_hash,
+            body_hash("{ int value() const { return 3; } }")
+        );
+        assert_eq!(rows[1].site, "class data::Reader");
+        assert_eq!(rows[2].site, "fn data::Box::value");
+        assert_eq!(rows[2].body_hash, body_hash("{ return 3; }"));
     }
 }
