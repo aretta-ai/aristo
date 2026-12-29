@@ -57,7 +57,7 @@ fn grammar() -> tree_sitter::Language {
 fn adjacent<'t>(_: Node<'t>, mut node: Node<'t>, _: &str) -> Option<Node<'t>> {
     while matches!(
         node.kind(),
-        "template_declaration" | "linkage_specification"
+        "template_declaration" | "linkage_specification" | "friend_declaration"
     ) {
         if node.has_error() {
             return None;
@@ -72,24 +72,38 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
         (node, CoveredRegion::Function, body)
     } else if node.kind().ends_with("_statement") || node.kind() == "declaration" {
         let owner = std::iter::successors(node.parent(), Node::parent)
+            .take_while(|p| p.kind() != "lambda_expression")
             .find(|p| p.kind() == "function_definition")?;
         (owner, CoveredRegion::Statement, node)
     } else {
         return None;
     };
+    let mut friend = false;
     let mut names = Vec::new();
     for item in std::iter::successors(owner.parent(), Node::parent) {
         match item.kind() {
-            "namespace_definition" | "class_specifier" | "struct_specifier" | "union_specifier" => {
+            // A friend is a namespace function, not a method of any enclosing class.
+            "friend_declaration" => friend = true,
+            "namespace_definition" => {
                 if let Some(name) = item.child_by_field_name("name") {
-                    names.push(identifier(name, source)?);
+                    names.push(source.get(name.byte_range())?);
                 }
             }
-            "function_definition" => return None,
+            "class_specifier" | "struct_specifier" | "union_specifier" if !friend => {
+                let name = item.child_by_field_name("name").or_else(|| {
+                    let alias = item.parent().filter(|n| n.kind() == "type_definition")?;
+                    alias
+                        .child_by_field_name("declarator")
+                        .filter(|n| n.kind() == "type_identifier")
+                })?;
+                names.push(identifier(name, source)?);
+            }
+            "function_definition" | "lambda_expression" => return None,
             _ => {}
         }
     }
     names.reverse();
+
     let mut n = owner.child_by_field_name("declarator")?;
     loop {
         n = match n.kind() {
@@ -115,4 +129,47 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
 fn identifier<'s>(n: Node, source: &'s str) -> Option<&'s str> {
     let name = n.child_by_field_name("name").unwrap_or(n);
     source.get(name.byte_range())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hash::body_hash;
+
+    #[test]
+    fn the_named_owner_is_not_the_lexical_parent() {
+        for (prefix, suffix, expected) in [
+            (
+                "namespace api { struct C { ",
+                "friend int read(C) { return 5; } }; }",
+                "fn api::read",
+            ),
+            (
+                "namespace api { typedef struct { ",
+                "int read() { return 5; } } Reader; }",
+                "fn api::Reader::read",
+            ),
+            (
+                "namespace api::detail::v2 { ",
+                "int read() { return 5; } }",
+                "fn api::detail::v2::read",
+            ),
+        ] {
+            let src = format!("{prefix}\n// @aristo intent(\"method\")\n{suffix}");
+            let rows = (LANGUAGE.extract)(&src).unwrap();
+            assert_eq!(rows[0].site, expected);
+            assert_eq!(rows[0].body_hash, body_hash("{ return 5; }"));
+        }
+        for target in ["int f() { auto inc = [] {", "struct {"] {
+            let src = if target.starts_with("int") {
+                format!("{target}\n// @aristo intent(\"inner\")\nreturn 5; }}; return inc(); }}")
+            } else {
+                format!(
+                    "{target}\n// @aristo intent(\"inner\")\nint read() {{ return 5; }} }} item;"
+                )
+            };
+            let err = (LANGUAGE.extract)(&src).unwrap_err();
+            assert!(err.to_string().contains("line 2:"), "{err}");
+        }
+    }
 }

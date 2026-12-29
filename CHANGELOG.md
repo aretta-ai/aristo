@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: distinguish friends from methods, qualify members of anonymous typedefs and keep lambda statements out of the enclosing function.
+
 - C++: use comment claims on qualified functions, methods and statements in source files, headers and templates.
 
 - C: line splices in a name or macro definition no longer let a claim select a different function. Lines and body hashes still follow the original file.
