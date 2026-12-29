@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: a named claim reports an overload even when a shared declaration uses parentheses, pointer returns or member declarators.
+
 - C++: named claims now distinguish anonymous namespaces, specializations, constraints and overloads sharing one declaration.
 
 - C++: qualified nested types, namespace aliases, inline namespaces and global friends keep their original owners, and macro-generated functions cannot steal a claim.

@@ -1105,10 +1105,19 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
 pub(super) fn function_declarator(node: Node) -> Option<Node> {
     let mut cursor = node.walk();
     let mut declarations = node.children_by_field_name("declarator", &mut cursor);
-    let mut current = declarations.next()?;
+    let current = declarations.next()?;
     if declarations.next().is_some() {
         return None;
     }
+    declared_function(current)
+}
+
+pub(super) fn inner_declarator(node: Node) -> Option<Node> {
+    node.named_children(&mut node.walk())
+        .find(|n| !n.is_extra())
+}
+
+pub(super) fn declared_function(mut current: Node) -> Option<Node> {
     let mut function = None;
     loop {
         current = match current.kind() {
@@ -1118,9 +1127,9 @@ pub(super) fn function_declarator(node: Node) -> Option<Node> {
             }
             "reference_declarator" => {
                 function = None;
-                current.named_child(0)?
+                inner_declarator(current)?
             }
-            "parenthesized_declarator" => current.named_child(0)?,
+            "parenthesized_declarator" => inner_declarator(current)?,
             "function_declarator" => {
                 let name = current.child_by_field_name("declarator")?;
                 if name.kind() == "function_declarator" {
@@ -1137,7 +1146,7 @@ pub(super) fn function_declarator(node: Node) -> Option<Node> {
 fn c_function_name(func: &Node, source: &str) -> Option<String> {
     let mut name = function_declarator(*func)?.child_by_field_name("declarator")?;
     while name.kind() == "parenthesized_declarator" {
-        name = name.named_child(0)?;
+        name = inner_declarator(name)?;
     }
     // C recovery can turn `Cache::get` into an error followed by an
     // ordinary-looking `get` declarator. A dropped owner changes the site,
@@ -1162,6 +1171,16 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn comments_are_not_a_parenthesized_declarator_name() {
+        let body = "{ return 3; }";
+        let src =
+            format!("// @aristo intent(\"load\")\nint (/* api */ (/* id */ load))(void) {body}");
+        let row = &extract(&src)[0];
+        assert_eq!(row.site, "fn load");
+        assert_eq!(row.body_hash, crate::hash::body_hash(body));
     }
 
     #[test]

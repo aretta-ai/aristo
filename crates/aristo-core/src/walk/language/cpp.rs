@@ -292,29 +292,23 @@ fn template_key(node: Node, decl: Node, source: &str) -> String {
 /// target: a declaration shared by overloads cannot silently
 /// disappear when a sibling supplies a body.
 fn unavailable(node: Node, source: &str) -> Option<String> {
-    let name = match node.kind() {
-        "function_declarator" => {
-            let declaration = std::iter::successors(node.parent(), Node::parent).find(|n| {
-                !matches!(
-                    n.kind(),
-                    "pointer_declarator" | "parenthesized_declarator" | "reference_declarator"
-                )
-            })?;
-            if !matches!(declaration.kind(), "declaration" | "field_declaration")
-                || declaration
-                    .children_by_field_name("declarator", &mut declaration.walk())
-                    .nth(1)
-                    .is_none()
-            {
-                return None;
-            }
-            node.child_by_field_name("declarator")?
-        }
-        _ => return None,
-    };
-    let mut parts = scope(node, source)?;
-    parts.push(&source[name.byte_range()]);
-    Some(parts.join("::"))
+    let declaration = node.parent()?;
+    if !matches!(declaration.kind(), "declaration" | "field_declaration")
+        || declaration
+            .children_by_field_name("declarator", &mut declaration.walk())
+            .nth(1)
+            .is_none()
+    {
+        return None;
+    }
+    // Visit the root of each declarator exactly once. The innermost
+    // parameter list can sit beneath a pointer to a returned function.
+    let function = crate::walk::extract_c::declared_function(node)?;
+    function_name(
+        declaration,
+        function.child_by_field_name("declarator")?,
+        source,
+    )
 }
 
 /// Prefer a definition only over a prototype of that very overload.
@@ -463,13 +457,19 @@ fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<
     if context.uncertain.contains(&owner.id()) {
         return None;
     }
-    let mut names = scope(owner, source)?;
+    let (_, name) = declarator(owner)?;
+    let name = function_name(owner, name, source)?;
+    Some((format!("fn {}", context.canonical(&name)), kind, body))
+}
 
-    let (_, mut n) = declarator(owner)?;
+fn function_name(owner: Node, mut n: Node, source: &str) -> Option<String> {
+    let mut names = scope(owner, source)?;
     loop {
         n = match n.kind() {
             "function_declarator" | "pointer_declarator" => n.child_by_field_name("declarator")?,
-            "reference_declarator" | "parenthesized_declarator" => n.named_child(0)?,
+            "reference_declarator" | "parenthesized_declarator" => {
+                crate::walk::extract_c::inner_declarator(n)?
+            }
             "operator_cast" => {
                 let end = n.child_by_field_name("declarator")?.start_byte();
                 names.push(source.get(n.start_byte()..end)?.trim_end());
@@ -492,11 +492,7 @@ fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<
             _ => return None,
         }
     }
-    Some((
-        format!("fn {}", context.canonical(&names.join("::"))),
-        kind,
-        body,
-    ))
+    Some(names.join("::"))
 }
 
 // Recovery can spend a class's closing brace on a method, leaving later
@@ -594,6 +590,36 @@ mod tests {
             let src = format!("template<class T> struct C; {declaration} {definition}\n// @aristo intent(site=\"C::read\", \"read\")");
             let row = &(LANGUAGE.extract)(&src).unwrap()[0];
             assert_eq!(row.body_hash, body_hash("{return 2;}"));
+        }
+    }
+
+    #[test]
+    fn overloads_in_one_declaration_keep_their_declared_names() {
+        for (items, name) in [
+            (
+                "int (/* identifier */ run)(int), other(); int run(double n){return 3;}",
+                "run",
+            ),
+            (
+                "int (run)(int), (run)(float); int run(double n){return 3;}",
+                "run",
+            ),
+            (
+                "int (*run(int))(long), (*run(char))(long); int run(double n){return 3;}",
+                "run",
+            ),
+            (
+                "struct C { int (run)(int), (run)(float); int run(double n){return 3;} };",
+                "C::run",
+            ),
+            (
+                "namespace N { int (*((run))(int))(int), another(); int run(double n){return 3;} }",
+                "N::run",
+            ),
+        ] {
+            let src = format!("{items}\n// @aristo intent(site=\"{name}\", \"overload\")");
+            let err = (LANGUAGE.extract)(&src).expect_err(&src).to_string();
+            assert!(err.contains("line 2: ambiguous"), "{err}");
         }
     }
 
