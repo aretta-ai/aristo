@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: project discovery and syntax selection share the language registry, with manifests taking precedence over loose source files.
+
 - coverage: scoring and source reads use the same opt-in rule across all dialects of a language.
 
 - core: the source walk, freshness checks and function counting now select a parser from one extension table.

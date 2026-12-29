@@ -7,8 +7,21 @@ use super::{ExtractError, ExtractedAnnotation, TsDialect};
 use std::path::Path;
 use tree_sitter::Node;
 
+/// The established CLI sheets stay at their original location; new
+/// comment grammars carry their examples with the parser.
+#[derive(Clone, Copy)]
+pub enum Syntax {
+    Rust,
+    C,
+    TypeScript,
+    Inline(&'static str),
+}
+
 pub struct SourceLanguage {
     pub name: &'static str,
+    pub syntax: Syntax,
+    manifest: fn(&Path) -> Option<String>,
+    infer_from_source: bool,
     pub extensions: &'static [&'static str],
     pub(super) extract: fn(&str) -> Result<Vec<ExtractedAnnotation>, ExtractError>,
     pub(super) strict_utf8: bool,
@@ -28,6 +41,12 @@ pub(super) enum Counter {
 const fn typescript(dialect: TsDialect) -> SourceLanguage {
     SourceLanguage {
         name: "TypeScript",
+        syntax: Syntax::TypeScript,
+        infer_from_source: false,
+        manifest: match dialect {
+            TsDialect::TypeScript => typescript_signal,
+            TsDialect::Tsx => |_| None,
+        },
         extensions: dialect.extensions(),
         extract: match dialect {
             TsDialect::TypeScript => |s| extract_from_ts_source(s, TsDialect::TypeScript),
@@ -45,9 +64,81 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
     }
 }
 
+/// A project manifest outranks any loose helper file; registry order breaks ties.
+pub fn detect_project(root: &Path) -> Option<(&'static SourceLanguage, String)> {
+    LANGUAGES
+        .iter()
+        .find_map(|language| (language.manifest)(root).map(|signal| (language, signal)))
+        .or_else(|| {
+            LANGUAGES
+                .iter()
+                .filter(|l| l.infer_from_source)
+                .find_map(|language| {
+                    root_file(root, language.extensions).map(|file| (language, file))
+                })
+        })
+}
+
+/// The first root file in lexical order, independently of read_dir order.
+fn root_file(root: &Path, extensions: &[&str]) -> Option<String> {
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            e.path()
+                .extension()
+                .and_then(|v| v.to_str())
+                .is_some_and(|ext| extensions.contains(&ext))
+        })
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .min()
+}
+
+fn typescript_signal(cwd: &Path) -> Option<String> {
+    if cwd.join("tsconfig.json").is_file() {
+        return Some("tsconfig.json".into());
+    }
+    // A package manifest alone might just configure tooling.
+    if cwd.join("package.json").is_file()
+        && super::walk_for_freshness(cwd).ok()?.iter().any(|path| {
+            path.extension()
+                .and_then(|s| s.to_str())
+                .and_then(TsDialect::for_extension)
+                .is_some()
+        })
+    {
+        return Some("package.json".into());
+    }
+    None
+}
+
+fn c_signal(root: &Path) -> Option<String> {
+    [
+        "CMakeLists.txt",
+        "Makefile",
+        "GNUmakefile",
+        "meson.build",
+        "configure.ac",
+        "compile_commands.json",
+    ]
+    .into_iter()
+    .find(|name| root.join(name).is_file())
+    .map(String::from)
+}
+
+const C_EXTENSIONS: &[&str] = &["c", "h"];
+
 pub static LANGUAGES: &[SourceLanguage] = &[
     SourceLanguage {
         name: "Rust",
+        syntax: Syntax::Rust,
+        infer_from_source: false,
+        manifest: |root| {
+            let manifest = root.join("Cargo.toml");
+            manifest
+                .is_file()
+                .then(|| format!("Cargo.toml at {}", manifest.display()))
+        },
         extensions: &["rs"],
         extract: extract_from_source,
         strict_utf8: true,
@@ -57,7 +148,10 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     typescript(TsDialect::Tsx),
     SourceLanguage {
         name: "C",
-        extensions: &["c", "h"],
+        syntax: Syntax::C,
+        extensions: C_EXTENSIONS,
+        infer_from_source: true,
+        manifest: c_signal,
         extract: extract_from_c_source,
         strict_utf8: true,
         counter: Counter::None,
