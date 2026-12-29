@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: params arrays count once in constructor, method and local-function selectors, as checked against Roslyn.
+
 - C#: document source syntax and count executable methods, constructors and local functions in coverage.
 
 - tests: a Roslyn comparison checks C# directive placement and exact body hashes on real projects.

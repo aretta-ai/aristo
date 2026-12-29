@@ -74,7 +74,7 @@ and [drift test](../crates/aristo-cli/tests/comment_frontends.rs).
 [Run the Roslyn oracle](../scripts/source-oracle/README.md) without building
 the target project. For Newtonsoft.Json 13.0.3, Roslyn's .NET 6 branch
 selection produced 2,378 method, constructor and local-function probes.
-All matched the directive line, region and both hashes; no extra claims.
+All matched the directive line, qualified name, region and both hashes; no extra claims.
 
 This is a configuration-specific result, **not** evidence that the walker
 evaluates conditional compilation. In the unprocessed checkout, with no

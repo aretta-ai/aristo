@@ -128,6 +128,7 @@ fn qualified(node: Node, source: &str, ns: &FileNamespace) -> String {
             let mut cursor = params.walk();
             let mut types: Vec<_> = params
                 .named_children(&mut cursor)
+                .filter(|p| p.kind() == "parameter")
                 .filter_map(|p| p.child_by_field_name("type"))
                 .map(|ty| &source[ty.byte_range()])
                 .collect();
@@ -201,6 +202,26 @@ mod tests {
                 assert_eq!(cache.get().unwrap().as_deref(), expected);
             }
         }
+    }
+
+    #[test]
+    fn params_arrays_contribute_one_parameter_to_each_qualified_site() {
+        let source = r#"class Log {
+            // @aristo intent("ctor")
+            Log(params string[] messages) {}
+            // @aristo intent("method")
+            int Write(int level, params object?[] values) {
+                // @aristo intent("local")
+                int Count(params object?[] xs) => xs.Length;
+                return Count(values);
+            }
+        }
+        // @aristo assume(site="Log.Write(int,object?[])", "selected")"#;
+        let rows = extract(source).unwrap();
+        assert_eq!(rows[0].site, "fn Log.<init>(string[])");
+        assert_eq!(rows[1].site, "fn Log.Write(int,object?[])");
+        assert_eq!(rows[2].site, "fn Log.Write(int,object?[]).Count(object?[])");
+        assert_eq!(rows[1].body_hash, rows[3].body_hash);
     }
 
     #[test]

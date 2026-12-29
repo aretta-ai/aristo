@@ -36,6 +36,21 @@ static SyntaxNode Body(SyntaxNode n) => n switch
     LocalFunctionStatementSyntax f => (SyntaxNode)f.Body ?? f.ExpressionBody?.Expression ?? n,
     _ => n
 };
+static string Site(SyntaxNode node)
+{
+    static string Parameters(ParameterListSyntax list) =>
+        "(" + string.Join(",", list.Parameters.Select(p => p.Type?.ToString())) + ")";
+    static string Part(SyntaxNode n) => n switch
+    {
+        BaseNamespaceDeclarationSyntax ns => ns.Name.ToString(),
+        BaseTypeDeclarationSyntax t => t.Identifier.Text,
+        MethodDeclarationSyntax m => m.Identifier.Text + Parameters(m.ParameterList),
+        ConstructorDeclarationSyntax c => "<init>" + Parameters(c.ParameterList),
+        LocalFunctionStatementSyntax f => f.Identifier.Text + Parameters(f.ParameterList),
+        _ => null
+    };
+    return string.Join(".", node.AncestorsAndSelf().Reverse().Select(Part).OfType<string>());
+}
 static string Hash(string bytes) => "sha256:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(bytes))).ToLowerInvariant();
 if (args.Length is < 2 or > 3) throw new ArgumentException("Expected: <source> <scratch> [symbols]");
 var src = Path.GetFullPath(args[0]);
@@ -78,6 +93,7 @@ foreach (var path in files)
             file,
             line,
             kind = "intent",
+            site = $"fn {Site(node)} (line {line})",
             covered_region = "function",
             text_hash = Hash(id),
             body_hash = Hash(injected.Substring(body.SpanStart, body.Span.Length))
