@@ -32,6 +32,14 @@ const EXAMPLES: &[Example] = &[
         body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
         statement: "return x;",
     },
+    Example {
+        file: "example.py",
+        prefix: "#",
+        source: "FIRST\n@cache\ndef read(x):\n    BLOCK\nLAST",
+        name: "read",
+        body: "if x > 0: # keep\n        INNER\n        return x\n    return 0",
+        statement: "return x",
+    },
 ];
 
 impl Example {

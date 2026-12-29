@@ -125,3 +125,14 @@ fn csharp_examples_round_trip_through_the_walk() {
         .iter()
         .all(|r| r.annotation.site == "fn Cart.Empty(int)"));
 }
+
+#[test]
+fn python() {
+    project("pyproject.toml", "Python", &["build", "dist", ".venv"]);
+    drift(
+        "check.py",
+        "# CLAIM\n@cache\ndef positive(value):\n    return value > 0",
+        "fn positive",
+        "return value > 0",
+    );
+}
