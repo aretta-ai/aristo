@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: claims now account for tags declared alongside objects or aliases and report a second unresolved block on the same line.
+
 - C: diagnose out-of-line methods in headers when C syntax recovery drops their qualified owner.
 
 - C: reopen indexes stamped before block claims were supported, even when the source bytes are unchanged.

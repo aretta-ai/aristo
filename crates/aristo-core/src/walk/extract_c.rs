@@ -59,8 +59,8 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         .parse(source, None)
         .ok_or_else(|| ExtractError::CParse("tree-sitter returned no parse tree".to_string()))?;
     let root = tree.root_node();
-    let src_bytes = source.as_bytes();
     let uncertain = uncertain_functions(root, source);
+    let src_bytes = source.as_bytes();
 
     // Pass 1: index every top-level item — by bare name (for `site = "..."`,
     // which may target an item defined anywhere in the file) and by start row
@@ -70,16 +70,27 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     let mut item_at_row: HashMap<usize, usize> = HashMap::new();
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
-        if uncertain.contains(&child.id()) {
-            continue;
-        }
         if let Some(item) = c_item(&child, source) {
+            if uncertain.contains(&child.id()) {
+                continue;
+            }
             let idx = items.len();
             // First definition wins on a duplicate name (C forbids two anyway;
             // this just keeps `site` resolution deterministic).
             by_name.entry(item.name.clone()).or_insert(idx);
             item_at_row.insert(child.start_position().row, idx);
             items.push(item);
+        }
+        // A tagged definition can be nested in an object declaration
+        // or typedef. It competes by tag, not by the object's spelling.
+        if matches!(child.kind(), "declaration" | "type_definition") {
+            if let Some(tag) = child
+                .child_by_field_name("type")
+                .and_then(|n| c_tagged_type_item(&n, source))
+            {
+                by_name.entry(tag.name.clone()).or_insert(items.len());
+                items.push(tag);
+            }
         }
     }
 
@@ -148,8 +159,9 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
 
     // A directive outside a declaration or statement list cannot vanish.
+    let mut rows = found.iter();
     for d in claims {
-        if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
+        if rows.next().map(|row| row.line) != Some(d.line) {
             return Err(ExtractError::CParse(format!(
                 "line {}: unknown, ambiguous or unsupported @aristo target",
                 d.line
@@ -991,6 +1003,39 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn selectors_see_tags_inside_declarations() {
+        for decl in [
+            "struct List { int n; } head;",
+            "typedef struct List { int n; } Node;",
+        ] {
+            let src =
+                format!("{decl}\nint List(void);\n// @aristo intent(site=\"List\", \"which?\")");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 3:"));
+        }
+    }
+
+    #[test]
+    fn a_claim_cannot_hide_a_second_block_on_its_line() {
+        let src = "/* @aristo intent(\"one\") */ /* @aristo intent(site=\"two\", \"two\") */\nint one(void) {return 0;}\nint two(void) {return 1;}";
+        let err = extract_from_c_source(src).unwrap_err();
+        assert!(err.to_string().contains("line 1:"), "{err}");
+    }
+
+    #[test]
+    fn prototypes_need_literal_names_too() {
+        for src in [
+            "#define API(n) n(void)\nint API(open);\n// @aristo intent(site=\"API\", \"open\")",
+            "int re\\\nad(void);\n// @aristo intent(site=\"ad\", \"read\")",
+        ] {
+            let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains("line 3:"), "{err}");
+        }
     }
 
     #[test]
