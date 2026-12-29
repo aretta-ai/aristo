@@ -353,7 +353,7 @@ impl Context {
             .last()
             .unwrap();
         let mut context = Self {
-            uncertain: crate::walk::extract_c::uncertain_functions(root, source),
+            uncertain: crate::walk::extract_c::uncertain_owners(root, source),
             ..Self::default()
         };
         let mut namespaces = std::collections::HashSet::new();
@@ -373,6 +373,13 @@ impl Context {
                 continue;
             };
             let spelling = &source[name.byte_range()];
+            if context.uncertain_path(part) {
+                if part.kind() == "namespace_alias_definition" {
+                    parts.push(spelling);
+                    context.aliases.insert(parts.join("::"), None);
+                }
+                continue;
+            }
             match part.kind() {
                 "namespace_definition" => {
                     for component in namespace_parts(name, source) {
@@ -432,6 +439,12 @@ impl Context {
         context
     }
 
+    fn uncertain_path(&self, node: Node) -> bool {
+        !self.uncertain.is_empty()
+            && std::iter::successors(Some(node), Node::parent)
+                .any(|owner| self.uncertain.contains(&owner.id()))
+    }
+
     fn canonical(&self, name: &str) -> Option<String> {
         for (i, _) in name.rmatch_indices("::") {
             if let Some(actual) = self.aliases.get(&name[..i]) {
@@ -463,6 +476,9 @@ fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<
             | "enum_specifier"
             | "type_definition"
     ) {
+        if context.uncertain_path(node) {
+            return None;
+        }
         let (site, body) = crate::walk::extract_c::type_region(node, source)?;
         let (keyword, name) = site.split_once(' ')?;
         let mut parts = scope(node, source)?;
@@ -475,7 +491,7 @@ fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<
     } else {
         return None;
     };
-    if context.uncertain.contains(&owner.id()) {
+    if context.uncertain_path(owner) {
         return None;
     }
     let (_, name) = declarator(owner)?;
@@ -667,6 +683,39 @@ mod tests {
         let rows = (LANGUAGE.extract)(src).unwrap();
         assert_eq!(rows[0].body_hash, body_hash("int f();"));
         assert_eq!(rows[1].body_hash, body_hash("{return 2;}"));
+    }
+
+    #[test]
+    fn macro_expansion_in_any_owner_cannot_redirect_a_claim() {
+        for (before, after, name) in [
+            (
+                "struct C { int f(); };",
+                "struct C { int f() {return 1;} };",
+                "C::f",
+            ),
+            (
+                "namespace C { int f(); }",
+                "namespace C { int f() {return 1;} }",
+                "C::f",
+            ),
+            ("struct C { int f(); };", "int C::f() {return 1;}", "C::f"),
+            (
+                "namespace A::C { int f(); }",
+                "namespace A::C { int f() {return 1;} }",
+                "A::C::f",
+            ),
+        ] {
+            let src = format!("{before}\n#define C Other\n{after}\n// @aristo intent(site=\"{name}\", \"original\")");
+            let row = &(LANGUAGE.extract)(&src).unwrap()[0];
+            assert_eq!(row.body_hash, body_hash("int f();"), "{src}");
+        }
+        for decl in ["struct C {", "namespace C {"] {
+            let src = format!("#de\\\nfine C Other\n{decl}\n// @aristo intent(\"body\")\nint f(){{return 1;}}\n}};");
+            assert!((LANGUAGE.extract)(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 4:"));
+        }
     }
 
     #[test]

@@ -59,7 +59,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         .parse(source, None)
         .ok_or_else(|| ExtractError::CParse("tree-sitter returned no parse tree".to_string()))?;
     let root = tree.root_node();
-    let uncertain = uncertain_functions(root, source);
+    let uncertain = uncertain_owners(root, source);
     let src_bytes = source.as_bytes();
 
     // Pass 1: index every top-level item — by bare name (for `site = "..."`,
@@ -1037,7 +1037,7 @@ fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize>
                     }
                 }
             }
-            "identifier" | "field_identifier" => {
+            "identifier" | "field_identifier" | "type_identifier" | "namespace_identifier" => {
                 let invoked = macros.get(&source[part.byte_range()]).is_some_and(|defs| {
                     defs.iter().any(|&def| {
                         (def.kind() == "preproc_def"
@@ -1068,7 +1068,7 @@ fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize>
 
 /// Keep the affected declarations out of both the item and statement walks.
 /// An export qualifier is harmless; expanding the declarator itself is not.
-pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+pub(super) fn uncertain_owners(root: Node, source: &str) -> std::collections::HashSet<usize> {
     let mut uncertain = std::collections::HashSet::new();
     if !source.contains(['#', '\\']) {
         return uncertain;
@@ -1078,15 +1078,34 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
         return uncertain;
     }
     for part in directive::nodes(root).filter(|n| {
-        matches!(n.kind(), "identifier" | "field_identifier") && names.contains(&n.start_byte())
+        matches!(
+            n.kind(),
+            "identifier" | "field_identifier" | "type_identifier" | "namespace_identifier"
+        ) && names.contains(&n.start_byte())
     }) {
+        let mut child = part;
         for parent in std::iter::successors(part.parent(), Node::parent) {
+            // Only the name path supplies ownership; a macro in the
+            // return type is not part of the function's name.
+            if parent.child_by_field_name("type") == Some(child) {
+                break;
+            }
+            child = parent;
             match parent.kind() {
-                "function_definition" | "declaration" | "field_declaration" => {
+                "function_definition"
+                | "declaration"
+                | "field_declaration"
+                | "class_specifier"
+                | "struct_specifier"
+                | "union_specifier"
+                | "namespace_definition"
+                | "namespace_alias_definition" => {
                     uncertain.insert(parent.id());
                     break;
                 }
                 "function_declarator"
+                | "nested_namespace_specifier"
+                | "template_type"
                 | "qualified_identifier"
                 | "pointer_declarator"
                 | "parenthesized_declarator"
@@ -1281,7 +1300,7 @@ mod tests {
             let mut parser = Parser::new();
             parser.set_language(&tree_sitter_c::LANGUAGE.into()).unwrap();
             let tree = parser.parse(source, None).unwrap();
-            assert!(uncertain_functions(tree.root_node(), source).is_empty(), "{source}");
+            assert!(uncertain_owners(tree.root_node(), source).is_empty(), "{source}");
         }
     }
 
