@@ -164,6 +164,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     typescript(TsDialect::Tsx),
     csharp::LANGUAGE,
     python::LANGUAGE,
+    python::STUB,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,

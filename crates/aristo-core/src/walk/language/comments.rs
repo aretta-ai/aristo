@@ -8,7 +8,7 @@ use crate::walk::{directive, names};
 use tree_sitter::{Language, Node, Parser};
 
 pub(super) type Target<'t> = (String, CoveredRegion, Node<'t>);
-type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
+pub(super) type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
 
 /// A printed site is not an overload key. All spellings must agree on
 /// one identity before a definition can take precedence over a signature.

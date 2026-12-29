@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: claims in .pyi stubs now cover declarations, including the signature, without inflating implementation counts.
+
 - Python: compare function and class claims against CPython's AST, including nested classes and decorators.
 
 - authoring: use the target file's syntax sheet for comment claims, including Python's hash comments.

@@ -19,6 +19,7 @@ def positive(value):
     return value > 0
 
 Use consecutive # lines before the decorators, class, function or statement.
+In .pyi stubs the declaration itself is covered, not only the ellipsis.
 Select a definition in the same file with site = "Service.handle" before the text.
 "#,
     ),
@@ -42,28 +43,47 @@ Select a definition in the same file with site = "Service.handle" before the tex
         "**/__pycache__/**",
     ],
     strict_utf8: false,
-    extract: |s| {
-        comments::extract(
-            s.strip_prefix('\u{feff}').unwrap_or(s),
-            "Python",
-            grammar(),
-            Style::Hash,
-            adjacent,
-            &region,
-            &comments::EXACT,
-        )
-    },
+    extract: |s| extract(s, &region),
     counter: Counter::Tree {
         grammar,
         body,
         skip: |p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with("test_")
+            name.ends_with(".pyi")
+                || name.starts_with("test_")
                 || name.ends_with("_test.py")
                 || p.iter().any(|part| part == "tests")
         },
     },
 };
+
+pub(super) const STUB: SourceLanguage = SourceLanguage {
+    extensions: &["pyi"],
+    manifest: |_| None,
+    extract: |source| {
+        extract(source, &|n, s| {
+            let (site, kind, _) = region(n, s)?;
+            // An ellipsis is not an implementation. Track the signature too.
+            Some((site, kind, n))
+        })
+    },
+    ..LANGUAGE
+};
+
+fn extract(
+    source: &str,
+    resolve: &comments::Resolve<'_>,
+) -> Result<Vec<crate::walk::ExtractedAnnotation>, crate::walk::fs::SourceError> {
+    comments::extract(
+        source.strip_prefix('\u{feff}').unwrap_or(source),
+        "Python",
+        grammar(),
+        Style::Hash,
+        adjacent,
+        resolve,
+        &comments::EXACT,
+    )
+}
 
 fn grammar() -> tree_sitter::Language {
     tree_sitter_python::LANGUAGE.into()

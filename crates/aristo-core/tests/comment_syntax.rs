@@ -211,8 +211,12 @@ covered_region="function"
     ))
     .unwrap();
     let counts = count(&with_assume, &WalkOptions::none());
-    assert_eq!(counts.len(), 1);
-    assert_eq!(counts[Path::new(file)], expected);
+    if expected == 0 {
+        assert!(counts.is_empty());
+    } else {
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[Path::new(file)], expected);
+    }
     assert!(count(&with_assume, &WalkOptions::from_patterns(&[file]).unwrap()).is_empty());
 }
 
@@ -224,4 +228,18 @@ fn csharp_counts_implementations_but_not_properties_or_signatures() {
 #[test]
 fn python_counts_nested_implementations() {
     coverage("source.py", "class C:\n    def f(self):\n        def g(): return 1\n        return g()\nasync def h(): pass\n", 3);
+}
+
+#[test]
+fn python_stub_claims_cover_the_signature_without_counting_an_implementation() {
+    let root = tempfile::tempdir().unwrap();
+    let signature = "async def read(key: str) -> int: ...";
+    let source = format!("# @aristo intent(\"declaration\")\n{signature}");
+    let file = root.path().join("api.pyi");
+    fs::write(&file, &source).unwrap();
+    let rows = walk_directory(root.path()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].annotation.site, "fn read");
+    assert_eq!(rows[0].annotation.body_hash, body_hash(signature));
+    coverage("api.pyi", &source, 0);
 }

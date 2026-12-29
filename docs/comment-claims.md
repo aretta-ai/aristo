@@ -48,6 +48,8 @@ including docstrings. The signature, decorators and leading indentation are
 outside. `#` inside strings is not a directive. A statement inside a function
 uses that function's site. A comment cannot cross a dedent.
 
-The walker reads `.py`. It counts definitions with bodies except under
+The walker reads `.py` and `.pyi`. In a stub, a claim covers its declaration,
+including the signature. Stubs do not count as implementations. For `.py`
+the walker counts definitions with bodies except under
 `tests/` and in `test_*.py` or `*_test.py`. `init` excludes `.venv`, `venv`,
 `__pycache__`, `build` and `dist` in new Python projects.
