@@ -147,6 +147,7 @@ version = "0.8.4"
 dependencies = [
  "aristo",
  "globset",
+ "icu_normalizer",
  "icu_properties",
  "oxc_allocator",
  "oxc_ast",

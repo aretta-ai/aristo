@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: selectors now recognize Unicode-equivalent identifiers and diagnose collisions without changing the covered bytes.
+
 - Python: claims in .pyi stubs now cover declarations, including the signature, without inflating implementation counts.
 
 - Python: compare function and class claims against CPython's AST, including nested classes and decorators.

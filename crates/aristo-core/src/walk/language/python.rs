@@ -81,8 +81,19 @@ fn extract(
         Style::Hash,
         adjacent,
         resolve,
-        &comments::EXACT,
+        &comments::Selector {
+            normalize: identifier,
+            ..comments::EXACT
+        },
     )
+}
+
+// Python compares identifiers after NFKC normalization (PEP 3131).
+// Never normalize the source slice that supplies the body hash.
+fn identifier(spelling: &str) -> String {
+    icu_normalizer::ComposingNormalizer::new_nfkc()
+        .normalize(spelling)
+        .into_owned()
 }
 
 fn grammar() -> tree_sitter::Language {
@@ -150,7 +161,9 @@ fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
     let mut names = Vec::new();
     for item in std::iter::successors(Some(owner), Node::parent) {
         if matches!(item.kind(), "function_definition" | "class_definition") {
-            names.push(source.get(item.child_by_field_name("name")?.byte_range())?);
+            names.push(identifier(
+                source.get(item.child_by_field_name("name")?.byte_range())?,
+            ));
         }
     }
     names.reverse();
@@ -161,6 +174,27 @@ fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
 mod tests {
     use super::*;
     use crate::hash::body_hash;
+
+    #[test]
+    fn python_identifiers_share_one_nfkc_selector_at_every_depth() {
+        for source in [
+            "class User:\n    def save(self): return 1\n    def ｓａｖｅ(self): return 2",
+            "class Ｕser:\n    def save(self): return 1\nclass User:\n    def save(self): return 2",
+        ] {
+            for site in ["User.save", "Ｕser.ｓａｖｅ"] {
+                let src = format!("{source}\n# @aristo intent(site=\"{site}\", \"which?\")");
+                let err = (LANGUAGE.extract)(&src).unwrap_err().to_string();
+                assert!(
+                    err.contains(&format!("line {}: ambiguous", src.lines().count())),
+                    "{err}"
+                );
+            }
+        }
+        let src = "def K(): return 1\n# @aristo intent(site=\"K\", \"kelvin\")";
+        let row = &(LANGUAGE.extract)(src).unwrap()[0];
+        assert_eq!(row.site, "fn K");
+        assert_eq!(row.body_hash, body_hash("return 1"));
+    }
 
     #[test]
     fn decorated_members_and_nested_sites_hash_only_their_suites() {
