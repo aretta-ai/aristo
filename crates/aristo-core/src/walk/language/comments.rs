@@ -39,8 +39,13 @@ pub(super) fn extract(
         let d = directive.map_err(error)?;
         let fail = |reason: &str| error(format!("line {}: {reason}", d.line));
         let target = if let Some(site) = &d.site {
-            let names = index.get_or_insert_with(|| selectors(root, source, resolve));
-            *names::lookup(names, site, d.line).map_err(error)?
+            let (names, aliases) = index.get_or_insert_with(|| selectors(root, source, resolve));
+            let key = if aliases.contains_key(site) {
+                names::lookup(aliases, site, d.line).map_err(error)?
+            } else {
+                site
+            };
+            *names::lookup(names, key, d.line).map_err(error)?
         } else {
             d.adjacent().map_err(error)?
         };
@@ -77,18 +82,42 @@ pub(super) fn extract(
     Ok(rows)
 }
 
-fn selectors<'t>(root: Node<'t>, source: &str, resolve: Resolve) -> names::Index<Node<'t>> {
+/// Drop the final parameter list only. A tuple can introduce nested
+/// parentheses, and a local function's enclosing signature is part of its name.
+fn bare_site(name: &str) -> Option<&str> {
+    let mut nested = 0;
+    for (offset, ch) in name.strip_suffix(')')?.char_indices().rev() {
+        match ch {
+            ')' => nested += 1,
+            '(' if nested == 0 => return Some(&name[..offset]),
+            '(' => nested -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn selectors<'t>(
+    root: Node<'t>,
+    source: &str,
+    resolve: Resolve,
+) -> (names::Index<Node<'t>>, names::Index<String>) {
+    let mut aliases = names::Index::new();
     let mut index = names::Index::new();
     for node in directive::nodes(root) {
-        let Some((site, region, _)) = resolve(node, source) else {
+        let Some((site, region, body)) = resolve(node, source) else {
             continue;
         };
         if region == CoveredRegion::Statement {
             continue;
         }
         if let Some((_, name)) = site.split_once(' ') {
-            names::record(&mut index, name.to_owned(), false, node);
+            let signature = region == CoveredRegion::Function && node == body;
+            names::record(&mut index, name.to_owned(), signature, node);
+            if let Some(base) = bare_site(name) {
+                names::record(&mut aliases, base.to_owned(), false, name.to_owned());
+            }
         }
     }
-    index
+    (index, aliases)
 }

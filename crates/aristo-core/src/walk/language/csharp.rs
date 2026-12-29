@@ -188,6 +188,25 @@ mod tests {
     }
 
     #[test]
+    fn tuple_types_do_not_hide_an_overload_from_a_bare_selector() {
+        let methods = "int Read((int row,int col) cell) => 2;";
+        let select = "// @aristo intent(site=\"C.Read\", \"cell\")";
+        let single = format!("class C {{ {methods} }}\n{select}");
+        assert_eq!(extract(&single).unwrap()[0].body_hash, body_hash("2"));
+        let overloads = format!("class C {{ int Read(int i) => 1; {methods} }}\n{select}");
+        let error = extract(&overloads).unwrap_err().to_string();
+        assert!(error.contains("line 2: ambiguous"), "{error}");
+        let nested = "class C { void F(int i) { int Read((int,int) cell) => 3; } }\n// @aristo intent(site=\"C.F(int).Read\", \"nested\")";
+        assert_eq!(extract(nested).unwrap()[0].body_hash, body_hash("3"));
+    }
+
+    #[test]
+    fn a_partial_implementation_matches_only_its_own_signature() {
+        let source = "partial class A { partial void F(int x); partial void F(int x) {} }\n// @aristo intent(site=\"A.F(int)\", \"method\")";
+        assert_eq!(extract(source).unwrap()[0].body_hash, body_hash("{}"));
+    }
+
+    #[test]
     fn select_a_specific_overload_across_the_file() {
         let rows = extract("class C { void F(){} int F(int i) => i; }\n// @aristo assume(site = \"C.F(int)\", \"x\")").unwrap();
         assert_eq!(rows[0].body_hash, body_hash("i"));

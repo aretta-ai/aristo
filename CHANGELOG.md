@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C#: bare method selectors include tuple overloads in ambiguity checks. A matching partial implementation takes precedence over its declaration.
+
 - C#: select overloaded methods by parameter types and distinguish statement, property, type and local-function regions.
 
 - C#: the source walk now reads line-comment claims on methods and expression bodies without building the project.
