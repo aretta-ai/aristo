@@ -38,20 +38,11 @@ use std::collections::HashMap;
 
 use tree_sitter::{Node, Parser};
 
-use crate::index::{AnnotationKind, CoveredRegion};
+use crate::index::CoveredRegion;
 use crate::walk::directive::{self, Style};
 use crate::walk::extract::{
     make_annotation, AnnotationArgs, AnnotationForm, ExtractError, ExtractedAnnotation,
 };
-
-/// A recognized, fully-parsed `// @aristo <kind>(<args>)` directive. `site` is
-/// the optional C-only target selector (Option B: peeled off before the shared
-/// Rust grammar sees the args); `args` is the shared grammar's output.
-struct CDirective {
-    kind: AnnotationKind,
-    site: Option<String>,
-    args: AnnotationArgs,
-}
 
 #[aristo::intent(
     "C annotations return in source order — top of file first — mirroring the \
@@ -110,7 +101,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     // otherwise it attaches to the item on the line directly below its run.
     // Runs resolve in source order, so annotations come out in source order.
     let mut found = Vec::new();
-    let mut run: Vec<CPendingDirective> = Vec::new();
+    let mut run: Vec<&Claim> = Vec::new();
     // Row of the last `// @aristo` directive of ANY kind — adjacency to the
     // item below the block is measured from here, so a foreign directive
     // (e.g. inspect) between an intent and its item does not detach it.
@@ -120,6 +111,9 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         if child.kind() == "comment" {
             // A comment not directly below the previous directive breaks the block.
             if let Some(last) = last_directive_row {
+                if child.start_position().row <= last {
+                    continue;
+                }
                 if child.start_position().row != last + 1 {
                     resolve_run(
                         &run,
@@ -135,30 +129,12 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
                 }
             }
             let text = child.utf8_text(src_bytes).unwrap_or("");
-            if is_aristo_directive(text) {
-                // An intent/assume joins the run; a foreign aristo directive
-                // (inspect/expose) is transparent — it neither joins nor breaks.
-                if let Some(dir) = parse_directive(text) {
-                    run.push(CPendingDirective {
-                        dir,
-                        start_row: child.start_position().row,
-                        end_row: child.end_position().row,
-                    });
-                }
+            if let Some(dir) = claim_at(&claims, child) {
+                last_directive_row = Some(dir.last.end_position().row);
+                run.push(dir);
+            } else if !run.is_empty() || is_aristo_directive(text) {
+                // Ordinary documentation may intervene, like other directives.
                 last_directive_row = Some(child.end_position().row);
-            } else {
-                // A plain comment breaks the block.
-                resolve_run(
-                    &run,
-                    last_directive_row,
-                    &items,
-                    &by_name,
-                    &item_at_row,
-                    source,
-                    &mut found,
-                );
-                run.clear();
-                last_directive_row = None;
             }
         } else {
             // Any non-comment node ends the run; its adjacent item (if any) was
@@ -179,7 +155,9 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
                 if let Some(name) = c_function_name(&child, source) {
                     let site = format!("fn {name}");
                     if let Some(body) = child.child_by_field_name("body") {
-                        walk_stmt_directives(&body, &site, &items, &by_name, source, &mut found);
+                        walk_stmt_directives(
+                            &body, &site, &items, &by_name, source, &claims, &mut found,
+                        );
                     }
                 }
             }
@@ -225,32 +203,15 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
     None
 }
 
-/// Recognize `// @aristo intent(<args>)` / `// @aristo assume(<args>)` and
-/// fully parse the argument list. Returns `None` for a non-directive comment
-/// or malformed args — the compile/lint layer reports malformed args; the
-/// extractor does not double-report. Only `//` line comments are directives.
-fn parse_directive(comment_text: &str) -> Option<CDirective> {
-    let body = comment_text.strip_prefix("//")?.trim_start();
-    let rest = body.strip_prefix("@aristo")?.trim_start();
+type Claim<'t> = directive::Directive<Node<'t>>;
 
-    // The kind keyword must be followed by `(` (after optional whitespace),
-    // so `intentional(...)` does not masquerade as an `intent` directive.
-    let (kind, rest) = rest
-        .strip_prefix("intent")
-        .map(|r| (AnnotationKind::Intent, r))
-        .or_else(|| {
-            rest.strip_prefix("assume")
-                .map(|r| (AnnotationKind::Assume, r))
-        })?;
-
-    let rest = rest.trim();
-    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
-    let parsed: CArgs = syn::parse_str(inner).ok()?;
-    Some(CDirective {
-        kind,
-        site: parsed.site,
-        args: parsed.args,
-    })
+// The shared lexer consumes continuation comments. Only the opening
+// node owns a directive, and the final node governs adjacency.
+fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim<'t>> {
+    let idx = claims
+        .binary_search_by_key(&node.start_byte(), |d| d.first.start_byte())
+        .ok()?;
+    claims.get(idx)
 }
 
 /// C directive arguments: an optional C-only `site = "..."` target selector
@@ -292,21 +253,13 @@ impl syn::parse::Parse for CArgs {
     }
 }
 
-/// A pending directive within a contiguous run, carrying its comment's row
-/// span (for adjacency and the 1-indexed line the annotation records).
-struct CPendingDirective {
-    dir: CDirective,
-    start_row: usize,
-    end_row: usize,
-}
-
 /// Resolve one contiguous run of directives to their target items and push the
 /// resulting annotations (in run order = source order). A directive with
 /// `site` resolves by name; otherwise by adjacency to the item directly below
 /// the run. A directive with no resolvable target (unknown `site`, or no item
 /// below) is dropped.
 fn resolve_run(
-    run: &[CPendingDirective],
+    run: &[&Claim],
     block_end_row: Option<usize>,
     items: &[CItem],
     by_name: &HashMap<String, usize>,
@@ -321,14 +274,12 @@ fn resolve_run(
     // interleaved foreign directive (inspect/expose) does not detach the run.
     let adjacent = block_end_row.and_then(|r| item_at_row.get(&(r + 1)).copied());
     for pending in run {
-        let target = match &pending.dir.site {
+        let target = match &pending.site {
             Some(name) => by_name.get(name).copied(),
             None => adjacent,
         };
         if let Some(idx) = target {
-            if let Some(ann) =
-                build_c_annotation(&pending.dir, &items[idx], pending.start_row + 1, source)
-            {
+            if let Some(ann) = build_c_annotation(pending, &items[idx], pending.line, source) {
                 found.push(ann);
             }
         }
@@ -339,7 +290,7 @@ fn resolve_run(
 /// Reuses the (already-parsed) shared argument grammar and annotation builder
 /// verbatim, so hashing and field semantics are identical across languages.
 fn build_c_annotation(
-    dir: &CDirective,
+    dir: &Claim,
     item: &CItem,
     line: usize,
     source: &str,
@@ -373,43 +324,26 @@ fn walk_stmt_directives(
     items: &[CItem],
     by_name: &HashMap<String, usize>,
     source: &str,
+    claims: &[Claim],
     found: &mut Vec<ExtractedAnnotation>,
 ) {
     if block.kind() == "function_definition" {
         return;
     }
-    let mut run: Vec<CPendingDirective> = Vec::new();
+    let mut run: Vec<&Claim> = Vec::new();
     let mut cursor = block.walk();
     // `named_children` skips the `{ } ;` punctuation tokens, so every
     // non-comment child here is a real statement / declaration.
     for child in block.named_children(&mut cursor) {
         if child.kind() == "comment" {
-            match parse_directive(child.utf8_text(source.as_bytes()).unwrap_or("")) {
-                Some(dir) => {
-                    if let Some(last) = run.last() {
-                        if child.start_position().row != last.end_row + 1 {
-                            resolve_stmt_run(
-                                &run,
-                                None,
-                                enclosing_site,
-                                items,
-                                by_name,
-                                source,
-                                found,
-                            );
-                            run.clear();
-                        }
+            if let Some(dir) = claim_at(claims, child) {
+                if let Some(last) = run.last() {
+                    if child.start_position().row != last.last.end_position().row + 1 {
+                        resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
+                        run.clear();
                     }
-                    run.push(CPendingDirective {
-                        dir,
-                        start_row: child.start_position().row,
-                        end_row: child.end_position().row,
-                    });
                 }
-                None => {
-                    resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
-                    run.clear();
-                }
+                run.push(dir);
             }
         } else {
             resolve_stmt_run(
@@ -423,7 +357,15 @@ fn walk_stmt_directives(
             );
             run.clear();
             // Descend so directives nested in loop / if / block bodies attach too.
-            walk_stmt_directives(&child, enclosing_site, items, by_name, source, found);
+            walk_stmt_directives(
+                &child,
+                enclosing_site,
+                items,
+                by_name,
+                source,
+                claims,
+                found,
+            );
         }
     }
     resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
@@ -433,7 +375,7 @@ fn walk_stmt_directives(
 /// item, the rest by adjacency to `stmt` (the statement directly below the
 /// run, when it is on the next line).
 fn resolve_stmt_run(
-    run: &[CPendingDirective],
+    run: &[&Claim],
     stmt: Option<Node>,
     enclosing_site: &str,
     items: &[CItem],
@@ -444,13 +386,13 @@ fn resolve_stmt_run(
     let Some(last) = run.last() else {
         return;
     };
-    let adjacent = stmt.filter(|s| s.start_position().row == last.end_row + 1);
+    let adjacent = stmt.filter(|s| s.start_position().row == last.last.end_position().row + 1);
     for pending in run {
-        let line = pending.start_row + 1;
-        match &pending.dir.site {
+        let line = pending.line;
+        match &pending.site {
             Some(name) => {
                 if let Some(&idx) = by_name.get(name) {
-                    if let Some(ann) = build_c_annotation(&pending.dir, &items[idx], line, source) {
+                    if let Some(ann) = build_c_annotation(pending, &items[idx], line, source) {
                         found.push(ann);
                     }
                 }
@@ -458,7 +400,7 @@ fn resolve_stmt_run(
             None => {
                 if let Some(stmt) = adjacent {
                     if let Some(ann) =
-                        build_c_stmt_annotation(&pending.dir, &stmt, enclosing_site, line, source)
+                        build_c_stmt_annotation(pending, &stmt, enclosing_site, line, source)
                     {
                         found.push(ann);
                     }
@@ -471,7 +413,7 @@ fn resolve_stmt_run(
 /// Build a statement-form annotation: covered region is the whole statement's
 /// bytes, the form is `Statement`, and the site is the enclosing function.
 fn build_c_stmt_annotation(
-    dir: &CDirective,
+    dir: &Claim,
     stmt: &Node,
     enclosing_site: &str,
     line: usize,
@@ -987,7 +929,7 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
     if !source.contains(['#', '\\']) {
         return uncertain;
     }
-    for part in directive::nodes(root) {
+    for part in super::directive::nodes(root) {
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
                 if let Some(name) = part.child_by_field_name("name") {
@@ -1077,6 +1019,7 @@ fn declarator_identifier(start: &Node, source: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::hash::text_hash;
+    use crate::index::AnnotationKind;
     use crate::walk::extract::ParentRaw;
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
@@ -1141,6 +1084,26 @@ mod tests {
             let error = extract_from_c_source(src).unwrap_err().to_string();
             assert!(error.contains(&format!("line {line}:")), "{src}: {error}");
         }
+    }
+
+    #[test]
+    fn continuations_use_their_first_line_and_adjoin_the_end_of_the_run() {
+        let source = r#"// @aristo intent("call", // named argument below
+//     id="call")
+// documentation
+int value(int x) {
+    // @aristo assume("unused",
+    //     id="statement")
+    return x;
+}"#;
+        let rows = extract(source);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].line, rows[0].id.as_deref()), (1, Some("call")));
+        assert_eq!(
+            (rows[1].line, rows[1].id.as_deref()),
+            (5, Some("statement"))
+        );
+        assert_eq!(rows[1].body_hash, crate::hash::body_hash("return x;"));
     }
 
     #[test]
