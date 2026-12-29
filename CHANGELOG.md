@@ -71,6 +71,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: type aliases cover their value, classes and modules their block.
 - core: named arrows and function expressions cover their bodies; ordinary variables cover the whole declaration.
 - core: methods, enum members and fields carry their owner in the site name and exclude the trailing delimiter.
+- core: Aristo now finds statement annotations inside Rust trait default methods and includes their ID references in renames.
 - core: a statement inherits its enclosing function site, including across control flow. Top-level statements use `stmt`.
 - core: overloads cover the implementation block only within one consecutive group. Standalone signatures retain their own text.
 - core: explicit selectors prefer file and module names to local bindings. Equally ranked matches report ambiguity.
