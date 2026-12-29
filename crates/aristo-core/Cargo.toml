@@ -34,6 +34,15 @@ toml = "0.8"
 # runs after the preprocessor has stripped every comment.
 tree-sitter = "0.24"
 tree-sitter-c = "0.23"
+# TypeScript / JavaScript front-end: one crate ships both the TypeScript and
+# TSX grammars (TSX also parses plain JavaScript and JSX).
+tree-sitter-typescript = "0.23"
+# Last Oxc series supporting the workspace MSRV of Rust 1.88.
+oxc_allocator = "0.96"
+oxc_ast = "0.96"
+oxc_ast_visit = "0.96"
+oxc_parser = { version = "0.96", default-features = false }
+oxc_span = "0.96"
 # Blocking HTTP client for the canon API. `rustls` feature avoids
 # OpenSSL system-dep so the CLI builds clean on every platform.
 ureq = { version = "3.3", default-features = false, features = ["json", "rustls"] }
