@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: relative aliases use the nearest namespace and an inline namespace cannot take claims from a separately declared class.
+
 - C++: a named claim reports an overload even when a shared declaration uses parentheses, pointer returns or member declarators.
 
 - C++: named claims now distinguish anonymous namespaces, specializations, constraints and overloads sharing one declaration.

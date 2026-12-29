@@ -309,6 +309,7 @@ fn unavailable(node: Node, source: &str) -> Option<String> {
         function.child_by_field_name("declarator")?,
         source,
     )
+    .map(|(name, _)| name)
 }
 
 /// Prefer a definition only over a prototype of that very overload.
@@ -334,7 +335,16 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
 #[derive(Default)]
 struct Context {
     uncertain: std::collections::HashSet<usize>,
-    aliases: std::collections::HashMap<String, String>,
+    aliases: std::collections::HashMap<String, Option<String>>,
+}
+
+// A nested namespace definition introduces each component, just like
+// a sequence of namespace blocks. Split by grammar tokens, not by text.
+fn namespace_parts<'s>(name: Node, source: &'s str) -> Vec<&'s str> {
+    crate::walk::directive::nodes(name)
+        .filter(|n| n.kind() == "namespace_identifier")
+        .map(|n| &source[n.byte_range()])
+        .collect()
 }
 
 impl Context {
@@ -362,29 +372,32 @@ impl Context {
             else {
                 continue;
             };
-            let name = &source[name.byte_range()];
+            let spelling = &source[name.byte_range()];
             match part.kind() {
                 "namespace_definition" => {
-                    parts.push(name);
-                    namespaces.insert(parts.join("::"));
+                    for component in namespace_parts(name, source) {
+                        parts.push(component);
+                        namespaces.insert(parts.join("::"));
+                    }
                 }
                 "namespace_alias_definition" => {
                     let Some(target) = part.named_child(part.named_child_count().saturating_sub(1))
                     else {
                         continue;
                     };
-                    let raw = &source[target.byte_range()];
-                    let mut destination = raw.trim_start_matches("::").to_owned();
-                    if !raw.starts_with("::") {
+                    let path = namespace_parts(target, source);
+                    let Some(first) = path.first() else { continue };
+                    let mut destination = path.join("::");
+                    if !source[target.byte_range()].starts_with("::") {
                         for depth in (1..=parts.len()).rev() {
-                            let local = format!("{}::{raw}", parts[..depth].join("::"));
-                            if namespaces.contains(&local) {
-                                destination = local;
+                            let enclosing = parts[..depth].join("::");
+                            if namespaces.contains(&format!("{enclosing}::{first}")) {
+                                destination = format!("{enclosing}::{destination}");
                                 break;
                             }
                         }
                     }
-                    parts.push(name);
+                    parts.push(spelling);
                     let alias = parts.join("::");
                     namespaces.insert(alias.clone());
                     context
@@ -400,10 +413,18 @@ impl Context {
                     if ns.kind() == "namespace_definition"
                         && ns.child(0).is_some_and(|n| n.kind() == "inline")
                     {
-                        let full = format!("{}::{name}", parts.join("::"));
+                        let full = format!("{}::{spelling}", parts.join("::"));
                         parts.pop();
-                        parts.push(name);
-                        context.aliases.insert(parts.join("::"), full);
+                        parts.push(spelling);
+                        context
+                            .aliases
+                            .entry(parts.join("::"))
+                            .and_modify(|seen| {
+                                if seen.as_ref() != Some(&full) {
+                                    *seen = None;
+                                }
+                            })
+                            .or_insert(Some(full));
                     }
                 }
             }
@@ -411,16 +432,16 @@ impl Context {
         context
     }
 
-    fn canonical(&self, name: &str) -> String {
+    fn canonical(&self, name: &str) -> Option<String> {
         for (i, _) in name.rmatch_indices("::") {
             if let Some(actual) = self.aliases.get(&name[..i]) {
-                return format!("{actual}{}", &name[i..]);
+                return Some(format!("{}{}", actual.as_ref()?, &name[i..]));
             }
         }
         self.aliases
             .get(name)
             .cloned()
-            .unwrap_or_else(|| name.to_owned())
+            .unwrap_or_else(|| Some(name.to_owned()))
     }
 }
 
@@ -458,11 +479,19 @@ fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<
         return None;
     }
     let (_, name) = declarator(owner)?;
-    let name = function_name(owner, name, source)?;
-    Some((format!("fn {}", context.canonical(&name)), kind, body))
+    let (path, qualified) = function_name(owner, name, source)?;
+    // A lexical owner is already a declaration, never shorthand for
+    // a similarly named type imported through an inline namespace.
+    let name = if qualified {
+        context.canonical(&path)?
+    } else {
+        path
+    };
+    Some((format!("fn {name}"), kind, body))
 }
 
-fn function_name(owner: Node, mut n: Node, source: &str) -> Option<String> {
+fn function_name(owner: Node, mut n: Node, source: &str) -> Option<(String, bool)> {
+    let mut qualified = false;
     let mut names = scope(owner, source)?;
     loop {
         n = match n.kind() {
@@ -476,6 +505,7 @@ fn function_name(owner: Node, mut n: Node, source: &str) -> Option<String> {
                 break;
             }
             "qualified_identifier" => {
+                qualified = true;
                 if let Some(scope) = n.child_by_field_name("scope") {
                     names.push(identifier(scope, source)?);
                 } else {
@@ -492,7 +522,7 @@ fn function_name(owner: Node, mut n: Node, source: &str) -> Option<String> {
             _ => return None,
         }
     }
-    Some(names.join("::"))
+    Some((names.join("::"), qualified))
 }
 
 // Recovery can spend a class's closing brace on a method, leaving later
@@ -535,7 +565,7 @@ fn scope<'s>(owner: Node, source: &'s str) -> Option<Vec<&'s str>> {
             "friend_declaration" => friend = true,
             "namespace_definition" => {
                 if let Some(name) = item.child_by_field_name("name") {
-                    names.push(source.get(name.byte_range())?);
+                    names.extend(namespace_parts(name, source).into_iter().rev());
                 }
             }
             "class_specifier" | "struct_specifier" | "union_specifier" if !friend => {
@@ -621,6 +651,22 @@ mod tests {
             let err = (LANGUAGE.extract)(&src).expect_err(&src).to_string();
             assert!(err.contains("line 2: ambiguous"), "{err}");
         }
+    }
+
+    #[test]
+    fn declared_owners_are_not_aliases_for_nested_types() {
+        let src = "namespace api { inline namespace v { struct C { int get(); }; } struct C { int get(){return 7;} }; }\n// @aristo intent(site=\"api::v::C::get\", \"nested\")\n// @aristo intent(site=\"api::C::get\", \"outer\")";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("int get();"));
+        assert_eq!(rows[1].body_hash, body_hash("{return 7;}"));
+    }
+
+    #[test]
+    fn a_namespace_alias_uses_the_nearest_enclosing_namespace() {
+        let src = "namespace x { struct C { int f(); }; } namespace A { namespace x { struct C { int f(); }; } } namespace A::B::D { namespace alias = x; } int A::B::D::alias::C::f(){return 2;}\n// @aristo intent(site=\"x::C::f\", \"outer\")\n// @aristo intent(site=\"A::x::C::f\", \"local\")";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("int f();"));
+        assert_eq!(rows[1].body_hash, body_hash("{return 2;}"));
     }
 
     #[test]
