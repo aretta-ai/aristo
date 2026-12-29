@@ -2,6 +2,7 @@
 //! display name and coverage policy, but may use different grammars.
 
 mod comments;
+mod cpp;
 mod csharp;
 mod go;
 mod python;
@@ -188,6 +189,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     python::LANGUAGE,
     python::STUB,
     go::LANGUAGE,
+    cpp::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,

@@ -56,6 +56,14 @@ const EXAMPLES: &[Example] = &[
         body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
         statement: "return x;",
     },
+    Example {
+        file: "example.cpp",
+        prefix: "//",
+        source: "namespace api {\nFIRST\ntemplate<typename T> T read(T x) BLOCK\nLAST\n}",
+        name: "api::read",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
 ];
 
 impl Example {
@@ -338,4 +346,19 @@ fn explicit_c_selector_prefers_an_implementation_to_its_prototype() {
         let rows = aristo_core::walk::walk_directory(root.path()).unwrap();
         assert_eq!(rows[0].annotation.body_hash, body_hash("{ return 7; }"));
     }
+}
+
+#[test]
+fn cpp_counts_methods_in_cmake_projects_with_helper_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["CMakeLists.txt", "generate.py", "box.hpp"] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    let (language, signal) = aristo_core::walk::language::detect_project(dir.path()).unwrap();
+    assert_eq!((language.name, signal.as_str()), ("C++", "CMakeLists.txt"));
+    coverage(
+        "box.hpp",
+        "struct Box { Box() {} ~Box() {} void put(int); }; void Box::put(int) {}",
+        3,
+    );
 }
