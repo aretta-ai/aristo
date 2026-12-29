@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- tests: a Roslyn comparison checks C# directive placement and exact body hashes on real projects.
+
 - lang: the C# syntax sheet includes a runnable example, overload selection and partial types.
 
 - C#: scan for a file-scoped namespace once, keeping named selectors fast even in large files without a namespace.

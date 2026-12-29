@@ -1,0 +1,28 @@
+# Compiler comparisons
+
+Each probe enumerates declarations with a compiler parser, inserts uniquely
+identified directives in a **new** directory and reparses after the insertions.
+Run `cargo build -p aristo-cli` first. `check.py` calls `aristo list --json`
+there and rejects missing, extra or duplicate claims, wrong directive lines,
+regions or either hash. No project code is executed. Test the comparator with
+`python3 -B -m unittest discover -s scripts/source-oracle`.
+
+## C# / Roslyn (.NET 8 SDK)
+
+For the Newtonsoft.Json 13.0.3 library, use the defines in the `net6.0`
+property group. Roslyn blanks inactive text and directive trivia, preserving
+line numbers. Omit the final argument to probe the unprocessed text instead.
+
+```sh
+src=/path/to/Newtonsoft.Json-13.0.3/Src/Newtonsoft.Json
+dest=$(mktemp -d)/probe
+symbols=$(python3 - "$src/Newtonsoft.Json.csproj" <<'PY'
+import sys, xml.etree.ElementTree as E
+groups = E.parse(sys.argv[1]).iter("PropertyGroup")
+defines = next(g.findtext("DefineConstants") for g in groups if "=='net6.0'" in g.get("Condition", ""))
+print(defines.replace("$(AdditionalConstants)", "NET6_0"))
+PY
+)
+dotnet run --project scripts/csharp-oracle -- "$src" "$dest" "$symbols"
+python3 scripts/source-oracle/check.py target/debug/aristo "$dest"
+```
