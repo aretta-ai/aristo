@@ -41,6 +41,9 @@ clap = { version = "4.5", features = ["derive"] }
 # an option — ctrlc encapsulates it.
 ctrlc = { version = "3.4", features = ["termination"] }
 dirs = "5.0"
+# The verify queue lock: an OS file lock the OS releases when the process
+# exits, even after Ctrl-C. std's File::lock needs Rust 1.89 (MSRV is 1.88).
+fs4 = "1.1"
 getrandom = "0.2"
 proc-macro2 = { version = "1.0", features = ["span-locations"] }
 serde = { version = "1.0", features = ["derive"] }

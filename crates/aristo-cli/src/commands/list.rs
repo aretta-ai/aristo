@@ -10,7 +10,7 @@ use aristo_core::index::{AnnotationId, IndexEntry, ParentLink};
 use serde::Serialize;
 
 use crate::commands::index::workspace_or_error;
-use crate::commands::show::{load_index, status_label, verify_label};
+use crate::commands::show::{load_index, status_label, verify_label, AnnotationDetails};
 use crate::filter::Filter;
 use crate::{CliError, CliResult};
 
@@ -147,6 +147,8 @@ struct ListRecord {
     site: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<Vec<String>>,
+    #[serde(flatten)]
+    details: AnnotationDetails,
 }
 
 fn emit_json(matches: &[(&AnnotationId, &IndexEntry)]) -> CliResult<()> {
@@ -170,6 +172,7 @@ fn emit_json(matches: &[(&AnnotationId, &IndexEntry)]) -> CliResult<()> {
                 file,
                 site,
                 parent,
+                details: AnnotationDetails::from_entry(e),
             }
         })
         .collect();

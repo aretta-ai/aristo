@@ -11,7 +11,7 @@
 //! - **Filter-required default** (D6): `aristo critique` with no `--filter`
 //!   errors with usage guidance. No implicit codebase sweep.
 
-use aristo_core::index::{AnnotationId, IndexEntry};
+use aristo_core::index::{AnnotationId, IndexEntry, IndexFile};
 
 use crate::commands::index::workspace_or_error;
 use crate::commands::show::load_index;
@@ -54,16 +54,16 @@ pub(crate) fn run(
     json: Option<String>,
 ) -> CliResult<()> {
     let ws = workspace_or_error()?;
-    let index = load_index(&ws)?;
 
     // Reads (pop_next, queue_status) bypass the session guard;
     // workers must keep functioning so an open session of any kind
     // doesn't strand in-flight critique dispatch. Writes block.
-    if pop_next {
-        return run_pop_next(&ws);
-    }
     if queue_status {
         return run_queue_status(&ws);
+    }
+    let index = load_index(&ws)?;
+    if pop_next {
+        return run_pop_next(&ws, &index);
     }
 
     if submit_findings {
@@ -180,15 +180,28 @@ pub(crate) fn run(
     Ok(())
 }
 
-fn run_pop_next(ws: &Workspace) -> CliResult<()> {
+#[aristo::intent(
+    "Critique workers see the current claim and its current context, even \
+     if the prose changed while queued. A removed claim is never offered \
+     for review.",
+    verify = "test",
+    id = "critique_pop_refreshes_queued_prose"
+)]
+fn run_pop_next(ws: &Workspace, index: &IndexFile) -> CliResult<()> {
     let qdir = pipeline::queue::QueueDir::for_pipeline(ws, pending::PIPELINE_NAME);
-    match pipeline::queue::pop_next(&qdir)? {
-        Some(task) => {
-            print!("{}", task.content);
-            Ok(())
+    while let Some(task) = pipeline::queue::pop_next(&qdir)? {
+        let Some(current) = pending::current_task(&task.id, index)? else {
+            pipeline::queue::submit_done(&qdir, &task.id)?;
+            eprintln!("  • {}: removed from source; skipping critique", task.id);
+            continue;
+        };
+        if current != task.content {
+            crate::commands::index::atomic_write(&task.path, &current)?;
         }
-        None => Ok(()),
+        print!("{current}");
+        break;
     }
+    Ok(())
 }
 
 fn run_queue_status(ws: &Workspace) -> CliResult<()> {
