@@ -398,3 +398,101 @@ public:
     let rows = aristo_core::walk::walk_directory(dir.path()).unwrap();
     assert_eq!(rows[0].annotation.site, "fn net::Reader::Ready");
 }
+
+#[test]
+fn cpp_headers_cover_members_and_namespaced_selectors() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("box.h");
+    let body = "{return value;}";
+    let source = r#"#ifndef BOX_H
+#define BOX_H
+namespace example {
+// @aristo intent(site = "example::Box::get", "getter")
+template<class T> class Box {
+    T value;
+public:
+    // @aristo intent("ctor")
+    Box(T x) : value(x) {}
+    /* @aristo intent("dtor") */
+    ~Box() {}
+    const T& get() const {return value;}
+    // @aristo intent("map")
+    template<class R>
+    R map() const {
+        /* @aristo intent("cast") */ return R(value);
+    }
+    // @aristo intent("index")
+    T operator[](int i) const { return value; }
+};
+}
+#endif"#;
+    for ext in [
+        "h", "hpp", "hxx", "hh", "H", "cc", "C", "cpp", "cxx", "ipp", "tpp",
+    ] {
+        let path = file.with_extension(ext);
+        fs::write(&path, source).unwrap();
+        let found = aristo_core::walk::walk_directory(dir.path()).unwrap();
+        fs::remove_file(path).unwrap();
+        let expected = [
+            ("get", body),
+            ("Box", "{}"),
+            ("~Box", "{}"),
+            (
+                "map",
+                "{\n        /* @aristo intent(\"cast\") */ return R(value);\n    }",
+            ),
+            ("map", "return R(value);"),
+            ("operator[]", "{ return value; }"),
+        ];
+        assert_eq!(found.len(), expected.len(), "{ext}");
+        for (row, (name, body)) in found.iter().zip(expected) {
+            assert_eq!(row.annotation.site, format!("fn example::Box::{name}"));
+            assert_eq!(row.annotation.body_hash, body_hash(body));
+        }
+    }
+}
+
+#[test]
+fn c_headers_keep_existing_type_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("db.h"),
+        r#"// @aristo intent("tag")
+struct Tag { int a; };
+// @aristo assume("defined by caller")
+typedef struct Data { int b; } Data;
+// @aristo intent(site="Code", "selected")
+typedef enum { Ok, Bad } Code;
+"#,
+    )
+    .unwrap();
+    let rows = aristo_core::walk::walk_directory(dir.path()).unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, (site, body)) in rows.iter().zip([
+        ("struct Tag", "{ int a; }"),
+        ("struct Data", "{ int b; }"),
+        ("enum Code", "{ Ok, Bad }"),
+    ]) {
+        assert_eq!(row.annotation.site, site);
+        assert_eq!(row.annotation.body_hash, body_hash(body));
+    }
+}
+
+#[test]
+fn shared_headers_allow_c_keywords_and_parameter_lists() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("library.h");
+    for (name, header, body) in [
+        ("copy", "static inline int copy(int new)", "{ return new; }"),
+        ("template", "int template(int n)", "{ return n; }"),
+        ("load", "int load(_Atomic(int) *n)", "{ return *n; }"),
+        ("sum", "int sum(n)\nint n;", "{ return n; }"),
+    ] {
+        let source = format!("typedef struct {{ int (*callback)(int); }} Ops;\n// @aristo intent(\"header\")\n{header} {body}");
+        fs::write(&file, &source).unwrap();
+        let rows = walk_directory(root.path()).unwrap();
+        assert_eq!(rows[0].annotation.site, format!("fn {name}"));
+        assert_eq!(rows[0].annotation.body_hash, body_hash(body));
+        coverage("library.h", &source, 1);
+    }
+}

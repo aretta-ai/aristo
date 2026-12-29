@@ -42,7 +42,7 @@ Use site = "Queue.Ready" before the text to select a method by receiver type.
         )
     },
     counter: Counter::Tree {
-        grammar,
+        grammar: |_| grammar(),
         body,
         skip: |p| p.to_string_lossy().ends_with("_test.go"),
     },

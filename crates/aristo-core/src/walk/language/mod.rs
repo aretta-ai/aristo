@@ -40,7 +40,7 @@ pub struct SourceLanguage {
 pub(super) enum Counter {
     Rust,
     Tree {
-        grammar: fn() -> tree_sitter::Language,
+        grammar: fn(&[u8]) -> tree_sitter::Language,
         body: fn(Node) -> Option<Node>,
         skip: fn(&Path) -> bool,
     },
@@ -73,8 +73,8 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
         strict_utf8: false,
         counter: Counter::Tree {
             grammar: match dialect {
-                TsDialect::TypeScript => || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                TsDialect::Tsx => || tree_sitter_typescript::LANGUAGE_TSX.into(),
+                TsDialect::TypeScript => |_| tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                TsDialect::Tsx => |_| tree_sitter_typescript::LANGUAGE_TSX.into(),
             },
             body: ts_function_body,
             skip: skip_ts_file,
@@ -173,7 +173,7 @@ fn c_function_body(node: Node) -> Option<Node> {
         .filter(|b| b.kind() == "compound_statement")
 }
 
-const C_EXTENSIONS: &[&str] = &["c", "h"];
+const C_EXTENSIONS: &[&str] = &["c"];
 
 pub static LANGUAGES: &[SourceLanguage] = &[
     SourceLanguage {
@@ -211,11 +211,12 @@ pub static LANGUAGES: &[SourceLanguage] = &[
         extract: |s| extract_from_c_source(s).map_err(Into::into),
         strict_utf8: true,
         counter: Counter::Tree {
-            grammar: || tree_sitter_c::LANGUAGE.into(),
+            grammar: |_| tree_sitter_c::LANGUAGE.into(),
             body: c_function_body,
             skip: |_| false,
         },
     },
+    cpp::HEADER,
 ];
 
 #[aristo::intent(

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- headers: .h uses C for C keywords, _Atomic and K&R definitions, while namespaces, classes and templates select C++ for claims and coverage.
+
 - lang: report the first root source filename in lexical order even when the language has more than one grammar.
 
 - C++: detect a CMake project from sources under subdirectories even when the only script at the root is Python.

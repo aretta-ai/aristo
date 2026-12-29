@@ -44,7 +44,7 @@ Use explicit stable ids for overloads. A partial type claim covers one declarati
         )
     },
     counter: Counter::Tree {
-        grammar,
+        grammar: |_| grammar(),
         body,
         skip: |_| false,
     },

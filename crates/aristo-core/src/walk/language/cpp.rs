@@ -58,8 +58,72 @@ Use adjacency for overloads. Macros and build flags are not evaluated.
         )
     },
     counter: Counter::Tree {
-        grammar,
+        grammar: |_| grammar(),
         body: c_function_body,
+        skip: |_| false,
+    },
+};
+
+/// `.h` is shared. Require structural evidence of C++ rather than
+/// treating an identifier such as `new` or `template` as a keyword.
+fn header_grammar(source: &[u8]) -> tree_sitter::Language {
+    let cpp = grammar();
+    let mut parser = tree_sitter::Parser::new();
+    if parser.set_language(&cpp).is_ok()
+        && parser.parse(source, None).is_some_and(|tree| {
+            crate::walk::directive::nodes(tree.root_node()).any(|node| match node.kind() {
+                "namespace_definition"
+                | "template_declaration"
+                | "qualified_identifier"
+                | "linkage_specification"
+                | "friend_declaration"
+                | "access_specifier"
+                | "operator_cast"
+                | "operator_name"
+                | "raw_string_literal"
+                | "reference_declarator" => true,
+                "class_specifier" => node.child_by_field_name("body").is_some(),
+                // C callbacks are pointer fields, not methods.
+                "function_definition" | "field_declaration" | "declaration" => {
+                    crate::walk::extract_c::function_declarator(node).is_some()
+                        && std::iter::successors(node.parent(), Node::parent)
+                            .take_while(|n| {
+                                !matches!(n.kind(), "compound_statement" | "translation_unit")
+                            })
+                            .any(|n| n.kind() == "field_declaration_list")
+                }
+                _ => false,
+            })
+        })
+    {
+        cpp
+    } else {
+        tree_sitter_c::LANGUAGE.into()
+    }
+}
+
+pub(super) const HEADER: SourceLanguage = SourceLanguage {
+    name: "C",
+    extensions: &["h"],
+    syntax: Syntax::C,
+    infer_from_source: true,
+    ignored_dirs: &[],
+    manifest: |_| None,
+    build_output: &[],
+    strict_utf8: true,
+    extract: |source| {
+        if !source.contains(crate::walk::directive::DIRECTIVE_MARKER) {
+            return Ok(Vec::new());
+        }
+        if header_grammar(source.as_bytes()) == grammar() {
+            (LANGUAGE.extract)(source)
+        } else {
+            crate::walk::extract_from_c_source(source).map_err(Into::into)
+        }
+    },
+    counter: Counter::Tree {
+        grammar: header_grammar,
+        body: super::c_function_body,
         skip: |_| false,
     },
 };
