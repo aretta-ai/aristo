@@ -125,7 +125,24 @@ impl WalkOptions {
 /// also skipped.
 const DEFAULT_IGNORED_DIRS: &[&str] = &["target", ".git", ".aristo", "node_modules"];
 
+/// File front-ends can report invalid data without extending the public,
+/// exhaustively matched errors of the standalone source extractors.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum SourceError {
+    #[error(transparent)]
+    Extract(#[from] ExtractError),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 impl SourceLanguage {
+    fn extract_file(&self, path: &Path) -> Result<Vec<ExtractedAnnotation>, SourceError> {
+        match self.read(path)? {
+            Some(source) => (self.extract)(&source),
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Read `path` as source text; `None` when the file can hold no
     /// annotation. For example, `.ts` is
     /// also a video container and a script need not be UTF-8, so a file
@@ -220,16 +237,12 @@ pub fn walk_directory_with(
         if opts.excludes_path(rel_for_glob) {
             continue;
         }
-        let Some(source) = lang.read(abs_path).map_err(|source| FsWalkError::Io {
-            path: abs_path.to_path_buf(),
-            source,
-        })?
-        else {
-            continue;
-        };
-        let annotations = (lang.extract)(&source).map_err(|source| FsWalkError::Parse {
-            path: abs_path.to_path_buf(),
-            source,
+        let annotations = lang.extract_file(abs_path).map_err(|error| {
+            let path = abs_path.to_path_buf();
+            match error {
+                SourceError::Extract(source) => FsWalkError::Parse { path, source },
+                SourceError::Io(source) => FsWalkError::Io { path, source },
+            }
         })?;
 
         if annotations.is_empty() {

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: file readers can diagnose invalid source data without adding variants to the public extraction error type.
+
 - core: comment parsers share name lookup rules so a local declaration cannot hide a public site.
 
 - cli: the file-extension list and default build exclusions for new projects come from the registered parsers.

@@ -55,3 +55,16 @@ fn only_build_products_are_excluded_in_a_new_config() {
     );
     assert!(js.build_output.contains(&"**/dist/**"));
 }
+
+#[test]
+fn clients_can_still_match_all_source_errors() {
+    use aristo_core::walk::{extract_from_c_source, ExtractError};
+    let error = extract_from_c_source("// @aristo intent(invalid)").unwrap_err();
+    let kind = match error {
+        ExtractError::Parse(_) => "Rust",
+        ExtractError::CParse(_) => "C",
+        ExtractError::TsParse(_) => "TypeScript",
+        ExtractError::CInspectInvalid(_) => "inspect",
+    };
+    assert_eq!(kind, "C");
+}
