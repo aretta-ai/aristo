@@ -102,6 +102,37 @@ fn prototype(node: Node) -> Option<Node> {
     Some(outer)
 }
 
+/// Out-of-line method definitions repeat each class template's
+/// parameters. Only the remaining headers belong to the overload.
+fn template_key(node: Node, decl: Node, source: &str) -> String {
+    let mut key = String::new();
+    let mut qualified = decl.child_by_field_name("declarator");
+    let mut owners = 0usize;
+    while let Some(name) = qualified {
+        if name.kind() != "qualified_identifier" {
+            if let Some(args) = name.child_by_field_name("arguments") {
+                key.push_str(&source[args.byte_range()]);
+            }
+            break;
+        }
+        if name
+            .child_by_field_name("scope")
+            .is_some_and(|n| n.kind() == "template_type")
+        {
+            owners += 1;
+        }
+        qualified = name.child_by_field_name("name");
+    }
+    let headers: Vec<_> = std::iter::successors(node.parent(), Node::parent)
+        .take_while(|n| n.kind() == "template_declaration")
+        .filter_map(|n| n.child_by_field_name("parameters"))
+        .collect();
+    for params in &headers[..headers.len().saturating_sub(owners)] {
+        key.push_str(&source[params.byte_range()]);
+    }
+    key
+}
+
 /// Prefer a definition only over a prototype of that very overload.
 /// Keep parameter types, qualifiers and constraints; the spelling of a
 /// parameter name (or its absence) does not affect the overload.
@@ -113,6 +144,7 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
         return comments::exact(node, name, source);
     };
     let mut key = name.to_string();
+    key.push_str(&template_key(node, decl, source));
     key.push_str(&crate::walk::extract_c::declarator_key(
         decl,
         source,
@@ -356,5 +388,22 @@ class Reader { public: int get() const { return 1; } };
         assert_eq!(rows[1].site, "class data::Reader");
         assert_eq!(rows[2].site, "fn data::Box::value");
         assert_eq!(rows[2].body_hash, body_hash("{ return 3; }"));
+    }
+
+    #[test]
+    fn template_and_non_template_calls_are_distinct() {
+        for decls in [
+            "template<class T> int read(int); int read(int) { return 7; }",
+            "struct read {}; int read(int) { return 7; }",
+            "int read(int); template<class T> int read(int) { return 7; }",
+            "template<class T> int read(T x); template<> int read<int>(int x) { return x; }",
+        ] {
+            let src = format!("{decls}\n// @aristo intent(site=\"read\", \"overload\")");
+            let err = (LANGUAGE.extract)(&src).unwrap_err().to_string();
+            assert!(err.contains("line 2: ambiguous"), "{err}");
+        }
+        let src = "template<class T> struct C { void set(T); }; template<class T> void C<T>::set(T x) { apply(x); }\n// @aristo intent(site=\"C::set\", \"set\")";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("{ apply(x); }"));
     }
 }

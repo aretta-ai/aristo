@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: reject a selector shared by a function and a type or a distinct template, while recognizing out-of-line methods of class templates.
+
 - C++: distinguish a claim about a class or namespaced type from a claim about a method inside it.
 
 - C++: reject recovered methods whose enclosing type is lost rather than silently calling them free functions.
