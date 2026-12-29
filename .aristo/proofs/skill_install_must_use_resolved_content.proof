@@ -3,52 +3,189 @@ type = "verified"
 method = "neural"
 produced_at_text_hash = "sha256:cc345a0700f01d353bae50330bb9a76be9cb77846a8458a6c332c9bf7156f96f"
 produced_at_body_hash = "sha256:f6104c6122ae199639c907b793a9879dbecc23e3cb70f83a9f209f03e304dfa6"
-produced_by = "aristo-neural-verifier@v0.0.5"
-attempts = 1
+produced_by = "aristo-neural-verifier@v0.8.4"
+attempts = 3
 property_kind = "invariant"
 
 [verified.proof]
-conclusion = "Both install backends in skills/install.rs (file_copy_install and render_agents_md_block used by agents_md_install) write skill.resolved_content() to disk; the only .content reads in the skills module are inside #[cfg(test)] assertions. The {{SDK_VERSION}} placeholder cannot reach an installed SKILL.md."
+conclusion = "Every bundled skill install and re-pin obtains template text via Skill::resolved_content, never directly from Skill.content. The SDK version is resolved at build version rather than shipped as a literal placeholder."
 
 [[verified.proof.steps]]
 path = "0"
-claim = "Skill::resolved_content returns self.content with {{SDK_VERSION}} replaced by env!(CARGO_PKG_VERSION) — the placeholder-substituting renderer the intent requires install paths to call."
+claim = "The resolver substitutes the build version, and both installation backends use it for every skill they publish."
 relation_to_parent = "decomposes"
+subgoal_paths = [
+    "0.0",
+    "0.1",
+    "0.2",
+]
+
+[[verified.proof.steps.grounds]]
+kind = "composition"
+reason = "The substitution in 0.0 applies to every write because 0.1 exhausts the entry points and 0.2 traces each backend to the resolver."
+
+[[verified.proof.steps]]
+path = "0.0"
+claim = "The raw template can contain {{SDK_VERSION}}. The resolver replaces every occurrence with the CLI's compile-time package version, shared with the SDK."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/mod.rs"
+lines = "74-75"
+code_text_hash = "sha256:d824c319a05107ceff710981ab006d6d4a1895511db4e221b31b6038625577a8"
+reason = "The authoring body embeds the Markdown template directly."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/aristo-authoring.md"
+lines = "2-5"
+code_text_hash = "sha256:88cc196e1ddbf239b0c8341b8fb1fbe6cbca2896ac56fe1be10e8f88362245a2"
+reason = "The raw sdk_version field is a literal {{SDK_VERSION}}, not a release number."
 
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/skills/mod.rs"
 lines = "47-50"
 code_text_hash = "sha256:e81626dcba069939a1804f0b983767f17c3ef169d7f6f51236cc0a93af5df365"
-reason = 'fn resolved_content body: self.content.replace("{{SDK_VERSION}}", env!("CARGO_PKG_VERSION"))'
+reason = 'str::replace on self.content substitutes env!("CARGO_PKG_VERSION") for all matches without a conditional or fallback.'
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/Cargo.toml"
+lines = "1-4"
+code_text_hash = "sha256:17d85f286690e4f9b4f251d6e3091fd6564763316f1b4dd5802b5113e9d8dd1f"
+reason = "The CLI inherits its package version from the workspace."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo/Cargo.toml"
+lines = "1-4"
+code_text_hash = "sha256:e51cd062720fdcaf6daa563cfceaba94286eb0566048410e727e5077175d3a4e"
+reason = "The SDK inherits the same workspace version."
 
 [[verified.proof.steps]]
-path = "1"
-claim = "file_copy_install computes let resolved = skill.resolved_content() and uses resolved for the existence-comparison and both fs::write calls — the raw skill.content field is never read."
+path = "0.1"
+claim = "Fresh installs, single-agent updates and bulk healing all select from the same two backends. Scope changes the root, not the template source."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
+kind = "intent"
+id = "install_skills_scope_symmetry"
+at_text_hash = "sha256:1d1aaa192a0920902c986e87c579c9161c8d233122f42fb3f6dc5aead05f480e"
+relation = "instantiates"
+reason = "The same per-skill progression applies under either destination root."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "110-118"
+code_text_hash = "sha256:f932b91fcca5b71dc8d1e4a94c4dc9b4181d94e2cff27d8c47eb851bff66efe2"
+reason = "The update flag selects targeted re-pin or bulk healing."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "123-142"
+code_text_hash = "sha256:5586f641c4a15351865b5f976eb630b0a2ec9354909a7b5fbe573cf12ed35c8e"
+reason = "The exhaustive fresh-install match routes Claude Code, Cursor and Antigravity to file copy, and Codex and OpenCode to AGENTS.md."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "577-591"
+code_text_hash = "sha256:622619cb5d5562c2d3a96d44b334e5327f7c8538a50f3e587ef6d6a1c6f7017a"
+reason = "Targeted re-pin uses precisely those two helpers."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "614-614"
+code_text_hash = "sha256:470c5c7f1efd9e908d9518e7945b618942bc3227ad2895314991eabde8ab0b93"
+reason = "Bulk update delegates its selected roots to update_scopes."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "641-657"
+code_text_hash = "sha256:3b67138d5fd9c83901f526a9ccf8b6a52e8cc381677db682d567838910392606"
+reason = "Every non-skipped agent in each scope goes through the same exhaustive dispatch."
+
+[[verified.proof.steps]]
+path = "0.2"
+claim = "For each backend the bytes contributed by a bundled Skill come from the resolved string; no backend reads its content field directly."
+relation_to_parent = "decomposes"
+subgoal_paths = [
+    "0.2.0",
+    "0.2.1",
+]
+
+[[verified.proof.steps.grounds]]
+kind = "composition"
+reason = "The file and block cases cover all the dispatch arms."
+
+[[verified.proof.steps]]
+path = "0.2.0"
+claim = "File-copy installs compare and write only resolved bytes."
 relation_to_parent = "decomposes"
 
 [[verified.proof.steps.grounds]]
 kind = "code"
-file = "crates/aristo-cli/src/skills/install.rs"
-lines = "49-65"
-code_text_hash = "sha256:0933cf0520b6efbc08dddd9e74053437ea1834cee34e719373234762da117247"
-reason = "fn file_copy_install body uses resolved variable throughout."
-
-[[verified.proof.steps]]
-path = "2"
-claim = "render_agents_md_block (called by agents_md_install) pushes s.resolved_content().trim() for each skill — no raw .content read."
-relation_to_parent = "composes"
-
-[[verified.proof.steps.grounds]]
-kind = "code"
-file = "crates/aristo-cli/src/skills/install.rs"
-lines = "169-184"
-code_text_hash = "sha256:4ec866c04501ef1cdab76a85a2b5adbdcd6dda2275e0620d0e168c645ff8043f"
-reason = "render_agents_md_block uses s.resolved_content() in the body assembly."
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "214-218"
+code_text_hash = "sha256:bb7057b53c25fe21171605dd01d37d041478ef962ec0499f60af7dea0ff028d2"
+reason = "The loop passes each bundled Skill to file_copy_install."
 
 [[verified.proof.steps.grounds]]
 kind = "intent"
 id = "file_copy_install_idempotent"
 at_text_hash = "sha256:9d55a360851940c42db8f6e63a069feac1129fe8a8d44ff5e377a771b671b61e"
-relation = "composes"
-reason = "Sibling intent confirms file_copy_install is the load-bearing site for the file-copy backend."
+relation = "instantiates"
+reason = "The no-write case is an identical repeat, distinct from creating or updating the target."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/install.rs"
+lines = "54-65"
+code_text_hash = "sha256:e69d5148ed6cd10fbabd2db509045e3a05f36a6295878ada66e504a8b19e1da4"
+reason = "The comparison and both fs::write calls use the single result of skill.resolved_content()."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/install.rs"
+lines = "289-300"
+code_text_hash = "sha256:bbe1a4ad0a1d223752873bf4284cf97e4d4a27d2a1a988cee7ab34adf112adf5"
+reason = "The regression test reads the installed SKILL.md and checks both absence of the token and the exact build-version field."
+
+[[verified.proof.steps]]
+path = "0.2.1"
+claim = "AGENTS.md creation, append and replacement all use the same rendered block of resolved skills."
+relation_to_parent = "decomposes"
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/commands/install_skills.rs"
+lines = "252-257"
+code_text_hash = "sha256:749555b910aae489d8f21e2e7ea13575911fd6d74a9a5da7d906c0696ebdae49"
+reason = "The block installer receives references to the bundled skills, not preselected raw strings."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/install.rs"
+lines = "241-251"
+code_text_hash = "sha256:89fe93a973169d3f9e497454cc7756e1efdb7a0429e63135967a6e1bb205c026"
+reason = "Each heading uses the skill name and each body uses s.resolved_content().trim()."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/install.rs"
+lines = "166-175"
+code_text_hash = "sha256:afec463bd1dca2875091b06a3328d8795ba7c9aa13fdea15cdf31d1b16657897"
+reason = "Creation writes the block produced by render_agents_md_block."
+
+[[verified.proof.steps.grounds]]
+kind = "code"
+file = "crates/aristo-cli/src/skills/install.rs"
+lines = "177-201"
+code_text_hash = "sha256:c3be03f833bb82ff5cb44c01a9c26aad9ada38199e7feb841d4af3123b642e9f"
+reason = "Replacement inserts the trimmed new block; append inserts the new block. An equal result skips the write."
