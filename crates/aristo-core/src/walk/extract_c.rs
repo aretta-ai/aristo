@@ -272,13 +272,10 @@ fn build_c_annotation(
     ))
 }
 
-/// Walk a function body recursively for statement-form directives — the C
-/// analog of Rust's `intent_stmt!`. A directive attaches to the statement on
-/// the line directly below it, with the enclosing function as its `site` and
-/// `CoveredRegion::Statement`. A directive carrying `site` still resolves to
-/// the named top-level item, exactly as at file scope.
+/// Read each claim in this body once. A named selector still resolves
+/// at file scope; an adjacent expression fragment is not a statement.
 fn walk_stmt_directives(
-    block: &Node,
+    body: &Node,
     enclosing_site: &str,
     items: &[CItem],
     by_name: &HashMap<String, usize>,
@@ -286,87 +283,47 @@ fn walk_stmt_directives(
     claims: &[Claim],
     found: &mut Vec<ExtractedAnnotation>,
 ) {
-    if block.kind() == "function_definition" {
-        return;
-    }
-    let mut run: Vec<&Claim> = Vec::new();
-    let mut cursor = block.walk();
-    // `named_children` skips the `{ } ;` punctuation tokens, so every
-    // non-comment child here is a real statement / declaration.
-    for child in block.named_children(&mut cursor) {
-        if child.kind() == "comment" {
-            if let Some(dir) = claim_at(claims, child) {
-                if let Some(last) = run.last() {
-                    if child.start_position().row != last.last.end_position().row + 1 {
-                        resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
-                        run.clear();
-                    }
-                }
-                run.push(dir);
-            }
+    let first = claims.partition_point(|d| d.first.start_byte() < body.start_byte());
+    for d in claims[first..]
+        .iter()
+        .take_while(|d| d.first.start_byte() < body.end_byte())
+    {
+        if std::iter::successors(d.first.parent(), Node::parent)
+            .find(|n| n.kind() == "function_definition")
+            != body.parent()
+        {
+            continue;
+        }
+        let annotation = if let Some(name) = &d.site {
+            by_name
+                .get(name)
+                .and_then(|&idx| build_c_annotation(d, &items[idx], d.line, source))
         } else {
-            resolve_stmt_run(
-                &run,
-                Some(child),
-                enclosing_site,
-                items,
-                by_name,
-                source,
-                found,
-            );
-            run.clear();
-            // Descend so directives nested in loop / if / block bodies attach too.
-            walk_stmt_directives(
-                &child,
-                enclosing_site,
-                items,
-                by_name,
-                source,
-                claims,
-                found,
-            );
+            d.adjacent()
+                .ok()
+                .filter(|n| n.end_byte() <= body.end_byte())
+                .filter(|n| is_statement(*n))
+                .and_then(|n| build_c_stmt_annotation(d, &n, enclosing_site, d.line, source))
+        };
+        if let Some(ann) = annotation {
+            found.push(ann);
         }
     }
-    resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
 }
 
-/// Resolve a run of in-body directives: `site` ones to their named top-level
-/// item, the rest by adjacency to `stmt` (the statement directly below the
-/// run, when it is on the next line).
-fn resolve_stmt_run(
-    run: &[&Claim],
-    stmt: Option<Node>,
-    enclosing_site: &str,
-    items: &[CItem],
-    by_name: &HashMap<String, usize>,
-    source: &str,
-    found: &mut Vec<ExtractedAnnotation>,
-) {
-    let Some(last) = run.last() else {
-        return;
-    };
-    let adjacent = stmt.filter(|s| s.start_position().row == last.last.end_position().row + 1);
-    for pending in run {
-        let line = pending.line;
-        match &pending.site {
-            Some(name) => {
-                if let Some(&idx) = by_name.get(name) {
-                    if let Some(ann) = build_c_annotation(pending, &items[idx], line, source) {
-                        found.push(ann);
-                    }
-                }
-            }
-            None => {
-                if let Some(stmt) = adjacent {
-                    if let Some(ann) =
-                        build_c_stmt_annotation(pending, &stmt, enclosing_site, line, source)
-                    {
-                        found.push(ann);
-                    }
-                }
-            }
-        }
-    }
+fn is_statement(node: Node) -> bool {
+    !node.has_error()
+        && (node.kind().ends_with("_statement")
+            || matches!(
+                node.kind(),
+                "declaration"
+                    | "type_definition"
+                    | "struct_specifier"
+                    | "union_specifier"
+                    | "enum_specifier"
+                    | "preproc_if"
+                    | "preproc_ifdef"
+            ))
 }
 
 /// Build a statement-form annotation: covered region is the whole statement's
@@ -1361,6 +1318,40 @@ int beta(void) { return 0; }
     }
 
     // ─── statement-form directives (C-2): the intent_stmt analog ─────────
+
+    #[test]
+    fn statements_are_not_expression_fragments() {
+        for rest in [
+            "return call(\n// @aristo intent(\"no\")\nx);",
+            "return\n// @aristo intent(\"no\")\nx * 2;",
+            "int y;\n// @aristo intent(\"no\")\nreturn +;",
+        ] {
+            let src = format!("int f(int x) {{ {rest} }}");
+            assert!(
+                extract_from_c_source(&src)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("line 2:"),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_declarations_and_conditional_statements_stay_with_their_owner() {
+        let src = "int f(void) {\n#if FEATURE\n// @aristo intent(\"alias\")\ntypedef int Value;\n// @aristo intent(\"proto\")\nextern Value read(void);\n// @aristo intent(\"read\")\nreturn read();\n#else\nreturn 0;\n#endif\n}";
+        let rows = extract(src);
+        assert_eq!(rows.len(), 3);
+        for (row, text) in rows.iter().zip([
+            "typedef int Value;",
+            "extern Value read(void);",
+            "return read();",
+        ]) {
+            assert_eq!(row.covered_region, CoveredRegion::Statement);
+            assert_eq!(row.site, "fn f");
+            assert_eq!(row.body_hash, crate::hash::body_hash(text));
+        }
+    }
 
     #[test]
     fn extracts_stmt_directive_before_a_loop() {

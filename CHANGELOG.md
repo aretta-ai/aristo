@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: a statement claim covers the actual declaration or statement, including local typedefs under #if, never an argument or expression fragment.
+
 - core: keep site selection in the shared comment grammar and out of the Rust macro arguments.
 
 - C: ordinary comments may follow a claim. Continued arguments use the same lexer as TypeScript, keeping the opening line for diagnostics.
