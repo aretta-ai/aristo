@@ -49,23 +49,29 @@ go run scripts/source-oracle/go_probe.go /path/to/cobra-1.9.1 "$dest"
 python3 scripts/source-oracle/check.py target/debug/aristo "$dest"
 ```
 
-## C / libclang
+## C and C++ / libclang
 
 Use a Clang installation (including standard headers) and Python 3.11+
 with `libclang==18.1.1`. `clang_test.py` exercises the comparator fixtures
 with and without preprocessing. These commands check the library files of
-cJSON v1.7.19.
+cJSON v1.7.19 and tinyxml2 10.0.0 (including inline definitions in `.h`).
+
 ```sh
 src=/path/to/checkouts
 dest=$(mktemp -d)
 python3 -B scripts/source-oracle/clang_test.py
 python3 -B scripts/source-oracle/clang_probe.py --preprocessed "$dest/c" \
   "$src/cJSON-1.7.19/cJSON.c" "$src/cJSON-1.7.19/cJSON_Utils.c"
+python3 -B scripts/source-oracle/clang_probe.py --preprocessed "$dest/cpp" \
+  "$src/tinyxml2-10.0.0/tinyxml2.cpp" "$src/tinyxml2-10.0.0/tinyxml2.h"
 python3 -B scripts/source-oracle/check.py target/debug/aristo "$dest/c"
+python3 -B scripts/source-oracle/check.py target/debug/aristo "$dest/cpp"
 ```
 
 `--preprocessed` injects into Clang's expanded output, not the raw source.
 The probe checks that the same definitions are present in the same order,
 excluding included declarations. Omit the flag to exercise raw source. Aristo
 itself does not expand macros; a macro in a syntactically significant position
-may cause a file-level diagnostic.
+can obscure the owner of a method. For example a class declaration with
+`TINYXML2_LIB` may have no recoverable name, resulting in a diagnostic.
+The comparison compiles `.h` as C++.

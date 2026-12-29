@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++ comparison: check qualified names and implementation bytes in headers and source files against libclang.
+
 - headers: .h uses C for C keywords, _Atomic and K&R definitions, while namespaces, classes and templates select C++ for claims and coverage.
 
 - lang: report the first root source filename in lexical order even when the language has more than one grammar.
