@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- authoring: use the target file's syntax sheet for comment claims, including Python's hash comments.
+
 - Python: compare a target's indentation to the opening comment, not its continuation. Ignore a leading BOM and examples inside docstrings.
 
 - Python: CLI tests now cover project detection and drift after editing a decorated function.
