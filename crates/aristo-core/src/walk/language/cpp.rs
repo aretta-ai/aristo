@@ -44,13 +44,17 @@ Use adjacency for overloads. Macros and build flags are not evaluated.
     build_output: &["**/build/**", "**/cmake-build-*/**"],
     strict_utf8: false,
     extract: |s| {
+        let context = std::cell::OnceCell::new();
         comments::extract(
             s,
             "C++",
             grammar(),
             Style::C,
             adjacent,
-            &region,
+            &|node, source| {
+                let context = context.get_or_init(|| Context::from_node(node, source));
+                region(node, source, context)
+            },
             &comments::Selector {
                 normalize: str::to_owned,
                 identify: selector,
@@ -250,7 +254,100 @@ fn selector(node: Node, name: &str, source: &str) -> (String, Vec<String>) {
     (key, vec![name.to_owned()])
 }
 
-fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
+#[derive(Default)]
+struct Context {
+    uncertain: std::collections::HashSet<usize>,
+    aliases: std::collections::HashMap<String, String>,
+}
+
+impl Context {
+    fn from_node(node: Node, source: &str) -> Self {
+        let root = std::iter::successors(Some(node), Node::parent)
+            .last()
+            .unwrap();
+        let mut context = Self {
+            uncertain: crate::walk::extract_c::uncertain_functions(root, source),
+            ..Self::default()
+        };
+        let mut namespaces = std::collections::HashSet::new();
+        for part in crate::walk::directive::nodes(root).filter(|n| {
+            matches!(
+                n.kind(),
+                "namespace_definition"
+                    | "namespace_alias_definition"
+                    | "class_specifier"
+                    | "struct_specifier"
+                    | "union_specifier"
+            )
+        }) {
+            let (Some(name), Some(mut parts)) =
+                (part.child_by_field_name("name"), scope(part, source))
+            else {
+                continue;
+            };
+            let name = &source[name.byte_range()];
+            match part.kind() {
+                "namespace_definition" => {
+                    parts.push(name);
+                    namespaces.insert(parts.join("::"));
+                }
+                "namespace_alias_definition" => {
+                    let Some(target) = part.named_child(part.named_child_count().saturating_sub(1))
+                    else {
+                        continue;
+                    };
+                    let raw = &source[target.byte_range()];
+                    let mut destination = raw.trim_start_matches("::").to_owned();
+                    if !raw.starts_with("::") {
+                        for depth in (1..=parts.len()).rev() {
+                            let local = format!("{}::{raw}", parts[..depth].join("::"));
+                            if namespaces.contains(&local) {
+                                destination = local;
+                                break;
+                            }
+                        }
+                    }
+                    parts.push(name);
+                    let alias = parts.join("::");
+                    namespaces.insert(alias.clone());
+                    context
+                        .aliases
+                        .insert(alias, context.canonical(&destination));
+                }
+                _ => {
+                    // An inline namespace may be omitted on an out-of-line
+                    // definition, but the declaring type retains its owner.
+                    let Some(ns) = part.parent().and_then(|p| p.parent()) else {
+                        continue;
+                    };
+                    if ns.kind() == "namespace_definition"
+                        && ns.child(0).is_some_and(|n| n.kind() == "inline")
+                    {
+                        let full = format!("{}::{name}", parts.join("::"));
+                        parts.pop();
+                        parts.push(name);
+                        context.aliases.insert(parts.join("::"), full);
+                    }
+                }
+            }
+        }
+        context
+    }
+
+    fn canonical(&self, name: &str) -> String {
+        for (i, _) in name.rmatch_indices("::") {
+            if let Some(actual) = self.aliases.get(&name[..i]) {
+                return format!("{actual}{}", &name[i..]);
+            }
+        }
+        self.aliases
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_owned())
+    }
+}
+
+fn region<'t>(node: Node<'t>, source: &str, context: &Context) -> Option<Target<'t>> {
     let (owner, kind, body) = if let Some(body) = c_function_body(node) {
         (node, CoveredRegion::Function, body)
     } else if let Some(signature) = prototype(node) {
@@ -280,6 +377,9 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
     } else {
         return None;
     };
+    if context.uncertain.contains(&owner.id()) {
+        return None;
+    }
     let mut names = scope(owner, source)?;
 
     let (_, mut n) = declarator(owner)?;
@@ -295,6 +395,9 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
             "qualified_identifier" => {
                 if let Some(scope) = n.child_by_field_name("scope") {
                     names.push(identifier(scope, source)?);
+                } else {
+                    // A leading :: restarts lookup at global scope, including in friends.
+                    names.clear();
                 }
                 n.child_by_field_name("name")?
             }
@@ -306,7 +409,11 @@ fn region<'t>(node: Node<'t>, source: &str) -> Option<Target<'t>> {
             _ => return None,
         }
     }
-    Some((format!("fn {}", names.join("::")), kind, body))
+    Some((
+        format!("fn {}", context.canonical(&names.join("::"))),
+        kind,
+        body,
+    ))
 }
 
 // Recovery can spend a class's closing brace on a method, leaving later
@@ -359,7 +466,17 @@ fn scope<'s>(owner: Node, source: &'s str) -> Option<Vec<&'s str>> {
                         .child_by_field_name("declarator")
                         .filter(|n| n.kind() == "type_identifier")
                 })?;
-                names.push(identifier(name, source)?);
+                let start = names.len();
+                let mut part = name;
+                while part.kind() == "qualified_identifier" {
+                    if let Some(owner) = part.child_by_field_name("scope") {
+                        names.push(identifier(owner, source)?);
+                    }
+                    part = part.child_by_field_name("name")?;
+                }
+                names.push(identifier(part, source)?);
+                // The outer walk builds the owner path inside out.
+                names[start..].reverse();
             }
             "function_definition" | "lambda_expression" => return None,
             _ => {}
@@ -378,6 +495,34 @@ fn identifier<'s>(n: Node, source: &'s str) -> Option<&'s str> {
 mod tests {
     use super::*;
     use crate::hash::body_hash;
+
+    #[test]
+    fn inline_namespace_members_keep_their_declaring_owner() {
+        let src = "namespace api { inline namespace v2 { struct Box { int read(); }; } int Box::read() {return 2;} }\n// @aristo intent(site=\"api::v2::Box::read\", \"read\")";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("{return 2;}"));
+    }
+
+    #[test]
+    fn a_qualified_owner_cannot_steal_a_sibling_declaration() {
+        for (decls, site, expected) in [
+            ("struct A { struct B; }; struct B { int read(); }; struct A::B { int read() { return 1; } };", "B::read", "int read();"),
+            ("namespace A { struct B { int read(); }; } namespace X = A; int X::B::read() { return 1; }", "A::B::read", "{ return 1; }"),
+        ] {
+            let src = format!("{decls}\n// @aristo intent(site=\"{site}\", \"read\")");
+            let rows = (LANGUAGE.extract)(&src).unwrap();
+            assert_eq!(rows[0].body_hash, body_hash(expected), "{src}");
+        }
+        let src = "struct A { struct B; }; struct A::B {\n// @aristo intent(\"nested\")\nint read() { return 1; } };";
+        assert_eq!((LANGUAGE.extract)(src).unwrap()[0].site, "fn A::B::read");
+    }
+
+    #[test]
+    fn a_macro_name_does_not_identify_a_cpp_function() {
+        let src = "#define DECLARE(n) n(int x)\n// @aristo intent(\"read\")\nint DECLARE(read) {return x;}";
+        let err = (LANGUAGE.extract)(src).unwrap_err().to_string();
+        assert!(err.contains("line 2:"), "{err}");
+    }
 
     #[test]
     fn the_named_owner_is_not_the_lexical_parent() {

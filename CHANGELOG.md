@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: qualified nested types, namespace aliases, inline namespaces and global friends keep their original owners, and macro-generated functions cannot steal a claim.
+
 - C++: recheck cached header claims when an upgrade adds C++ method and overload lookup to .h files.
 
 - C++: document qualified names, overloaded declarations and how shared headers select a grammar.
