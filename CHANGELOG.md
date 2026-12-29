@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: a macro in a different conditional branch no longer hides a literal function declaration.
+
 - C: claims now account for tags declared alongside objects or aliases and report a second unresolved block on the same line.
 
 - C: diagnose out-of-line methods in headers when C syntax recovery drops their qualified owner.

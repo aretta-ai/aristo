@@ -881,11 +881,25 @@ fn type_keyword(spec: &Node) -> Option<&'static str> {
     }
 }
 
+// The two tokens occur in source order. A definition in the true arm
+// of a guard cannot expand a name inside its #elif or #else arm.
+fn can_expand(definition: Node, token: Node) -> bool {
+    std::iter::successors(definition.parent(), Node::parent).all(|guard| {
+        !guard
+            .child_by_field_name("alternative")
+            .is_some_and(|other| {
+                definition.end_byte() <= other.start_byte()
+                    && other.start_byte() <= token.start_byte()
+                    && token.end_byte() <= other.end_byte()
+            })
+    })
+}
+
 /// Tree-sitter sees the source before line splicing and macro expansion.
 /// Keep the affected declarations out of both the item and statement walks.
 /// An export qualifier is harmless; expanding the declarator itself is not.
 pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
-    let mut macros = HashMap::new();
+    let mut macros: HashMap<&str, Vec<Node>> = HashMap::new();
     let mut uncertain = std::collections::HashSet::new();
     if !source.contains(['#', '\\']) {
         return uncertain;
@@ -894,10 +908,20 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
                 if let Some(name) = part.child_by_field_name("name") {
-                    macros.insert(
-                        &source[name.byte_range()],
-                        part.kind() == "preproc_function_def",
-                    );
+                    macros
+                        .entry(&source[name.byte_range()])
+                        .or_default()
+                        .push(part);
+                }
+            }
+            "preproc_call" if part.parent() == Some(root) => {
+                if let (Some(directive), Some(arg)) = (
+                    part.child_by_field_name("directive"),
+                    part.child_by_field_name("argument"),
+                ) {
+                    if &source[directive.byte_range()] == "#undef" {
+                        macros.remove(source[arg.byte_range()].trim());
+                    }
                 }
             }
             "identifier" | "field_identifier" => {
@@ -911,14 +935,15 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
                         .strip_prefix("\\\n")
                         .or_else(|| after.strip_prefix("\\\r\n"))
                         .is_some_and(|s| s.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
-                let invoked = macros
-                    .get(&source[part.byte_range()])
-                    .is_some_and(|function| {
-                        !function
+                let invoked = macros.get(&source[part.byte_range()]).is_some_and(|defs| {
+                    defs.iter().any(|&def| {
+                        (def.kind() == "preproc_def"
                             || part
                                 .parent()
-                                .is_some_and(|n| n.kind() == "function_declarator")
-                    });
+                                .is_some_and(|n| n.kind() == "function_declarator"))
+                            && can_expand(def, part)
+                    })
+                });
                 if !invoked && !spliced {
                     continue;
                 }
@@ -1003,6 +1028,19 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn macro_visibility_ends_at_an_exclusive_branch_or_an_unconditional_undef() {
+        for source in [
+            "#if MS\n#define WRITE _write\n#elif OLD\n#define WRITE(name) name\n#else\nint WRITE(void) {return 1;}\n#endif",
+            "#define WRITE _write\n#undef WRITE\nint WRITE(void) {return 1;}",
+        ] {
+            let mut parser = Parser::new();
+            parser.set_language(&tree_sitter_c::LANGUAGE.into()).unwrap();
+            let tree = parser.parse(source, None).unwrap();
+            assert!(uncertain_functions(tree.root_node(), source).is_empty(), "{source}");
+        }
     }
 
     #[test]
