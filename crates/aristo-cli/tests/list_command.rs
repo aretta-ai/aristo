@@ -52,6 +52,11 @@ fn empty_workspace_lists_zero_with_message() {
         .assert()
         .success()
         .stdout(contains("0 annotations"));
+    aristo_in(tmp.path())
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stdout("[]\n");
 }
 
 #[test]
@@ -145,6 +150,90 @@ fn json_output_is_an_array_of_records() {
     // there's a third record with kind=assume.
     let kinds: Vec<&str> = arr.iter().map(|v| v["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds.iter().filter(|k| **k == "assume").count(), 1);
+}
+
+fn json_in(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let output = aristo_in(dir).args(args).assert().success();
+    serde_json::from_slice(&output.get_output().stdout).unwrap()
+}
+
+#[test]
+fn json_lines_ignore_line_markers_in_quoted_method_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    fs::write(
+        tmp.path().join("pick.ts"),
+        r#"class Pick {
+  // @aristo intent("First", id = "first")
+  "x (line 99)"() {}
+  // @aristo intent("Second", id = "second")
+  "x (line y)"() {}
+}"#,
+    )
+    .unwrap();
+
+    let rows = json_in(tmp.path(), &["list", "--json"]);
+    let shown = ["first", "second"].map(|id| json_in(tmp.path(), &["show", "--json", id]));
+    assert_eq!(rows, serde_json::json!(shown));
+    assert_eq!(shown.map(|row| row["line"].as_u64()), [Some(2), Some(4)]);
+
+    let by_line = json_in(tmp.path(), &["show", "--json", "pick.ts:2"]);
+    let by_name = json_in(tmp.path(), &["show", "--json", "fn Pick.x (line 99)"]);
+    assert_eq!([&by_line["id"], &by_name["id"]], ["first", "first"]);
+    let graph = aristo_in(tmp.path())
+        .args(["graph", "--filter", "file=pick.ts:4-4"])
+        .assert()
+        .success();
+    let graph = String::from_utf8_lossy(&graph.get_output().stdout);
+    assert!(graph.contains("second[") && !graph.contains("first["));
+}
+
+#[test]
+fn list_json_matches_show_for_intents_and_assumes() {
+    let directives = r#"// @aristo intent("Adds one", id = "increment", verify = "test")
+// @aristo assume("Input fits", id = "bounds", parent = "increment")"#;
+    let rust = r#"#[aristo::intent("Adds one", id = "increment", verify = "test")]
+#[aristo::assume("Input fits", id = "bounds", parent = "increment")]
+fn inc(n: i32) -> i32 { n + 1 }"#;
+    for (file, source) in [
+        ("inc.rs", rust.to_owned()),
+        (
+            "inc.c",
+            format!("{directives}\nint inc(int n) {{ return n + 1; }}"),
+        ),
+        (
+            "inc.ts",
+            format!("{directives}\nfunction inc(n: number) {{ return n + 1; }}"),
+        ),
+        (
+            "inc.js",
+            format!("{directives}\nfunction inc(n) {{ return n + 1; }}"),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        aristo_in(tmp.path()).arg("init").assert().success();
+        fs::write(tmp.path().join(file), source).unwrap();
+        let json = |args: &[&str]| json_in(tmp.path(), args);
+
+        let rows = json(&["list", "--json"]);
+        assert_eq!(rows.as_array().unwrap().len(), 2, "{file}");
+        for (i, id) in ["bounds", "increment"].into_iter().enumerate() {
+            let mut shown = json(&["show", "--json", id]);
+            shown.as_object_mut().unwrap().remove("children");
+            assert_eq!(rows[i], shown, "{file}: {id}");
+            assert_eq!(rows[i]["covered_region"], "function");
+            assert!(rows[i]["text_hash"].is_string());
+            assert!(rows[i]["body_hash"].is_string());
+        }
+        assert_eq!(rows[0]["line"], 2);
+        assert_eq!(rows[0]["text"], "Input fits");
+        assert_eq!(rows[1]["line"], 1);
+        assert_eq!(rows[1]["text"], "Adds one");
+        assert_eq!(
+            json(&["list", "--json", "--filter", "parent=increment"]),
+            serde_json::json!([rows[0]])
+        );
+    }
 }
 
 #[test]
