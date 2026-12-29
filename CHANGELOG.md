@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: attach hash-comment claims to classes, decorated, async or nested functions and in-function statements; hash the exact suite tokens.
+
 - Python: Aristo now includes the Python parser without needing an interpreter on the host.
 
 - core: reuse the TypeScript last-token rule for comment grammars with different line prefixes.

@@ -17,6 +17,15 @@ pub(super) struct Selector {
     pub identify: fn(Node, &str, &str) -> (String, Vec<String>),
 }
 
+pub(super) const EXACT: Selector = Selector {
+    normalize: str::to_owned,
+    identify: exact,
+};
+
+pub(super) fn exact(_: Node, name: &str, _: &str) -> (String, Vec<String>) {
+    (name.to_owned(), vec![name.to_owned()])
+}
+
 pub(super) fn extract(
     source: &str,
     language: &'static str,

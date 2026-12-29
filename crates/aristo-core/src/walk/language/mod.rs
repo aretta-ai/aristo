@@ -3,6 +3,7 @@
 
 mod comments;
 mod csharp;
+mod python;
 
 use super::count::{skip_ts_file, ts_function_body};
 use super::fs::SourceError;
@@ -162,6 +163,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     typescript(TsDialect::TypeScript),
     typescript(TsDialect::Tsx),
     csharp::LANGUAGE,
+    python::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,

@@ -1,0 +1,184 @@
+//! Python hash comments describe the following definition or statement.
+
+use super::comments::{self, Target};
+use super::{Counter, SourceLanguage};
+use crate::index::CoveredRegion;
+use crate::walk::directive::Style;
+use tree_sitter::Node;
+
+pub(super) const LANGUAGE: SourceLanguage = SourceLanguage {
+    name: "Python",
+    extensions: &["py"],
+    syntax: super::Syntax::Inline(
+        r#"# Aristo annotation syntax — Python
+
+# @aristo assume("The cache is initialized.")
+# @aristo intent("Keeps only positive values.", verify = "neural", id = "positive")
+@cache
+def positive(value):
+    return value > 0
+
+Use consecutive # lines before the decorators, class, function or statement.
+Select a definition in the same file with site = "Service.handle" before the text.
+"#,
+    ),
+    infer_from_source: true,
+    manifest: |root| {
+        [
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "requirements.txt",
+        ]
+        .into_iter()
+        .find(|p| root.join(p).is_file())
+        .map(String::from)
+    },
+    build_output: &[
+        "**/.venv/**",
+        "**/venv/**",
+        "**/build/**",
+        "**/dist/**",
+        "**/__pycache__/**",
+    ],
+    strict_utf8: false,
+    extract: |s| {
+        comments::extract(
+            s,
+            "Python",
+            grammar(),
+            Style::Hash,
+            adjacent,
+            &region,
+            &comments::EXACT,
+        )
+    },
+    counter: Counter::Tree {
+        grammar,
+        body,
+        skip: |p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("test_")
+                || name.ends_with("_test.py")
+                || p.iter().any(|part| part == "tests")
+        },
+    },
+};
+
+fn grammar() -> tree_sitter::Language {
+    tree_sitter_python::LANGUAGE.into()
+}
+
+fn body(n: Node) -> Option<Node> {
+    if n.kind() != "function_definition" {
+        return None;
+    }
+    n.child_by_field_name("body")
+}
+
+// A leading comment in a suite precedes the block in the concrete tree.
+// Never follow a trailing comment through an implicit dedent.
+fn adjacent<'t>(last: Node<'t>, mut n: Node<'t>, _: &str) -> Option<Node<'t>> {
+    if n.kind() == "block" {
+        n = n.named_child(0)?;
+    }
+    if n.start_position().column != last.start_position().column {
+        return None;
+    }
+    if n.kind() == "decorated_definition" {
+        let mut previous = n.named_child(0)?;
+        while let Some(child) = previous.next_named_sibling() {
+            if child.start_position().row > previous.end_position().row + 1 {
+                return None;
+            }
+            previous = child;
+        }
+        if n.has_error() {
+            return None;
+        }
+        n = n.child_by_field_name("definition")?;
+    }
+    Some(n)
+}
+
+fn region<'t>(n: Node<'t>, source: &str) -> Option<Target<'t>> {
+    use CoveredRegion::*;
+    let (prefix, kind, body, owner) = match n.kind() {
+        "function_definition" => ("fn", Function, body(n)?, n),
+        "class_definition" => ("class", Type, n.child_by_field_name("body")?, n),
+        k if k.ends_with("_statement") => {
+            let owner = std::iter::successors(n.parent(), Node::parent)
+                .find(|item| item.kind() == "function_definition")?;
+            ("fn", Statement, n, owner)
+        }
+        _ => return None,
+    };
+    let mut names = Vec::new();
+    for item in std::iter::successors(Some(owner), Node::parent) {
+        if matches!(item.kind(), "function_definition" | "class_definition") {
+            names.push(source.get(item.child_by_field_name("name")?.byte_range())?);
+        }
+    }
+    names.reverse();
+    Some((format!("{prefix} {}", names.join(".")), kind, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hash::body_hash;
+
+    #[test]
+    fn decorated_members_and_nested_sites_hash_only_their_suites() {
+        let source = r##"
+s = """
+# @aristo intent("not code")
+"""
+# @aristo assume("shape")
+@record
+class Service:
+    # @aristo intent("handler")
+    @staticmethod
+    async def handle(x):
+        # @aristo intent("local")
+        def inner(n): return n + 1
+        if x:
+            # @aristo intent("branch")
+            return inner(x)
+        return 0  # outside
+
+# @aristo intent(site = "Service.handle.inner", "also local")
+"##;
+        let rows = (LANGUAGE.extract)(source).unwrap();
+        let sites = rows.iter().map(|row| row.site.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            sites,
+            [
+                "class Service",
+                "fn Service.handle",
+                "fn Service.handle.inner",
+                "fn Service.handle",
+                "fn Service.handle.inner"
+            ]
+        );
+        assert_eq!(rows[2].body_hash, body_hash("return n + 1"));
+        assert_eq!(rows[3].body_hash, body_hash("return inner(x)"));
+        assert_eq!(rows[2].body_hash, rows[4].body_hash);
+        assert_eq!(rows[3].covered_region, CoveredRegion::Statement);
+    }
+
+    #[test]
+    fn unsupported_syntax_or_dedents_do_not_retarget_the_claim() {
+        for src in [
+            "# @aristo intent(\"x\")\n@dec\n\ndef f(): pass",
+            "# @aristo intent(\"x\")\ndef f():\n    return +",
+            "# @aristo intent(\"x\")\nimport math",
+            "# @aristo intent(\"x\")\ndef f():",
+            "class C:\n    # @aristo intent(\"x\")\n    @dec\n\n    def f(self): pass",
+            "# @aristo intent(site=\"run\", \"x\")\ndef run(): pass\ndef run(): pass",
+            "def f():\n    pass\n    # @aristo intent(\"x\")\ndef g(): pass",
+        ] {
+            assert!((LANGUAGE.extract)(src).is_err(), "{src}");
+        }
+    }
+}
