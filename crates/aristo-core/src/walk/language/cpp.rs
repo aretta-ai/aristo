@@ -57,6 +57,7 @@ Use adjacency for overloads. Macros and build flags are not evaluated.
             },
             &comments::Selector {
                 normalize: str::to_owned,
+                unavailable,
                 identify: selector,
             },
         )
@@ -207,6 +208,42 @@ fn prototype(node: Node) -> Option<Node> {
 /// parameters. Only the remaining headers belong to the overload.
 fn template_key(node: Node, decl: Node, source: &str) -> String {
     let mut key = String::new();
+    // Anonymous namespaces and class specializations may share their
+    // displayed name with a different declaration. Never merge them.
+    for owner in std::iter::successors(node.parent(), Node::parent) {
+        match owner.kind() {
+            "namespace_definition" if owner.child_by_field_name("name").is_none() => {
+                // Reopening the same enclosing namespace reopens its
+                // anonymous namespace, too. Source offsets are not identities.
+                if let Some(path) = scope(owner, source) {
+                    key.push_str(&format!("(anonymous:{})", path.join("::")));
+                }
+            }
+            "class_specifier" | "struct_specifier" | "union_specifier" => {
+                if let Some(name) = owner.child_by_field_name("name") {
+                    for specialization in
+                        crate::walk::directive::nodes(name).filter(|n| n.kind() == "template_type")
+                    {
+                        key.push_str(&source[specialization.byte_range()]);
+                    }
+                }
+            }
+            "template_declaration" => {
+                for constraint in owner
+                    .named_children(&mut owner.walk())
+                    .filter(|n| n.kind() == "requires_clause")
+                {
+                    key.push_str(&source[constraint.byte_range()]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let headers: Vec<_> = std::iter::successors(node.parent(), Node::parent)
+        .take_while(|n| n.kind() == "template_declaration")
+        .filter_map(|n| n.child_by_field_name("parameters"))
+        .collect();
     let mut qualified = decl.child_by_field_name("declarator");
     let mut owners = 0usize;
     while let Some(name) = qualified {
@@ -216,22 +253,68 @@ fn template_key(node: Node, decl: Node, source: &str) -> String {
             }
             break;
         }
-        if name
+        if let Some(scope) = name
             .child_by_field_name("scope")
-            .is_some_and(|n| n.kind() == "template_type")
+            .filter(|n| n.kind() == "template_type")
         {
-            owners += 1;
+            let header = headers
+                .iter()
+                .rev()
+                .nth(owners)
+                .filter(|h| h.named_child_count() > 0);
+            if let Some(header) = header {
+                owners += 1;
+                // A primary template repeats its parameters as arguments.
+                // A partial specialization adds structure, such as T*.
+                if scope.child_by_field_name("arguments").is_some_and(|args| {
+                    args.named_child_count() == header.named_child_count() &&
+                    (0..args.named_child_count()).all(|i| {
+                        let Some(param) = header.named_child(i) else { return false; };
+                        let name = param.child_by_field_name("declarator").or_else(|| param.named_child(0));
+                        matches!((name, args.named_child(i)), (Some(a), Some(b)) if source[a.byte_range()] == source[b.byte_range()])
+                    })
+                }) {
+                    qualified = name.child_by_field_name("name");
+                    continue;
+                }
+            }
+            key.push_str(&source[scope.byte_range()]);
         }
         qualified = name.child_by_field_name("name");
     }
-    let headers: Vec<_> = std::iter::successors(node.parent(), Node::parent)
-        .take_while(|n| n.kind() == "template_declaration")
-        .filter_map(|n| n.child_by_field_name("parameters"))
-        .collect();
     for params in &headers[..headers.len().saturating_sub(owners)] {
         key.push_str(&source[params.byte_range()]);
     }
     key
+}
+
+/// Some declarations introduce names without providing a selectable
+/// target: a declaration shared by overloads cannot silently
+/// disappear when a sibling supplies a body.
+fn unavailable(node: Node, source: &str) -> Option<String> {
+    let name = match node.kind() {
+        "function_declarator" => {
+            let declaration = std::iter::successors(node.parent(), Node::parent).find(|n| {
+                !matches!(
+                    n.kind(),
+                    "pointer_declarator" | "parenthesized_declarator" | "reference_declarator"
+                )
+            })?;
+            if !matches!(declaration.kind(), "declaration" | "field_declaration")
+                || declaration
+                    .children_by_field_name("declarator", &mut declaration.walk())
+                    .nth(1)
+                    .is_none()
+            {
+                return None;
+            }
+            node.child_by_field_name("declarator")?
+        }
+        _ => return None,
+    };
+    let mut parts = scope(node, source)?;
+    parts.push(&source[name.byte_range()]);
+    Some(parts.join("::"))
 }
 
 /// Prefer a definition only over a prototype of that very overload.
@@ -497,6 +580,45 @@ mod tests {
     use crate::hash::body_hash;
 
     #[test]
+    fn method_definitions_match_their_declaring_specialization() {
+        for (declaration, definition) in [
+            (
+                "template<class T> struct C<T*> { int read(); };",
+                "template<class T> int C<T*>::read() {return 2;}",
+            ),
+            (
+                "template<> struct C<int> { int read(); };",
+                "int C<int>::read() {return 2;}",
+            ),
+        ] {
+            let src = format!("template<class T> struct C; {declaration} {definition}\n// @aristo intent(site=\"C::read\", \"read\")");
+            let row = &(LANGUAGE.extract)(&src).unwrap()[0];
+            assert_eq!(row.body_hash, body_hash("{return 2;}"));
+        }
+    }
+
+    #[test]
+    fn a_nested_specialization_is_not_the_primary_owners_method() {
+        let src = "template<class T> struct Outer { struct Inner { int read(); }; }; template<> struct Outer<int>::Inner {\n// @aristo intent(\"inline\")\nint read(){return 2;} };";
+        assert_eq!(
+            (LANGUAGE.extract)(src).unwrap()[0].site,
+            "fn Outer::Inner::read"
+        );
+        let selected = format!("{src}\n// @aristo intent(site=\"Outer::Inner::read\", \"which?\")");
+        assert!((LANGUAGE.extract)(&selected)
+            .unwrap_err()
+            .to_string()
+            .contains("line 4:"));
+    }
+
+    #[test]
+    fn reopened_unnamed_namespaces_share_their_enclosing_owner() {
+        let src = "namespace A { namespace { int read(); } } namespace A { namespace { int read(){return 2;} } }\n// @aristo intent(site=\"A::read\", \"read\")";
+        let row = &(LANGUAGE.extract)(src).unwrap()[0];
+        assert_eq!(row.body_hash, body_hash("{return 2;}"));
+    }
+
+    #[test]
     fn inline_namespace_members_keep_their_declaring_owner() {
         let src = "namespace api { inline namespace v2 { struct Box { int read(); }; } int Box::read() {return 2;} }\n// @aristo intent(site=\"api::v2::Box::read\", \"read\")";
         let rows = (LANGUAGE.extract)(src).unwrap();
@@ -515,6 +637,23 @@ mod tests {
         }
         let src = "struct A { struct B; }; struct A::B {\n// @aristo intent(\"nested\")\nint read() { return 1; } };";
         assert_eq!((LANGUAGE.extract)(src).unwrap()[0].site, "fn A::B::read");
+    }
+
+    #[test]
+    fn unrepresented_overloads_cannot_be_absorbed_by_a_definition() {
+        for (decls, site) in [
+            ("int read(); namespace { int read() {return 1;} }", "read"),
+            ("int read(); namespace A { struct C { friend int ::read(); }; }", "A::read"),
+            ("int read(int), read(float); int read(int x) {return x;}", "read"),
+            ("struct C { int read(int), read(float); int read(int x) { return x; } };", "C::read"),
+            ("template<class T> struct C { int read(); }; template<> struct C<int> { int read(){return 1;} };", "C::read"),
+            ("template<class T> struct C; template<> struct C<int> { int read(); }; template<> struct C<long> { int read(){return 1;} };", "C::read"),
+            ("template<class T> requires (sizeof(T)>2) int read(T); template<class T> requires (sizeof(T)==1) int read(T x) { return 1; }", "read"),
+        ] {
+            let src = format!("{decls}\n// @aristo intent(site=\"{site}\", \"overload\")");
+            let err = (LANGUAGE.extract)(&src).expect_err(&src).to_string();
+            assert!(err.contains("line 2:"), "{src}: {err}");
+        }
     }
 
     #[test]

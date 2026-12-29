@@ -7,6 +7,17 @@ pub(super) struct Binding<T> {
     unique: Option<T>,
 }
 
+/// Even one unrepresentable candidate defeats an explicit selector.
+pub(super) fn reject<T>(index: &mut Index<T>, name: String) {
+    index.insert(
+        name,
+        Binding {
+            local: false,
+            unique: None,
+        },
+    );
+}
+
 pub(super) fn lookup<'a, T>(index: &'a Index<T>, name: &str, line: usize) -> Result<&'a T, String> {
     let binding = index
         .get(name)
