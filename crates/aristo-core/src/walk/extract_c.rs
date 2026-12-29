@@ -963,15 +963,49 @@ fn can_expand(definition: Node, token: Node) -> bool {
     })
 }
 
-/// Tree-sitter sees the source before line splicing and macro expansion.
-/// Keep the affected declarations out of both the item and statement walks.
-/// An export qualifier is harmless; expanding the declarator itself is not.
-pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+// C and C++ remove backslash-newlines before recognizing identifiers
+// or preprocessing directives. Keep the cumulative byte displacement at
+// each join; the original tree still owns comment lines and body bytes.
+fn logical_lines(source: &str) -> (std::borrow::Cow<'_, str>, Vec<(usize, usize)>) {
+    let mut joined = String::new();
+    let mut gaps = Vec::new();
+    let mut start = 0;
+    for (at, _) in source.match_indices('\\') {
+        let end = if source[at..].starts_with("\\\n") {
+            at + 2
+        } else if source[at..].starts_with("\\\r\n") {
+            at + 3
+        } else {
+            continue;
+        };
+        joined.push_str(&source[start..at]);
+        gaps.push((joined.len(), end - joined.len()));
+        start = end;
+    }
+    if gaps.is_empty() {
+        return (source.into(), gaps);
+    }
+    joined.push_str(&source[start..]);
+    (joined.into(), gaps)
+}
+
+// Index every physical fragment of a split or macro-dependent name, not
+// just its first token: recovery can expose a suffix as a complete name.
+fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize> {
+    let (source, gaps) = logical_lines(source);
+    let tree = (!gaps.is_empty()).then(|| {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&root.language())
+            .expect("language of a parsed tree");
+        parser
+            .parse(source.as_bytes(), None)
+            .expect("parser has a language and no cancellation")
+    });
+    let root = tree.as_ref().map_or(root, |tree| tree.root_node());
+
     let mut macros: HashMap<&str, Vec<Node>> = HashMap::new();
     let mut uncertain = std::collections::HashSet::new();
-    if !source.contains(['#', '\\']) {
-        return uncertain;
-    }
     for part in super::directive::nodes(root) {
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
@@ -993,16 +1027,6 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
                 }
             }
             "identifier" | "field_identifier" => {
-                let before = &source[..part.start_byte()];
-                let after = &source[part.end_byte()..];
-                let spliced = before
-                    .strip_suffix("\\\n")
-                    .or_else(|| before.strip_suffix("\\\r\n"))
-                    .is_some_and(|s| s.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
-                    || after
-                        .strip_prefix("\\\n")
-                        .or_else(|| after.strip_prefix("\\\r\n"))
-                        .is_some_and(|s| s.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
                 let invoked = macros.get(&source[part.byte_range()]).is_some_and(|defs| {
                     defs.iter().any(|&def| {
                         (def.kind() == "preproc_def"
@@ -1012,25 +1036,52 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
                             && can_expand(def, part)
                     })
                 });
-                if !invoked && !spliced {
+                let range = part.byte_range();
+                if range.is_empty() {
                     continue;
                 }
-                for parent in std::iter::successors(part.parent(), Node::parent) {
-                    match parent.kind() {
-                        "function_definition" | "declaration" | "field_declaration" => {
-                            uncertain.insert(parent.id());
-                            break;
-                        }
-                        "function_declarator"
-                        | "qualified_identifier"
-                        | "pointer_declarator"
-                        | "parenthesized_declarator"
-                        | "reference_declarator" => {}
-                        _ => break,
-                    }
+                let first = gaps.partition_point(|&(pos, _)| pos <= range.start);
+                let last = gaps.partition_point(|&(pos, _)| pos < range.end);
+                if !invoked && first == last {
+                    continue;
                 }
+                let shift = gaps[..first].last().map_or(0, |&(_, shift)| shift);
+                uncertain.insert(range.start + shift);
+                uncertain.extend(gaps[first..last].iter().map(|(pos, shift)| pos + shift));
             }
             _ => {}
+        }
+    }
+    uncertain
+}
+
+/// Keep the affected declarations out of both the item and statement walks.
+/// An export qualifier is harmless; expanding the declarator itself is not.
+pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+    let mut uncertain = std::collections::HashSet::new();
+    if !source.contains(['#', '\\']) {
+        return uncertain;
+    }
+    let names = uncertain_names(root, source);
+    if names.is_empty() {
+        return uncertain;
+    }
+    for part in directive::nodes(root).filter(|n| {
+        matches!(n.kind(), "identifier" | "field_identifier") && names.contains(&n.start_byte())
+    }) {
+        for parent in std::iter::successors(part.parent(), Node::parent) {
+            match parent.kind() {
+                "function_definition" | "declaration" | "field_declaration" => {
+                    uncertain.insert(parent.id());
+                    break;
+                }
+                "function_declarator"
+                | "qualified_identifier"
+                | "pointer_declarator"
+                | "parenthesized_declarator"
+                | "reference_declarator" => {}
+                _ => break,
+            }
         }
     }
     uncertain
@@ -1096,6 +1147,51 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn split_identifiers_never_bind_their_last_fragment() {
+        for splice in ["\\\n", "\\\r\n\\\r\n", "\\\n\\\n\\\n"] {
+            let claim = "// @aristo intent(site=\"port\", \"prototype\")";
+            let proto = "int port(void);";
+            let src = format!("{proto}\nint im{splice}port(void) {{ return 8; }}\n{claim}");
+            let ann = &extract(&src)[0];
+            assert_eq!(ann.body_hash, crate::hash::body_hash(proto));
+            assert_eq!(ann.line, src.lines().count());
+            let implicit =
+                format!("// @aristo intent(\"load\")\nint im{splice}port(void) {{return 9;}}");
+            assert!(extract_from_c_source(&implicit)
+                .unwrap_err()
+                .to_string()
+                .contains("line 1:"));
+        }
+    }
+
+    #[test]
+    fn macro_identity_uses_logical_lines_but_hashes_keep_physical_bytes() {
+        for define in [
+            "#de\\\nfine READ fetch",
+            "#define RE\\\n\\\nAD fetch",
+            "#d\\\r\nefine RE\\\r\nAD fetch",
+        ] {
+            let proto = "int READ(void);";
+            let src = format!("{proto}\n{define}\nint READ(void) {{return 9;}}\n// @aristo intent(site=\"READ\", \"original\")");
+            let ann = &extract(&src)[0];
+            assert_eq!(ann.body_hash, crate::hash::body_hash(proto));
+            assert_eq!(ann.line, src.lines().count());
+            let src =
+                format!("{define}\n// @aristo intent(\"load\")\nint READ(void) {{return 0;}}");
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err
+                .to_string()
+                .contains(&format!("line {}:", define.lines().count() + 1)));
+        }
+        let body = "{return 1 + \\\r\n 2;}";
+        let src =
+            format!("#define LONG \\\r\n 3\n// @aristo intent(\"sum\")\nint sum(void) {body}");
+        let row = &extract(&src)[0];
+        assert_eq!(row.line, 3);
+        assert_eq!(row.body_hash, crate::hash::body_hash(body));
     }
 
     #[test]

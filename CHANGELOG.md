@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: line splices in a name or macro definition no longer let a claim select a different function. Lines and body hashes still follow the original file.
+
 - C: repeated prototypes now select only a compatible implementation, and a tag with an identical typedef stays one target.
 
 - C: a macro in a different conditional branch no longer hides a literal function declaration.

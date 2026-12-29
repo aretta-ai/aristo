@@ -99,6 +99,11 @@ int increment(int count) { return count + 1; }
 - To select an item by name, use `site = "increment"` before the claim text.
   A file-scope definition takes precedence over its prototype. A competing
   type tag or a second definition makes the name ambiguous.
+- A function name split across physical lines is not a target. Aristo
+  joins backslash-newlines when checking names and same-file macro
+  definitions, but reports the original comment line and hashes the
+  exact bytes in the file. Macros supplied by a header or a build flag
+  are not visible to the walk.
 - The walk reads source, not the preprocessor's output. Export qualifiers
   and conditional code can leave a complete function and body recognizable.
   A macro-generated name, function pointer variable or multi-function
