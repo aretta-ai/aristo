@@ -48,6 +48,14 @@ const EXAMPLES: &[Example] = &[
         body: "{ /* keep */ if x > 0 {\nINNER\nreturn x\n}; return 0 }",
         statement: "return x",
     },
+    Example {
+        file: "example.c",
+        prefix: "//",
+        source: "FIRST\nint read(int x) BLOCK\nLAST",
+        name: "read",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
 ];
 
 impl Example {

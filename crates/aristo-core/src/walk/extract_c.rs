@@ -898,37 +898,45 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
     uncertain
 }
 
-/// Resolve a `function_definition`'s name by descending its declarator chain
-/// (`pointer_declarator` / `parenthesized_declarator` wrappers for
-/// pointer-returning functions) down to the `function_declarator`'s identifier.
-fn c_function_name(func: &Node, source: &str) -> Option<String> {
-    let mut cur = func.child_by_field_name("declarator")?;
-    for _ in 0..16 {
-        if cur.kind() == "function_declarator" {
-            let name_node = cur.child_by_field_name("declarator")?;
-            // In API(name)(args) the token API names a macro, not a
-            // function. Expansion is not available to a source walk.
-            if name_node.kind() == "function_declarator" {
-                return None;
-            }
-            return declarator_identifier(&name_node, source);
-        }
-        cur = cur.child_by_field_name("declarator")?;
+/// Resolve the function nearest the declared identifier. Crossing a pointer
+/// clears the outer parameter list: `(*callback)(int)` is a variable but
+/// `(*get(void))(int)` names a function. Directly nested lists, as in
+/// `API(name)(int)`, require macro expansion, not a guess at the name.
+pub(super) fn function_declarator(node: Node) -> Option<Node> {
+    let mut cursor = node.walk();
+    let mut declarations = node.children_by_field_name("declarator", &mut cursor);
+    let mut current = declarations.next()?;
+    if declarations.next().is_some() {
+        return None;
     }
-    None
+    let mut function = None;
+    loop {
+        current = match current.kind() {
+            "pointer_declarator" => {
+                function = None;
+                current.child_by_field_name("declarator")?
+            }
+            "parenthesized_declarator" => current.named_child(0)?,
+            "function_declarator" => {
+                let name = current.child_by_field_name("declarator")?;
+                if name.kind() == "function_declarator" {
+                    return None;
+                }
+                function = Some(current);
+                name
+            }
+            _ => return function,
+        };
+    }
 }
 
-/// Descend a declarator to its innermost `identifier` (past any
-/// `parenthesized_declarator` / pointer wrappers).
-fn declarator_identifier(start: &Node, source: &str) -> Option<String> {
-    let mut cur = *start;
-    for _ in 0..16 {
-        if cur.kind() == "identifier" {
-            return cur.utf8_text(source.as_bytes()).ok().map(|s| s.to_string());
-        }
-        cur = cur.child_by_field_name("declarator")?;
+fn c_function_name(func: &Node, source: &str) -> Option<String> {
+    let mut name = function_declarator(*func)?.child_by_field_name("declarator")?;
+    while name.kind() == "parenthesized_declarator" {
+        name = name.named_child(0)?;
     }
-    None
+    (name.kind() == "identifier" && !name.is_missing())
+        .then(|| source[name.byte_range()].to_owned())
 }
 
 #[cfg(test)]
@@ -1025,6 +1033,17 @@ mod tests {
             let src = format!("// @aristo intent(\"read\")\n{broken}");
             let err = extract_from_c_source(&src).unwrap_err();
             assert!(err.to_string().contains("line 1:"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_parenthesized_function_name_is_not_a_pointer_variable() {
+        for src in [
+            "int (max)(int a) { return a; }",
+            "int (*max(void))(int) { return 0; }",
+        ] {
+            let rows = extract(&format!("// @aristo intent(\"max\")\n{src}"));
+            assert_eq!(rows[0].site, "fn max");
         }
     }
 
