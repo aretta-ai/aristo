@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: defaulted and deleted methods cover the declaration and prevent ambiguous selectors from picking a different constructor.
+
 - C++: reject a selector shared by a function and a type or a distinct template, while recognizing out-of-line methods of class templates.
 
 - C++: distinguish a claim about a class or namespaced type from a claim about a method inside it.

@@ -80,7 +80,11 @@ fn adjacent<'t>(_: Node<'t>, mut node: Node<'t>, _: &str) -> Option<Node<'t>> {
 /// A single declaration includes its template and linkage qualifiers.
 /// A declaration inside a function is a statement, not a selector target.
 fn prototype(node: Node) -> Option<Node> {
-    if !matches!(node.kind(), "declaration" | "field_declaration") {
+    let special = node.kind() == "function_definition"
+        && node
+            .named_children(&mut node.walk())
+            .any(|n| matches!(n.kind(), "default_method_clause" | "delete_method_clause"));
+    if !special && !matches!(node.kind(), "declaration" | "field_declaration") {
         return None;
     }
     crate::walk::extract_c::function_declarator(node)?;
@@ -405,5 +409,15 @@ class Reader { public: int get() const { return 1; } };
         let src = "template<class T> struct C { void set(T); }; template<class T> void C<T>::set(T x) { apply(x); }\n// @aristo intent(site=\"C::set\", \"set\")";
         let rows = (LANGUAGE.extract)(src).unwrap();
         assert_eq!(rows[0].body_hash, body_hash("{ apply(x); }"));
+    }
+    #[test]
+    fn deleted_and_defaulted_overloads_are_visible_but_have_no_body() {
+        let src = "struct C {\n// @aristo intent(\"default\")\nC() = default;\n// @aristo intent(\"deleted\")\nC(int) = delete;\nC(double) {}\n};";
+        let rows = (LANGUAGE.extract)(src).unwrap();
+        assert_eq!(rows[0].body_hash, body_hash("C() = default;"));
+        assert_eq!(rows[1].body_hash, body_hash("C(int) = delete;"));
+        let named = format!("{src}\n// @aristo intent(site=\"C::C\", \"which constructor?\")");
+        let err = (LANGUAGE.extract)(&named).unwrap_err().to_string();
+        assert!(err.contains("line 8: ambiguous"), "{err}");
     }
 }
