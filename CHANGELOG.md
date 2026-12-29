@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Go: keep vendored Go dependencies out of the annotation and freshness walks, including projects initialized before Go support.
+
 - Go: skip comments in receiver types and never assign a function literal's internal statements to a different function.
 
 - Go: line-comment claims cover functions, including receiver methods, and individual statements. Signatures count only when implemented.

@@ -85,3 +85,34 @@ fn csharp_claims_are_in_the_walk() {
         aristo_core::hash::body_hash("0")
     );
 }
+
+#[test]
+fn go_uses_its_manifest_and_ignores_vendored_go_files_without_init() {
+    use aristo_core::walk::{language::detect_project, walk_directory, walk_for_freshness};
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/vendor/lib")).unwrap();
+    fs::write(root.join("generate.py"), "").unwrap();
+    fs::write(root.join("go.mod"), "module queue").unwrap();
+    let (language, signal) = detect_project(root).unwrap();
+    assert_eq!((language.name, signal.as_str()), ("Go", "go.mod"));
+    for filename in ["queue.go", "src/vendor/lib/queue.go"] {
+        fs::write(
+            root.join(filename),
+            "package q\n// @aristo intent(\"read\")\nfunc Read() {}",
+        )
+        .unwrap();
+    }
+    assert_eq!(walk_directory(root).unwrap().len(), 1);
+    assert_eq!(
+        walk_for_freshness(root).unwrap(),
+        [root.join("generate.py"), root.join("queue.go")]
+    );
+    fs::remove_file(root.join("go.mod")).unwrap();
+    for file in ["CMakeLists.txt", "Makefile"] {
+        fs::write(root.join(file), "").unwrap();
+        assert_eq!(detect_project(root).unwrap().0.name, "C");
+        fs::remove_file(root.join(file)).unwrap();
+    }
+}

@@ -24,6 +24,7 @@ Select a definition in the same file with site = "Service.handle" before the tex
 "#,
     ),
     infer_from_source: true,
+    ignored_dirs: &[],
     manifest: |root| {
         [
             "pyproject.toml",

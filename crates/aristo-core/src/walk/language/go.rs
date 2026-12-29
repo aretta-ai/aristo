@@ -21,6 +21,7 @@ Use site = "Queue.Ready" before the text to select a method by receiver type.
 "#,
     ),
     infer_from_source: true,
+    ignored_dirs: &["vendor"],
     manifest: |root| {
         ["go.mod", "go.work"]
             .into_iter()
