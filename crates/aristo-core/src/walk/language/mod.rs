@@ -221,8 +221,8 @@ pub static LANGUAGES: &[SourceLanguage] = &[
 
 #[aristo::intent(
     "The annotation walk and freshness preflight recognize exactly the same \
-     source extensions. Headers are C; all TypeScript and JavaScript dialects \
-     participate in drift detection even before their first annotation.",
+     source extensions. Shared .h headers keep the C label. All TypeScript and \
+     JavaScript dialects participate in drift detection before their first annotation.",
     verify = "test",
     id = "source_language_extension_set_is_single_authority"
 )]

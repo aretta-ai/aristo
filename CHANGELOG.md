@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: document qualified names, overloaded declarations and how shared headers select a grammar.
+
 - C++ comparison: check qualified names and implementation bytes in headers and source files against libclang.
 
 - headers: .h uses C for C keywords, _Atomic and K&R definitions, while namespaces, classes and templates select C++ for claims and coverage.

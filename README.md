@@ -14,7 +14,7 @@
 > and PRs welcome.
 
 **Verifiable intent, inline with code.** Write a claim above a function
-in Rust, C, C#, Python, Go, TypeScript or JavaScript saying what it's supposed to do.
+in Rust, C, C++, C#, Python, Go, TypeScript or JavaScript saying what it's supposed to do.
 Aristo hashes the function body and the claim separately. If either hash
 changes after verification, the old proof goes stale. You choose
 how each claim gets verified based on what it's worth.
@@ -65,7 +65,8 @@ above functions and classes, before any decorators.
 **[Go (Alpha)](./docs/comment-claims.md#go):** use `// @aristo` comments
 above functions and methods. Use `Receiver.Method` to target a method by name.
 
-**[C](./docs/comment-claims.md#c):** use `// @aristo` or `/* @aristo ... */` before the definition. The CLI doesn't expand macros.
+**[C](./docs/comment-claims.md#c) and [C++](./docs/comment-claims.md#c-methods-and-templates):** use `// @aristo` or
+`/* @aristo ... */` before the definition. The CLI doesn't expand macros.
 
 In your project root, run `aristo init`, then pick your agent:
 
@@ -172,7 +173,7 @@ crates/
 ```
 
 This repo is the canonical Rust implementation. The CLI reads Rust,
-C, C#, Python, Go, TypeScript and JavaScript directly. Other-language SDKs (Python,
+C, C++, C#, Python, Go, TypeScript and JavaScript directly. Other-language SDKs (Python,
 Go, …) will shell out to this CLI, so there's one source of truth.
 
 ## Contributing
