@@ -1338,6 +1338,29 @@ mod tests {
     }
 
     #[test]
+    fn macro_names_become_literal_again_after_undef() {
+        let src = "#define READ fetch\n#undef READ\n// @aristo intent(\"read\")\nint READ(void) {return 8;}";
+        let row = &extract(src)[0];
+        assert_eq!(row.site, "fn READ");
+        assert_eq!(row.body_hash, crate::hash::body_hash("{return 8;}"));
+    }
+
+    #[test]
+    fn splices_cannot_make_a_macro_or_suffix_look_like_a_function_name() {
+        for (prefix, name) in [
+            ("#de\\\nfine READ fetch\n", "READ"),
+            ("#define RE\\\r\n\\\r\nAD fetch\n", "READ"),
+            ("", "re\\\n\\\nad"),
+        ] {
+            let src =
+                format!("{prefix}// @aristo intent(\"load\")\nint {name}(void) {{return 1;}}");
+            let line = prefix.lines().count() + 1;
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+        }
+    }
+
+    #[test]
     fn uncertain_declarators_never_stand_in_for_a_file_scope_function() {
         for (decl, implementation, site) in [
             ("int (API)(void);", "int API(load) { return 1; }", "API"),
