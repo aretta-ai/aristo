@@ -54,13 +54,33 @@ fn file_help_lists_supported_languages_and_extensions() {
         .args(["lang", "--help"])
         .assert()
         .success()
-        .stdout(contains("Rust (.rs)"))
-        .stdout(contains("C (.c, .h)"))
+        .stdout(contains("Rust (.rs), C (.c, .h), "))
+        .stdout(contains(", or "))
         .stdout(contains("TypeScript/JavaScript"));
     let text = String::from_utf8_lossy(&help.get_output().stdout);
     for ext in [".ts", ".mts", ".cts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] {
         assert!(text.contains(ext), "missing {ext} in {text}");
     }
+}
+
+#[test]
+fn c_selector_example_names_a_real_definition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = aristo_in(tmp.path())
+        .args(["lang", "--file", "example.c"])
+        .assert()
+        .success();
+    let sheet = std::str::from_utf8(&help.get_output().stdout).unwrap();
+    let (_, section) = sheet.split_once("## Explicit target").unwrap();
+    let example = section
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rows = aristo_core::walk::extract_from_c_source(&example).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].site, "fn do_read");
 }
 
 #[test]
