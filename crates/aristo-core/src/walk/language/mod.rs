@@ -2,6 +2,7 @@
 //! display name and coverage policy, but may use different grammars.
 
 mod comments;
+mod cpp;
 mod csharp;
 mod go;
 mod python;
@@ -39,7 +40,7 @@ pub struct SourceLanguage {
 pub(super) enum Counter {
     Rust,
     Tree {
-        grammar: fn() -> tree_sitter::Language,
+        grammar: fn(&[u8]) -> tree_sitter::Language,
         body: fn(Node) -> Option<Node>,
         skip: fn(&Path) -> bool,
     },
@@ -72,8 +73,8 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
         strict_utf8: false,
         counter: Counter::Tree {
             grammar: match dialect {
-                TsDialect::TypeScript => || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                TsDialect::Tsx => || tree_sitter_typescript::LANGUAGE_TSX.into(),
+                TsDialect::TypeScript => |_| tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                TsDialect::Tsx => |_| tree_sitter_typescript::LANGUAGE_TSX.into(),
             },
             body: ts_function_body,
             skip: skip_ts_file,
@@ -98,12 +99,22 @@ pub fn detect_project(root: &Path) -> Option<(&'static SourceLanguage, String)> 
         .iter()
         .find_map(|language| (language.manifest)(root).map(|signal| (language, signal)))
         .or_else(|| {
-            LANGUAGES
-                .iter()
-                .filter(|l| l.infer_from_source)
-                .find_map(|language| {
-                    root_file(root, language.extensions).map(|file| (language, file))
+            // A language may have several grammars. Grammar registration
+            // order must not override the lexical tie-break within a language.
+            std::fs::read_dir(root)
+                .ok()?
+                .flatten()
+                .filter_map(|entry| {
+                    let dialect = language_for_path(root, &entry.path())?;
+                    if !dialect.infer_from_source {
+                        return None;
+                    }
+                    let rank = LANGUAGES.iter().position(|l| l.name == dialect.name)?;
+                    let file = entry.file_name().into_string().ok()?;
+                    Some(((rank, file), dialect))
                 })
+                .min_by(|a, b| a.0.cmp(&b.0))
+                .map(|((_, file), dialect)| (dialect, file))
         })
 }
 
@@ -162,7 +173,7 @@ fn c_function_body(node: Node) -> Option<Node> {
         .filter(|b| b.kind() == "compound_statement")
 }
 
-const C_EXTENSIONS: &[&str] = &["c", "h"];
+const C_EXTENSIONS: &[&str] = &["c"];
 
 pub static LANGUAGES: &[SourceLanguage] = &[
     SourceLanguage {
@@ -188,6 +199,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     python::LANGUAGE,
     python::STUB,
     go::LANGUAGE,
+    cpp::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,
@@ -199,17 +211,18 @@ pub static LANGUAGES: &[SourceLanguage] = &[
         extract: |s| extract_from_c_source(s).map_err(Into::into),
         strict_utf8: true,
         counter: Counter::Tree {
-            grammar: || tree_sitter_c::LANGUAGE.into(),
+            grammar: |_| tree_sitter_c::LANGUAGE.into(),
             body: c_function_body,
             skip: |_| false,
         },
     },
+    cpp::HEADER,
 ];
 
 #[aristo::intent(
     "The annotation walk and freshness preflight recognize exactly the same \
-     source extensions. Headers are C; all TypeScript and JavaScript dialects \
-     participate in drift detection even before their first annotation.",
+     source extensions. Shared .h headers keep the C label. All TypeScript and \
+     JavaScript dialects participate in drift detection before their first annotation.",
     verify = "test",
     id = "source_language_extension_set_is_single_authority"
 )]

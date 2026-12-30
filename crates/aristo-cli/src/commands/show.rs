@@ -202,7 +202,7 @@ pub(crate) fn load_index(ws: &Workspace) -> CliResult<IndexFile> {
 }
 
 // Bump when extraction changes even if the package version does not.
-const CACHE_TAG: &str = "# aristo-source-v3 ";
+const CACHE_TAG: &str = "# aristo-source-v4 ";
 
 #[aristo::intent(
     "Source cache identity covers config, canon, and every included path and its bytes. \
@@ -1054,6 +1054,15 @@ mod load_index_tests {
     #[test]
     fn upgrading_c_syntax_discovers_block_claims_in_unchanged_files() {
         assert_reindexed(2, "f.c", "/* @aristo intent(\"one\") */\nint one(void) {}");
+    }
+
+    #[test]
+    fn upgrading_shared_headers_rechecks_existing_method_owners() {
+        assert_reindexed(
+            3,
+            "cache.h",
+            "struct Cache { int get(); };\n// @aristo intent(\"one\")\nint Cache::get() { return 1; }",
+        );
     }
 
     fn assert_reindexed(generation: u32, file: &str, source: &str) {

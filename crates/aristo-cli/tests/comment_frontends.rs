@@ -158,3 +158,9 @@ fn c() {
         "{ return value > 0; }",
     );
 }
+
+#[test]
+fn cpp() {
+    project("box.hpp", "C++", &["build"]);
+    drift("check.cpp", "namespace demo {\n/* CLAIM */\ntemplate<class T> bool Box<T>::positive(T value) { return value > 0; }\n}", "fn demo::Box::positive", "{ return value > 0; }");
+}

@@ -15,10 +15,12 @@ pub(super) type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t
 pub(super) struct Selector {
     pub normalize: fn(&str) -> String,
     pub identify: fn(Node, &str, &str) -> (String, Vec<String>),
+    pub unavailable: fn(Node, &str) -> Option<String>,
 }
 
 pub(super) const EXACT: Selector = Selector {
     normalize: str::to_owned,
+    unavailable: |_, _| None,
     identify: exact,
 };
 
@@ -52,6 +54,13 @@ pub(super) fn extract(
         .parse(source, None)
         .ok_or_else(|| error("no parse tree".into()))?;
     let root = tree.root_node();
+    if style == directive::Style::C {
+        if let Some(line) = crate::walk::extract_c::macro_directive(root, source, &mut parser) {
+            return Err(error(format!(
+                "line {line}: @aristo directive inside a macro definition"
+            )));
+        }
+    }
     let mut rows = Vec::new();
     let mut index = None;
     for directive in directive::directives(root, source, style) {
@@ -112,6 +121,9 @@ fn selectors<'t>(
     let mut aliases = names::Index::new();
     let mut index = names::Index::new();
     for node in directive::nodes(root) {
+        if let Some(name) = (selector.unavailable)(node, source) {
+            names::reject(&mut aliases, name);
+        }
         let Some((site, region, body)) = resolve(node, source) else {
             continue;
         };
@@ -119,7 +131,9 @@ fn selectors<'t>(
             continue;
         }
         if let Some((_, name)) = site.split_once(' ') {
-            let declaration = region == CoveredRegion::Function && node == body;
+            let declaration = region == CoveredRegion::Function
+                && body.start_byte() <= node.start_byte()
+                && body.end_byte() >= node.end_byte();
             let (key, spellings) = (selector.identify)(node, name, source);
             for spelling in spellings {
                 names::record(

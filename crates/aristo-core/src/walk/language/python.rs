@@ -46,7 +46,7 @@ Select a definition in the same file with site = "Service.handle" before the tex
     strict_utf8: false,
     extract: |s| extract(s, &region),
     counter: Counter::Tree {
-        grammar,
+        grammar: |_| grammar(),
         body,
         skip: |p| {
             let name = p.file_name().unwrap_or_default().to_string_lossy();

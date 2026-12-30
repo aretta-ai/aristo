@@ -8,6 +8,48 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C++: a macro that rewrites a class or namespace can no longer redirect a method claim to an unrelated body.
+
+- C++: relative aliases use the nearest namespace and an inline namespace cannot take claims from a separately declared class.
+
+- C++: a named claim reports an overload even when a shared declaration uses parentheses, pointer returns or member declarators.
+
+- C++: named claims now distinguish anonymous namespaces, specializations, constraints and overloads sharing one declaration.
+
+- C++: qualified nested types, namespace aliases, inline namespaces and global friends keep their original owners, and macro-generated functions cannot steal a claim.
+
+- C++: recheck cached header claims when an upgrade adds C++ method and overload lookup to .h files.
+
+- C++: document qualified names, overloaded declarations and how shared headers select a grammar.
+
+- C++ comparison: check qualified names and implementation bytes in headers and source files against libclang.
+
+- headers: .h uses C for C keywords, _Atomic and K&R definitions, while namespaces, classes and templates select C++ for claims and coverage.
+
+- lang: report the first root source filename in lexical order even when the language has more than one grammar.
+
+- C++: detect a CMake project from sources under subdirectories even when the only script at the root is Python.
+
+- C++: name a conversion operator by its conversion type, distinguishing it from an overloaded call operator.
+
+- C++: defaulted and deleted methods cover the declaration and prevent ambiguous selectors from picking a different constructor.
+
+- C++: reject a selector shared by a function and a type or a distinct template, while recognizing out-of-line methods of class templates.
+
+- C++: distinguish a claim about a class or namespaced type from a claim about a method inside it.
+
+- C++: reject recovered methods whose enclosing type is lost rather than silently calling them free functions.
+
+- C++: bare selectors reject overloaded methods even when only one overload has a body. A matching definition still takes priority over its declaration.
+
+- C++: cover signature-only declarations, including pure virtual methods and templates, without mistaking friends or anonymous members for another function.
+
+- C++: report claims in continued macros, macro-generated names and detached templates on the directive line without treating raw strings as code.
+
+- C++: distinguish friends from methods, qualify members of anonymous typedefs and keep lambda statements out of the enclosing function.
+
+- C++: use comment claims on qualified functions, methods and statements in source files, headers and templates.
+
 - C: line splices in a name or macro definition no longer let a claim select a different function. Lines and body hashes still follow the original file.
 
 - C: repeated prototypes now select only a compatible implementation, and a tag with an identical typedef stays one target.

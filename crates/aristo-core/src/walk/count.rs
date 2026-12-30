@@ -108,7 +108,7 @@ pub(crate) fn count_fns_per_module_scoped(
                 if std::str::from_utf8(&source).is_err() {
                     continue;
                 }
-                count_tree_fns(&mut parser, grammar(), body, &source)
+                count_tree_fns(&mut parser, grammar(&source), body, &source)
             }
             _ => continue,
         };

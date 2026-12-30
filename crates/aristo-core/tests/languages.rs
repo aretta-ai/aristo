@@ -116,3 +116,19 @@ fn go_uses_its_manifest_and_ignores_vendored_go_files_without_init() {
         fs::remove_file(root.join(file)).unwrap();
     }
 }
+
+#[test]
+fn a_language_with_multiple_grammars_uses_its_first_root_filename() {
+    use aristo_core::walk::language::detect_project;
+    for (first, other) in [("a.c", "z.h"), ("a.h", "z.c"), ("a.pyi", "z.py")] {
+        let dir = tempfile::tempdir().unwrap();
+        for file in [other, first] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let (language, signal) = detect_project(dir.path()).unwrap();
+        assert_eq!(signal, first);
+        assert!(language
+            .extensions
+            .contains(&first.rsplit_once('.').unwrap().1));
+    }
+}

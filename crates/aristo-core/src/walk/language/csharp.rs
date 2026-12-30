@@ -39,12 +39,13 @@ Use explicit stable ids for overloads. A partial type claim covers one declarati
             &|n, src| region(n, src, &ns),
             &comments::Selector {
                 normalize: unescape,
+                unavailable: |_, _| None,
                 identify: selector,
             },
         )
     },
     counter: Counter::Tree {
-        grammar,
+        grammar: |_| grammar(),
         body,
         skip: |_| false,
     },

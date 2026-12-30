@@ -18,6 +18,20 @@ def file_lines(source, path):
         yield current == path
 
 
+def site(cursor):
+    kind = clang.CursorKind
+    name = cursor.spelling
+    if cursor.kind in (kind.CONSTRUCTOR, kind.DESTRUCTOR):
+        name = name.split("<", 1)[0]
+    parts = [name]
+    parent = cursor.semantic_parent
+    while parent.kind != kind.TRANSLATION_UNIT:
+        if parent.spelling:
+            parts.append(parent.spelling)
+        parent = parent.semantic_parent
+    return "::".join(reversed(parts))
+
+
 def functions(path, source, args, preprocessed):
     unit = clang.Index.create().parse(
         str(path), args=args, unsaved_files=[(str(path), source)],
@@ -29,7 +43,8 @@ def functions(path, source, args, preprocessed):
     kind = clang.CursorKind
     targets = []
     for cursor in unit.cursor.walk_preorder():
-        if cursor.kind != kind.FUNCTION_DECL:
+        if cursor.kind not in (kind.FUNCTION_DECL, kind.CXX_METHOD, kind.CONSTRUCTOR,
+                               kind.DESTRUCTOR, kind.FUNCTION_TEMPLATE, kind.CONVERSION_FUNCTION):
             continue
         if not cursor.location.file or cursor.location.file.name != str(path):
             continue
@@ -37,12 +52,12 @@ def functions(path, source, args, preprocessed):
             continue
         body, = [c for c in cursor.get_children() if c.kind == kind.COMPOUND_STMT]
         targets.append((cursor.extent.start.offset, body.extent.start.offset,
-                        body.extent.end.offset, cursor.spelling))
+                        body.extent.end.offset, site(cursor)))
     return sorted(targets)
 
 
 def probes(path, expected, preprocessed=False):
-    language = "c"
+    language = "c" if path.suffix == ".c" else "c++"
     resource = subprocess.check_output(["clang", "-print-resource-dir"], text=True).strip()
     args = ["-x", language, "-resource-dir=" + resource]
     source = path.read_bytes()

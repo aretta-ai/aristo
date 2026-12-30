@@ -110,3 +110,40 @@ int increment(int count) { return count + 1; }
   declaration is not a single identified function. Use the
   [Clang comparison](../scripts/source-oracle/README.md) to compare raw and
   compiler-expanded input.
+
+## C++ methods and templates
+
+```cpp
+namespace demo {
+template<class T> class Box {
+public:
+    /* @aristo intent("Reports whether the box has no items.",
+                      verify = "neural", id = "box_empty") */
+    bool empty() const { return size == 0; }
+private:
+    int size = 0;
+};
+}
+```
+
+- The C comment and body rules apply also to methods, constructors and
+  destructors. The body starts at `{`, not at an initializer list. Use
+  `site = "demo::Box::empty"` before the claim text to select a named
+  member in the same file. Omit template arguments. For overloads use
+  adjacency; a prototype can be displaced only by its own definition.
+  A declaration listing multiple functions counts when checking for
+  overloads, even though it cannot be selected as a single function.
+- Friend functions belong to the enclosing namespace. A typedef can name
+  an anonymous class, but a variable of that class does not name it.
+  A lost scope, a macro-defined name or a statement inside an unnamed
+  function is not evidence for an enclosing function's claim.
+- `aristo lang` recognizes `.cpp`, `.cc`, `.cxx`, `.C`, `.hpp`, `.hh`,
+  `.hxx`, `.H`, `.ipp` and `.tpp`. Shared `.h` files retain their C label
+  and coverage group. C++ constructs such as namespaces, templates and
+  method declarations select the C++ grammar; C identifiers such as `new`
+  and `template` do not. New C++ configs exclude `build/` and `cmake-build-*/`.
+- The walk does not evaluate build flags, instantiate templates or expand
+  macros. A macro in a function, class or namespace name can change the
+  target. An export macro can also obscure the class that owns a method.
+  When it cannot establish the owner, Aristo reports the claim line
+  instead of guessing a free function.
