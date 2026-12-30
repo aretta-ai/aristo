@@ -24,6 +24,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the backlog write claim no longer lists every way a partial file could fail.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
 - cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
+- cli: Verification immediately after `aristo canon accept` uses the canonical text hash and the verification method written to source.
 - cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
 - cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
 - cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.

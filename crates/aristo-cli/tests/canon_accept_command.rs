@@ -241,6 +241,44 @@ fn accept_updates_index_binding_state_to_bound() {
 }
 
 #[test]
+fn accepted_index_matches_a_fresh_stamp_for_both_tiers() {
+    for (source, local, canon, fixture_writer) in [
+        (
+            ARISTOS_SOURCE,
+            "edit_page_cell_write_invariant",
+            "cell_written_exactly_once_per_page_edit",
+            write_aristos_fixture as fn(&Path),
+        ),
+        (
+            KANON_SOURCE,
+            "checkout_total_invariant",
+            "checkout_total_non_negative",
+            write_kanon_fixture,
+        ),
+    ] {
+        let ws = setup_workspace(source);
+        let fixture = ws.path().join("fixtures/canon");
+        fixture_writer(&fixture);
+        stamp(ws.path(), &fixture);
+        let out = aristo_in(ws.path())
+            .args(["canon", "accept", local, canon])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+
+        let entries = || {
+            let raw = std::fs::read_to_string(ws.path().join(".aristo/index.toml")).unwrap();
+            toml::from_str::<aristo_core::index::IndexFile>(&raw)
+                .unwrap()
+                .entries
+        };
+        let accepted = entries();
+        stamp(ws.path(), &fixture);
+        assert_eq!(accepted, entries(), "{canon}");
+    }
+}
+
+#[test]
 fn accept_moves_pending_to_accepted_in_cache() {
     let ws = setup_workspace(ARISTOS_SOURCE);
     let fixture = ws.path().join("fixtures/canon");
