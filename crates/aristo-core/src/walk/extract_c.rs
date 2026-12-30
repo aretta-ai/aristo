@@ -68,8 +68,17 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     let mut items: Vec<CItem> = Vec::new();
     let mut by_name: HashMap<String, usize> = HashMap::new();
     let mut item_at_row: HashMap<usize, usize> = HashMap::new();
+    let mut previous_row = None;
     let mut cursor = root.walk();
     for child in root.children(&mut cursor) {
+        if child.kind() == "comment" {
+            continue;
+        }
+        // Only the first syntax node on a line can be adjacent. Reserve
+        // its place before filtering so an unsupported item blocks a
+        // later one without hiding the later item's explicit selector.
+        let row = child.start_position().row;
+        let first_on_line = previous_row.replace(row) != Some(row);
         if let Some(item) = c_item(&child, source) {
             if uncertain.contains(&child.id()) {
                 continue;
@@ -78,7 +87,9 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             // First definition wins on a duplicate name (C forbids two anyway;
             // this just keeps `site` resolution deterministic).
             by_name.entry(item.name.clone()).or_insert(idx);
-            item_at_row.insert(child.start_position().row, idx);
+            if first_on_line {
+                item_at_row.insert(row, idx);
+            }
             items.push(item);
         }
         // A tagged definition can be nested in an object declaration
@@ -1546,6 +1557,61 @@ int add_one(int x) { return x + 1; }
         assert_eq!(ann[0].site, "fn add_one");
         assert_eq!(ann[0].covered_region, CoveredRegion::Function);
         assert_eq!(ann[0].line, 1);
+    }
+
+    #[test]
+    fn unsupported_first_item_never_hands_its_directive_to_a_later_definition() {
+        for first in [
+            "int ALIAS(void) { return 1; }",
+            "int EXPORT(one) { return 1; }",
+            "int API(one)(void) { return 1; }",
+            "int *ALIAS(void) { return 0; }",
+            "int value = 1;",
+            "int (*callback)(void);",
+            "struct One;",
+            "struct One value;",
+            "struct { int a; };",
+            "union { int a; };",
+            "enum { ONE };",
+            "typedef int One;",
+            "typedef struct One One;",
+            "???;",
+            ";",
+        ] {
+            let prefix = "#define ALIAS one\n#define EXPORT(name) name(void)\n";
+            let pair = format!("{first} int two(void) {{ return 2; }}");
+            let src = format!("{prefix}// @aristo intent(\"first\")\n{pair}");
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err.to_string().contains("line 3:"), "{src}: {err}");
+
+            let named = format!("{prefix}// @aristo intent(site=\"two\", \"named\")\n{pair}");
+            let rows = extract(&named);
+            assert_eq!(rows[0].site, "fn two", "{first}");
+            assert_eq!(rows[0].body_hash, crate::hash::body_hash("{ return 2; }"));
+        }
+    }
+
+    #[test]
+    fn leading_comment_does_not_hide_the_first_definition_on_a_shared_line() {
+        let src = "// @aristo intent(\"first\")\n/* docs */ int one(void) {return 1;} int two(void) {return 2;}";
+        let rows = extract(src);
+        assert_eq!(rows[0].site, "fn one");
+        assert_eq!(rows[0].body_hash, crate::hash::body_hash("{return 1;}"));
+    }
+
+    #[test]
+    fn adjacent_directive_targets_first_function_on_shared_line() {
+        let ann = extract(
+            r#"// @aristo intent("returns one")
+// @aristo intent(site = "two", "returns two")
+int one(void) { return 1; } int two(void) { return 2; }
+"#,
+        );
+        assert_eq!(ann.len(), 2);
+        assert_eq!(ann[0].site, "fn one");
+        assert_eq!(ann[0].body_hash, crate::hash::body_hash("{ return 1; }"));
+        assert_eq!(ann[1].site, "fn two");
+        assert_eq!(ann[1].body_hash, crate::hash::body_hash("{ return 2; }"));
     }
 
     #[test]
