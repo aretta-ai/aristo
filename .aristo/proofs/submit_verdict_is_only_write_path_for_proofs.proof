@@ -4,7 +4,7 @@ method = "neural"
 produced_at_text_hash = "sha256:083cd7c4b6f469bf5f11525a98cbf3f0340b6571b7b316e69dfcde63d136ee69"
 produced_at_body_hash = "sha256:fd703e37d7c871b4076722d66e0f5250ab5589949ba8d61be1950bcd3ea3f1f5"
 produced_by = "aristo-neural-verifier@v0.8.4"
-attempts = 1
+attempts = 2
 property_kind = "invariant"
 
 [counterexample.violation]
@@ -40,16 +40,16 @@ reason = "The local id foo maps to .aristo/proofs/foo.proof."
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/lib.rs"
-lines = "516-527"
+lines = "518-529"
 code_text_hash = "sha256:94386802797f8025a4ea9abedd6e20bfe8f9c166e48c11f625ebaae339aeb0bd"
 reason = "Graph accepts --out as a PathBuf with no directory or suffix restriction and defaults to mermaid."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/lib.rs"
-lines = "1088-1104"
+lines = "1092-1108"
 code_text_hash = "sha256:61f62fd2dbf6b99de695d192e5beeaa7d2e8946fe9c0d3468d73418dd526af0b"
-reason = "Dispatch forwards out unchanged to graph::run."
+reason = "The Graph match arm passes out unchanged to graph::run, not to the verdict submitter."
 
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"

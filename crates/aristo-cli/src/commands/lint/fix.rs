@@ -213,22 +213,22 @@ fn is_aristo_annotation_stmt_macro(mac: &syn::Macro) -> bool {
 }
 
 fn first_string_lit_in_attr(attr: &syn::Attribute) -> Option<syn::LitStr> {
-    let args = attr.parse_args::<FirstLit>().ok()?;
-    Some(args.0)
+    attr.parse_args_with(first_string_lit).ok()
 }
 
 fn first_string_lit_in_macro(mac: &syn::Macro) -> Option<syn::LitStr> {
-    let args = mac.parse_body::<FirstLit>().ok()?;
-    Some(args.0)
+    mac.parse_body_with(first_string_lit).ok()
 }
 
-struct FirstLit(syn::LitStr);
-
-impl syn::parse::Parse for FirstLit {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        let lit: syn::LitStr = input.parse()?;
-        Ok(FirstLit(lit))
+// syn requires the whole argument list, even though we edit only the text.
+fn first_string_lit(input: syn::parse::ParseStream) -> syn::Result<syn::LitStr> {
+    use syn::parse::Parse;
+    let text = input.parse()?;
+    if !input.is_empty() {
+        input.parse::<syn::Token![,]>()?;
+        input.parse_terminated(syn::MetaNameValue::parse, syn::Token![,])?;
     }
+    Ok(text)
 }
 
 /// Apply the two whitespace auto-fix rules. Returns `(fixed_text,
@@ -441,6 +441,21 @@ mod tests {
         let (out, n) = rewrite_source(src).unwrap();
         assert_eq!(n, 2);
         assert!(out.contains("\"hello world\""), "got: {out}");
+    }
+
+    #[test]
+    fn rewrite_source_preserves_named_arguments_and_trailing_commas() {
+        let src = r#"#[aristo::intent("hello  world ", id = "hello", verify = "test",)]
+fn x() {
+    aristo::intent_stmt!("see  parent", parent = ["hello"], id = "child");
+}
+"#;
+        let (out, n) = rewrite_source(src).unwrap();
+        assert_eq!(n, 3);
+        let expected = src
+            .replace("hello  world ", "hello world")
+            .replace("see  parent", "see parent");
+        assert_eq!(out, expected);
     }
 
     #[test]

@@ -397,6 +397,38 @@ fn stamp_cache_hit_skips_api_call() {
     );
 }
 
+#[test]
+fn stamp_cache_hit_skips_repo_discovery_when_signed_in() {
+    let ws = setup_workspace(ARISTO_TOML_DEFAULT, SOURCE_WITH_ONE_INTENT);
+    let fixture = ws.path().join("fixtures/canon");
+    write_match_fixture_one_match(&fixture);
+    let seed = aristo_in(ws.path())
+        .env("ARISTO_CANON_FIXTURE", &fixture)
+        .arg("stamp")
+        .output()
+        .unwrap();
+    assert!(seed.status.success(), "{seed:?}");
+
+    // Use the real resolver on the second stamp. Even a failed lookup
+    // would leave a connection queued at this local listener.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let out = aristo_in(ws.path())
+        .env("ARETTA_API_URL", url)
+        .env("ARETTA_TOKEN", "dummy")
+        .env("ARISTO_REPO", "test/fixture")
+        .arg("stamp")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("canon-match: cache hit"));
+    assert!(matches!(
+        listener.accept(),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+}
+
 // ─── --refresh-canon: invalidate cache ────────────────────────────────────
 
 #[test]
