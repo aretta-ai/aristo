@@ -18,6 +18,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: Mermaid graphs keep distinct annotation nodes and parent edges when a local id resembles a canon id.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 - cli: After an offline stamp, `aristo canon accept` refuses cached matches for an older version of the claim and explains how to refresh them.
+- cli: With a hand-written index, `aristo canon unbind` now leaves the source and index untouched if `canon-matches.toml` is malformed.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
 - cli: A fresh canon cache now lets signed-in users run `aristo stamp` without waiting for a repository lookup.
 - cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.

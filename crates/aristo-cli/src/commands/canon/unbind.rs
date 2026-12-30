@@ -144,6 +144,10 @@ pub(crate) fn apply_unbind(ws: &Workspace, prefixed_id_raw: &str) -> CliResult<(
     let mut bytes = source.as_bytes().to_vec();
     bytes.splice(target_occ.byte_start..target_occ.byte_end, bare_str.bytes());
     let new_source = String::from_utf8(bytes).expect("utf-8 preserved");
+
+    // A malformed cache must leave the binding intact so unbind can be retried.
+    let cache_path = ws.canon_matches_path();
+    let mut cache = CanonMatchesFile::read(&cache_path).map_err(CliError::Io)?;
     atomic_write_bytes(&src_path, new_source.as_bytes())?;
 
     // Index rewrite: re-key + clear binding.
@@ -162,8 +166,6 @@ pub(crate) fn apply_unbind(ws: &Workspace, prefixed_id_raw: &str) -> CliResult<(
     atomic_write_bytes(&index_path, toml_text.as_bytes())?;
 
     // Cache: drop the accepted_matches entry under the prefixed id.
-    let cache_path = ws.canon_matches_path();
-    let mut cache = CanonMatchesFile::read(&cache_path).map_err(CliError::Io)?;
     cache.entries.remove(&prefixed_id);
     cache.write_atomic(&cache_path).map_err(CliError::Io)?;
 

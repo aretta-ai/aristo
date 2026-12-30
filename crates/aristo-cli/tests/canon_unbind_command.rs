@@ -67,17 +67,17 @@ pub fn edit_page() {}
 
 // ─── canon unbind ────────────────────────────────────────────────────────
 
-#[test]
-fn unbind_after_accept_reverts_source_and_index() {
+fn accepted_workspace() -> TempDir {
     let ws = setup_workspace(SOURCE);
     let fixture = ws.path().join("fixtures/canon");
     write_match_fixture(&fixture);
-    aristo_in(ws.path())
+    assert!(aristo_in(ws.path())
         .env("ARISTO_CANON_FIXTURE", &fixture)
-        .args(["stamp"])
+        .arg("stamp")
         .status()
-        .unwrap();
-    aristo_in(ws.path())
+        .unwrap()
+        .success());
+    assert!(aristo_in(ws.path())
         .args([
             "canon",
             "accept",
@@ -85,21 +85,30 @@ fn unbind_after_accept_reverts_source_and_index() {
             "cell_written_exactly_once_per_page_edit",
         ])
         .status()
-        .unwrap();
+        .unwrap()
+        .success());
 
     // Source now carries aristos:cell_written... — confirm.
     let after_accept = std::fs::read_to_string(ws.path().join("src/lib.rs")).unwrap();
     assert!(after_accept.contains("aristos:cell_written"));
+    ws
+}
 
-    // Unbind.
-    let out = aristo_in(ws.path())
+fn unbind(ws: &Path) -> std::process::Output {
+    aristo_in(ws)
         .args([
             "canon",
             "unbind",
             "aristos:cell_written_exactly_once_per_page_edit",
         ])
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn unbind_after_accept_reverts_source_and_index() {
+    let ws = accepted_workspace();
+    let out = unbind(ws.path());
     assert!(
         out.status.success(),
         "unbind failed: stdout={} stderr={}",
@@ -139,6 +148,29 @@ fn unbind_after_accept_reverts_source_and_index() {
         !cache.contains("aristos:cell_written"),
         "post-unbind cache must not contain aristos: key; got:\n{cache}"
     );
+}
+
+#[test]
+fn malformed_matches_leave_a_hand_written_snapshot_and_source_intact() {
+    let ws = accepted_workspace();
+    let source = ws.path().join("src/lib.rs");
+    let index = ws.path().join(".aristo/index.toml");
+    let cache = ws.path().join(".aristo/canon-matches.toml");
+    let bound_source = std::fs::read_to_string(&source).unwrap();
+
+    // A hand-written v1 snapshot is read as is, without regenerating from canon matches.
+    let mut snapshot: toml::Table = std::fs::read_to_string(&index).unwrap().parse().unwrap();
+    snapshot["__meta__"] = toml::toml! { schema_version = 1 }.into();
+    let bound_index = snapshot.to_string();
+    std::fs::write(&index, &bound_index).unwrap();
+    std::fs::write(&cache, "[broken").unwrap();
+
+    let out = unbind(ws.path());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("canon-matches.toml"));
+    assert_eq!(std::fs::read_to_string(source).unwrap(), bound_source);
+    assert_eq!(std::fs::read_to_string(index).unwrap(), bound_index);
+    assert_eq!(std::fs::read_to_string(cache).unwrap(), "[broken");
 }
 
 #[test]
