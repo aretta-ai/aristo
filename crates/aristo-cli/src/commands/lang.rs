@@ -61,9 +61,10 @@ a function body — to the statement on the next line.
 
 ## Explicit target (site = \"name\" as the FIRST argument)
   // @aristo intent(site = \"do_read\", \"text here\", verify = \"test\")
-  SYSCALL_DEFINE3(read, ...) { ... }
-Reaches a target adjacency can't: a macro-defined function, or one held off
-from its directive by a doc-comment block. Resolves by name anywhere in the file.
+  /** Return the next available byte. */
+  int do_read(void) { return 42; }
+Name a function or type in the same file, even across a documentation block.
+Macros are not expanded. Name the helper itself, not a macro that calls it.
 
 ## Parent linkage (singular or list)
   parent = \"balance_no_duplicate_cells\"
