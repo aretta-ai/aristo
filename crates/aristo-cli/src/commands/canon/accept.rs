@@ -53,7 +53,9 @@ use aristo_core::canon::{
     cache::{AcceptedMatch, CacheEntry, CanonMatchesFile, Disposition, PendingMatch},
     rewrite::{compute_rewrite, AcceptRewriteRequest, AttributeRewrite, RewriteError},
 };
-use aristo_core::index::{AnnotationId, ArtaId, BindingState, IndexEntry};
+use aristo_core::index::{
+    AnnotationId, ArtaId, BindingState, IndexEntry, Status, VerifyLevel, VerifyMethod,
+};
 use aristo_core::walk::extract_from_source;
 
 use crate::commands::index::workspace_or_error;
@@ -74,6 +76,8 @@ pub(crate) fn apply_acceptance(
     canon_id: &str,
     now: &str,
 ) -> CliResult<()> {
+    use aristo_core::{index::IdNamespace, walk::extract::extract_attribute_at};
+
     // 1. Parse the annotation id.
     let ann_id = AnnotationId::parse(annotation_id_raw).map_err(|e| CliError::Other {
         message: format!(
@@ -123,6 +127,20 @@ pub(crate) fn apply_acceptance(
             exit_code: 1,
         });
     }
+    // An offline stamp can update the index without refreshing the match.
+    if cache
+        .entries
+        .get(&ann_id)
+        .is_some_and(|cached| cached.last_match_text_hash != intent.text_hash.as_str())
+    {
+        return Err(CliError::Other {
+            message: format!(
+                "the pending match for `{annotation_id_raw}` is for an older claim. \
+                 Run `aristo stamp --refresh-canon` and review the new matches."
+            ),
+            exit_code: 1,
+        });
+    }
     // Resolve the ArtaId for the binding. Phase 1 carve-out: the dev /
     // prod proxy may omit `linked` from /canon/match (see
     // canon::types::CanonMatch::linked rationale). When that happens
@@ -145,9 +163,13 @@ pub(crate) fn apply_acceptance(
     let linked_str = linked.as_str().to_string();
 
     // 4. Compute the prefixed id + check it isn't already taken.
-    let prefixed_str = match pending.prefix_tier {
-        aristo_core::canon::PrefixTier::Aristos => format!("aristos:{canon_id}"),
-        aristo_core::canon::PrefixTier::Kanon => format!("kanon:{canon_id}"),
+    let (prefixed_str, method) = match pending.prefix_tier {
+        aristo_core::canon::PrefixTier::Aristos => {
+            (format!("aristos:{canon_id}"), VerifyMethod::Full)
+        }
+        aristo_core::canon::PrefixTier::Kanon => {
+            (format!("kanon:{canon_id}"), VerifyMethod::Neural)
+        }
     };
     let prefixed_id = AnnotationId::parse(&prefixed_str).map_err(|e| CliError::Other {
         message: format!("internal: failed to build prefixed annotation id `{prefixed_str}`: {e}"),
@@ -192,22 +214,57 @@ pub(crate) fn apply_acceptance(
     };
     let rewrite = compute_rewrite(&source, &rewrite_request).map_err(rewrite_error_to_cli)?;
 
+    // load_index can regenerate from edited source. Use the saved identity
+    // when available, but the current line: accepting a sibling can move it.
+    let saved = crate::commands::show::read_index(&index_path).ok();
+    let target = match saved.as_ref().and_then(|i| i.entries.get(&ann_id)) {
+        Some(IndexEntry::Intent(previous)) => previous,
+        _ => &intent,
+    };
+    // Validate the exact bytes we will splice. The rewriter can see attributes
+    // on items (e.g. constants) that the indexer skips.
+    let arguments = rewrite.byte_start..rewrite.byte_end;
+    let current = extract_attribute_at(&source, arguments).map_err(|e| CliError::Other {
+        message: format!("cannot check `{}`: {e}", src_path.display()),
+        exit_code: 1,
+    })?;
+    let matches_target = current.is_some_and(|a| {
+        if intent.file != target.file
+            || a.text_hash != target.text_hash
+            || a.site != crate::commands::show::split_site(&target.site).0
+        {
+            return false;
+        }
+        if let Some(id) = a.id {
+            return id == ann_id.as_str();
+        }
+        // A generated ID can differ from a sibling's only by ordinal.
+        // The index has no column to distinguish identical same-line intents.
+        ann_id.namespace() == IdNamespace::Opaque
+            && !index.entries.iter().any(|(id, entry)| {
+                id != &ann_id
+                    && id.namespace() == IdNamespace::Opaque
+                    && matches!(entry, IndexEntry::Intent(other)
+                        if other.file == intent.file && other.site == intent.site
+                            && other.text_hash == a.text_hash)
+            })
+    });
+    if !matches_target {
+        return Err(CliError::Other {
+            message: format!(
+                "annotation `{annotation_id_raw}` changed since indexing. Run `aristo stamp` and review the match again."
+            ),
+            exit_code: 1,
+        });
+    }
+
     // 6. Apply source rewrite (atomic temp-then-rename).
     let new_source = splice_source(&source, &rewrite);
     atomic_write_bytes(&src_path, new_source.as_bytes())?;
 
-    // 6b. Refresh sibling annotation sites in the affected file.
-    //
-    // The rewrite collapses the target annotation's attribute span
-    // (e.g., multi-line → one-liner), which shifts the line numbers
-    // of every annotation that follows it in the same file. Without
-    // this refresh, the next `canon accept` (or any other operation
-    // that looks up an annotation by `parse_line_from_site`) finds
-    // a stale line and fails with "no attribute found at line N".
-    //
-    // Several annotations can share the same site (stacked attributes
-    // or same-named functions in different modules). Only lines after
-    // the rewritten argument list move, by exactly its change in height.
+    // 6b. Validate the rewritten file. Stacked intents share a site name,
+    // so shift later annotations by the change in height of the argument
+    // list instead of looking up their new lines by name.
     extract_from_source(&new_source).map_err(|e| CliError::Other {
         message: format!(
             "internal: failed to re-walk `{}` after rewrite: {e}\n\
@@ -225,6 +282,10 @@ pub(crate) fn apply_acceptance(
     // 7. Rewrite the index entry.
     let mut new_intent = intent.clone();
     new_intent.text = pending.canonical_text.clone();
+    new_intent.text_hash = aristo_core::hash::text_hash(&new_intent.text);
+    new_intent.verify = VerifyLevel::Method(method);
+    // A verdict for the old local claim cannot certify the new binding.
+    new_intent.status = Status::Unknown;
     new_intent.binding = BindingState::Bound { linked };
     // last_critiqued_at_text_hash + last_critique_finding_count are tied
     // to the old text; the canon binding has a new text, so clear them
@@ -242,12 +303,13 @@ pub(crate) fn apply_acceptance(
         if !same_file {
             continue;
         }
-        let site = entry_site(entry);
-        if let Some(line) = parse_line_from_site(site).filter(|&line| line > old_end) {
-            if let Some((name, _)) = site.rsplit_once(" (line ") {
-                let new_site = format!("{name} (line {})", new_end + (line - old_end));
-                set_entry_site(entry, new_site);
-            }
+        let (name, Some(line)) = crate::commands::show::split_site(entry_site(entry)) else {
+            continue;
+        };
+        let line = line as usize;
+        if line > item_line && line >= old_end {
+            let new_site = format!("{name} (line {})", new_end + (line - old_end));
+            set_entry_site(entry, new_site);
         }
     }
 

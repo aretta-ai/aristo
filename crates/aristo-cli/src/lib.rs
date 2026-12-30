@@ -79,8 +79,8 @@ enum Commands {
 
     /// Print a syntax cheat sheet for the detected language.
     Lang {
-        /// Detect language for a specific file. Currently only Rust
-        /// (`.rs`) is supported; other extensions error out.
+        /// Detect by file extension: Rust (.rs), C (.c, .h), or
+        /// TypeScript/JavaScript (.ts, .mts, .cts, .tsx, .js, .jsx, .mjs, .cjs).
         #[arg(long)]
         file: Option<PathBuf>,
     },
@@ -153,12 +153,13 @@ enum Commands {
         gc: bool,
     },
 
-    /// Look up an annotation by id, fn / mod / struct name, or file:line.
+    /// Look up an annotation by id, item name, or file:line.
     Show {
-        /// Selector: bare id, `fn <name>`, `mod <name>`, `struct <name>`,
-        /// `enum <name>`, `trait <name>`, or `<file>:<line>`.
-        selector: String,
-        /// Emit the entry as JSON instead of human-readable text.
+        /// Bare id, `file:line`, or an item such as `fn answer` (quotes optional).
+        /// Item kinds: fn, mod, struct, enum, trait, impl, type, class, interface, const, field.
+        #[arg(required = true, num_args = 1..)]
+        selector: Vec<String>,
+        /// Emit the entry as JSON, including the numeric annotation line when known.
         #[arg(long, conflicts_with = "toml_out")]
         json: bool,
         /// Emit the entry as TOML (mirrors the on-disk index schema).
@@ -173,7 +174,9 @@ enum Commands {
         /// `--filter` flags AND together.
         #[arg(long = "filter", value_name = "key=value")]
         filters: Vec<String>,
-        /// Emit a JSON array of records instead of human-readable text.
+        /// Emit a JSON array sorted by id. Each record includes the same
+        /// `text`, `text_hash`, `body_hash` and `covered_region` as `show --json`.
+        /// The one-based numeric `line` is omitted when unknown.
         #[arg(long)]
         json: bool,
     },
@@ -251,14 +254,18 @@ enum Commands {
         /// Treat warn-severity verification outcomes as failure too.
         #[arg(long)]
         strict: bool,
-        /// Audit mode: regenerate the index in memory and validate every
-        /// `.aristo/proofs/<id>.proof` against current source. Reports
-        /// fresh / stale / refuted / orphan counts; with `--strict`, exits
-        /// non-zero on any stale, counterexample, or orphan proof. The CI
-        /// freshness gate (replaces `aristo stamp --check`) — no dispatch,
-        /// no network, no token.
+        /// Check proofs against current source without dispatch or network access.
+        /// With `--strict`, fail on stale, refuted or orphan proofs and on
+        /// tracked proofs deleted from live claims. Unverified claims are
+        /// reported, not failures. Missing Git history warns and skips the
+        /// deletion check (in CI, use `fetch-depth: 0`).
         #[arg(long = "audit")]
         audit: bool,
+        /// With `--audit`, imply `--strict` and also fail on unverified neural
+        /// claims (including the project default) or unavailable Git history.
+        /// Unverified test claims await a test runner and do not fail.
+        #[arg(long, requires = "audit", conflicts_with = "view")]
+        require_evidence: bool,
         /// Apply pending verdict files in `.aristo/proofs/` to the
         /// index. Reads every `<id>.proof`, runs the mechanical
         /// validator, and (if it passes) flips the entry's status.
@@ -575,18 +582,20 @@ enum Commands {
         metric: String,
     },
 
-    /// Rename an annotation id everywhere it appears — source files,
-    /// index, and doc artifacts. Either every change lands or none do.
+    /// Rename an annotation ID and its parent references in Rust source.
     ///
-    /// Supported renames: bare → bare, and stamp-assigned opaque
-    /// (`aret_*`) → bare. Canon-bound prefixes (`aristos:` / `kanon:`)
-    /// are rejected in either direction — those prefixes are applied
-    /// by `aristo canon accept` and removed by `aristo canon unbind`.
-    /// The new id cannot itself be an opaque `aret_*` id (those are
-    /// stamp-assigned only).
+    /// Use `--dry-run` to preview the edits. The command edits source,
+    /// moves proof and critique files, then writes the index. A failure
+    /// can leave partial changes. Run `aristo doc` after a successful
+    /// rename to generate documentation for the new ID.
+    ///
+    /// The old ID must appear in source as an explicit `id` argument,
+    /// even for an `aret_*` ID. Choose a bare local ID as the new name.
+    /// Use `aristo canon accept` and `aristo canon unbind` to add or
+    /// remove `aristos:` and `kanon:` prefixes.
     Rename {
-        /// Annotation id to rename FROM. Must exist in the current
-        /// `.aristo/index.toml`.
+        /// The explicit annotation ID to rename in Rust source.
+        /// No saved index is required.
         old_id: String,
         /// Annotation id to rename TO. Must not already exist and must
         /// not use the reserved `aret_*` / `aristos:` / `kanon:`
@@ -998,7 +1007,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             selector,
             json,
             toml_out,
-        } => commands::show::run(&selector, output_mode(json, toml_out)),
+        } => commands::show::run(&selector.join(" "), output_mode(json, toml_out)),
         Commands::List { filters, json } => commands::list::run(&filters, json),
         Commands::Status => commands::status::run(),
         Commands::Metrics { json } => commands::metrics::run(json),
@@ -1011,6 +1020,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             rerun,
             strict,
             audit,
+            require_evidence,
             apply_verdicts,
             rewrite_hashes,
             submit_verdict,
@@ -1030,6 +1040,7 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
             rerun,
             strict,
             audit,
+            require_evidence,
             apply_verdicts,
             rewrite_hashes,
             submit_verdict,
