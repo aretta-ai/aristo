@@ -9,15 +9,14 @@
 //! Flags follow J2 (mockup 11): `--filter` reuses the unified J2
 //! grammar from `aristo list` / `graph` / `review`; `--rerun` is the
 //! orthogonal force-flag that re-processes entries already in a clean
-//! verified state; `--strict` is
-//! reserved for warn-severity outcomes (no warnings yet — slice 22 has
-//! only skip / not-implemented arms).
-
-use std::path::PathBuf;
+//! verified state. In audit mode `--strict` checks freshness, while
+//! `--require-evidence` also gates unverified neural claims and missing history.
 
 use aristo_core::config::ConfigFile;
-use aristo_core::index::{AnnotationId, IndexEntry, IndexFile, Status, VerifyLevel, VerifyMethod};
-use aristo_core::proof::ProofFile;
+use aristo_core::index::{
+    AnnotationId, IndexEntry, IndexFile, IntentEntry, Status, VerifyLevel, VerifyMethod,
+};
+use aristo_core::proof::{ProofFile, VerdictBody};
 
 use crate::commands::index::workspace_or_error;
 use crate::commands::show::load_index;
@@ -29,6 +28,7 @@ use crate::{CliError, CliResult};
 pub(crate) mod apply;
 pub(crate) mod canon_dispatch;
 pub(crate) mod card;
+mod deletions;
 pub(crate) mod pending;
 pub(crate) mod session_kind;
 pub(crate) mod submit;
@@ -44,6 +44,7 @@ pub(crate) fn run(
     rerun: bool,
     strict: bool,
     audit: bool,
+    require_evidence: bool,
     apply_verdicts: bool,
     rewrite_hashes: bool,
     submit_verdict: bool,
@@ -81,7 +82,39 @@ pub(crate) fn run(
     // report fresh / stale / refuted / orphan, exiting non-zero under --strict.
     // Read-only, no dispatch, no network. Replaces `aristo stamp --check`.
     if audit {
-        return run_audit(&ws, strict);
+        return run_audit(&ws, strict || require_evidence, require_evidence);
+    }
+
+    // Queue-only operations need neither a source walk nor an active-session guard.
+    if queue_status {
+        return run_queue_status(&ws);
+    }
+    if pop_next {
+        return run_pop_next(&ws);
+    }
+
+    aristo::intent_stmt!(
+        "Proof writers take their source snapshot only after acquiring the \
+         queue lock. A waiting submit or apply must see intervening edits.",
+        verify = "test",
+        id = "proof_writers_read_source_after_waiting"
+    );
+    if submit_verdict || apply_verdicts {
+        let command = if submit_verdict {
+            "aristo verify --submit-verdict"
+        } else {
+            "aristo verify --apply-verdicts"
+        };
+        crate::session::guard::ensure_no_active_session(&ws, command)?;
+        let qdir = pipeline::queue::QueueDir::for_pipeline(&ws, pending::PIPELINE_NAME);
+        let _lock = pending::QueueLock::acquire(&qdir)?;
+        let index = load_index(&ws)?;
+        if apply_verdicts {
+            return apply::run_apply_verdicts(&ws, &index, rewrite_hashes);
+        }
+        let id_str = id.expect("--id is required with --submit-verdict (enforced by clap)");
+        let json_str = json.expect("--json is required with --submit-verdict (enforced by clap)");
+        return submit::run_submit_verdict(&ws, &index, &id_str, &json_str);
     }
 
     let index = load_index(&ws)?;
@@ -97,46 +130,17 @@ pub(crate) fn run(
         return waiver::run_accept(&ws, &index, &canon_id, &reason, tracking.as_deref());
     }
 
-    // Reads (pop_next, queue_status) bypass the session guard;
-    // workers must keep functioning so an open critique-review
-    // doesn't strand an in-flight verify dispatch. Writes block.
-    if pop_next {
-        return run_pop_next(&ws);
-    }
-    if queue_status {
-        return run_queue_status(&ws);
-    }
-
-    if submit_verdict {
-        crate::session::guard::ensure_no_active_session(&ws, "aristo verify --submit-verdict")?;
-        // clap's `requires = ...` ensures id/json are Some here; the
-        // .expect() documents the invariant rather than introducing a
-        // user-facing error mode that can't actually trigger.
-        let id_str = id.expect("--id is required with --submit-verdict (enforced by clap)");
-        let json_str = json.expect("--json is required with --submit-verdict (enforced by clap)");
-        return submit::run_submit_verdict(&ws, &index, &id_str, &json_str);
-    }
-
-    if apply_verdicts {
-        crate::session::guard::ensure_no_active_session(&ws, "aristo verify --apply-verdicts")?;
-        return apply::run_apply_verdicts(&ws, &index, rewrite_hashes);
-    }
-
     // The dispatch path (enqueuing new work for workers) is also a
     // mutation — it writes pending entries that downstream apply will
     // commit to the index.
     crate::session::guard::ensure_no_active_session(&ws, "aristo verify")?;
-
-    // Migrate any legacy single-file pending queue before this run produces
-    // new work. Idempotent.
-    pending::migrate_legacy_pending_if_present(&ws)?;
 
     let filters = parse_filters(filter_strings)?;
     let cfg = ws.load_config();
 
     let mut stats = Stats::default();
     let mut pending_neural: Vec<&AnnotationId> = Vec::new();
-    let mut pending_test: usize = 0;
+    let mut pending_test = Vec::new();
     let mut pending_full: Vec<&AnnotationId> = Vec::new();
     // Canon-bound `verify="full"` entries skipped as clean — the only
     // skips that can explain an empty canon-verify dispatch set (the
@@ -173,17 +177,10 @@ pub(crate) fn run(
             VerifyLevel::Method(VerifyMethod::Neural) => {
                 pending_neural.push(id);
             }
-            VerifyLevel::Method(VerifyMethod::Test) => pending_test += 1,
+            VerifyLevel::Method(VerifyMethod::Test) => pending_test.push(id),
             VerifyLevel::Method(VerifyMethod::Full) => pending_full.push(id),
         }
     }
-
-    let enqueued = if !pending_neural.is_empty() {
-        pending::enqueue_pending(&ws, &index, &pending_neural)?
-    } else {
-        0
-    };
-    let _ = enqueued; // count surfaced via emit_summary below
 
     // Partition `verify="full"` entries into canon-bound (kanon: /
     // aristos:) vs. non-canon. Canon-bound entries dispatch through
@@ -191,12 +188,12 @@ pub(crate) fn run(
     // verify=full design path (see docs/deferred/verify-test-design.md).
     let (canon_full, other_full) = canon_dispatch::partition_full(&index, &pending_full);
 
-    emit_summary(
-        &stats,
-        pending_neural.len(),
-        pending_test,
-        canon_full.len() + other_full.len(),
-    );
+    preflight_methods(&pending_test, &other_full)?;
+
+    // Only a deliberate single-id rerun may reclaim a current worker's task.
+    let reclaim = rerun && matches!(filters.as_slice(), [Filter::Id(ids)] if ids.len() == 1);
+    let pending_count = pending::dispatch(&ws, &index, &pending_neural, reclaim)?;
+    emit_summary(&stats, pending_count);
 
     // §14 canon-verify dispatch. Auth required (user-confirmed in
     // session): without an arta_* token, server-side authorization
@@ -240,19 +237,30 @@ pub(crate) fn run(
         eprintln!("{warning}");
     }
 
-    // Slice 23 ships neural via the in-agent skill route. test +
-    // non-canon-bound full were originally milestone E slices 24/26
-    // but are deferred to post-MVP pending the spec-schema +
-    // injection-mechanism design. Canon-bound full is now live (§14);
-    // the deferred design only governs the non-canon path.
-    if pending_test > 0 {
+    Ok(())
+}
+
+#[aristo::intent(
+    "An unsupported verification method anywhere in the selected work \
+     rejects the entire dispatch before queue migration, local enqueue \
+     or server requests. An error must not leave a partial run behind.",
+    verify = "test",
+    id = "unsupported_verification_modes_prevent_partial_dispatch"
+)]
+fn preflight_methods(
+    pending_test: &[&AnnotationId],
+    other_full: &[&AnnotationId],
+) -> CliResult<()> {
+    if let Some(id) = pending_test.first() {
+        eprintln!("  • {id}: select supported claims with `aristo verify --filter id=<id>`");
         return Err(CliError::NotImplemented {
             what: "aristo verify (verify=\"test\")",
             hint: "test-pipeline execution is planned post-MVP; the annotation \
                    stays recorded and will run once it ships",
         });
     }
-    if !other_full.is_empty() {
+    if let Some(id) = other_full.first() {
+        eprintln!("  • {id}: select supported claims with `aristo verify --filter id=<id>`");
         return Err(CliError::NotImplemented {
             what: "aristo verify (verify=\"full\") for non-canon-bound entries",
             hint: "non-canon full verification is planned post-MVP. Canon-bound \
@@ -261,6 +269,242 @@ pub(crate) fn run(
         });
     }
     Ok(())
+}
+
+type ProofOwners<'a> = std::collections::BTreeMap<std::path::PathBuf, &'a AnnotationId>;
+
+fn proof_on_disk(ws: &Workspace, id: &AnnotationId) -> Option<ProofFile> {
+    std::fs::read_to_string(pending::proof_path_for(ws, id))
+        .ok()
+        .and_then(|raw| ProofFile::parse(&raw).ok())
+}
+
+/// Whether the proof on disk is a counterexample for the claim and code as
+/// they are now, produced by a method the claim no longer requests.
+fn stands_as_counterexample(
+    ws: &Workspace,
+    id: &AnnotationId,
+    entry: &IntentEntry,
+    method: VerifyMethod,
+) -> bool {
+    proof_on_disk(ws, id).is_some_and(|pf| {
+        pf.verdict.method != method
+            && pf.verdict.produced_at_text_hash == entry.text_hash
+            && pf.verdict.produced_at_body_hash == entry.body_hash
+            && matches!(pf.body(), Ok(VerdictBody::Counterexample(_)))
+    })
+}
+
+#[aristo::intent(
+    "Strict audit fails on stale, refuted or orphan proofs and tracked \
+     proof loss on live claims, not on never-verified claims. Requiring \
+     evidence also rejects unknown neural claims and missing history, \
+     but not claims awaiting a test runner.",
+    verify = "test",
+    id = "strict_audit_distinguishes_lost_evidence_from_unverified_claims"
+)]
+fn run_audit(ws: &Workspace, strict: bool, require_evidence: bool) -> CliResult<()> {
+    let index = crate::commands::stamp::regenerate_index(ws)?;
+    let cfg = ws.load_config();
+
+    let mut fresh = 0usize;
+    let mut unknown = 0usize;
+    let mut missing_neural = Vec::new();
+    let mut awaiting_test = 0usize;
+    let mut inconclusive = 0;
+    let mut stale = Vec::new();
+    let mut refuted: Vec<String> = Vec::new();
+    for (id, entry) in &index.entries {
+        let IndexEntry::Intent(e) = entry else {
+            continue; // assumes are documentation-only; not a verification target
+        };
+        let VerifyLevel::Method(method) = resolve_verify_level(entry, &cfg) else {
+            continue; // documentation only
+        };
+        match e.status {
+            // A counterexample about the current claim and code stands even
+            // when the claim now asks for another method.
+            Status::Stale if stands_as_counterexample(ws, id, e, method) => {
+                refuted.push(id.as_str().to_string());
+            }
+            Status::Stale => stale.push((id, e, method)),
+            Status::Counterexample => refuted.push(id.as_str().to_string()),
+            s if s.is_terminal_clean() => fresh += 1,
+            Status::Inconclusive => inconclusive += 1,
+            _ => {
+                unknown += 1;
+                match method {
+                    VerifyMethod::Neural if require_evidence => missing_neural.push(id),
+                    VerifyMethod::Test => awaiting_test += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Map ids to paths in the forward direction: a local id may itself
+    // contain "__", so decoding every "__" as a namespace separator is lossy.
+    let owners: ProofOwners = index
+        .entries
+        .keys()
+        .map(|id| (pending::proof_path_for(ws, id), id))
+        .collect();
+    let orphans = orphan_proof_ids(ws, &owners)?;
+
+    println!(
+        "→ Audited {} annotation(s) from source + .aristo/proofs/",
+        index.entries.len()
+    );
+    println!(
+        "  fresh: {fresh}, unknown (unverified): {}, stale: {}, refuted: {}, orphan proofs: {}",
+        unknown,
+        stale.len(),
+        refuted.len(),
+        orphans.len()
+    );
+    if inconclusive > 0 {
+        println!("  inconclusive: {inconclusive}");
+    }
+    if awaiting_test > 0 {
+        println!("  {awaiting_test} awaiting a test runner");
+    }
+    let mut history_error = None;
+    let mut deleted = std::collections::BTreeSet::new();
+    if strict {
+        let level_for = |id: &AnnotationId| resolve_verify_level(&index.entries[id], &cfg);
+        match deletions::deleted_proof_ids(ws, &owners, require_evidence, level_for) {
+            Ok(ids) => deleted = ids,
+            Err(err) => {
+                let why = format!(
+                    "proof deletion check skipped ({err}); use a Git checkout with full history (in CI, fetch-depth: 0)"
+                );
+                if require_evidence {
+                    history_error = Some(why);
+                } else {
+                    eprintln!("warning: {why}");
+                }
+            }
+        }
+    }
+    // A deleted neural proof is one regression, not also a new obligation.
+    missing_neural.retain(|id| !deleted.contains(*id));
+    for id in &missing_neural {
+        eprintln!(
+            "  • unverified: {id} — restore the proof or run `aristo verify --filter id={id}`"
+        );
+    }
+    for (id, entry, method) in &stale {
+        let reason = match proof_on_disk(ws, id) {
+            // Re-verifying cannot help: the claim asks for another method.
+            // Only a verified proof retires, so only that one is removable.
+            Some(pf)
+                if pf.verdict.method != *method
+                    && matches!(pf.body(), Ok(VerdictBody::Verified(_))) =>
+            {
+                eprintln!(
+                    "  • stale: {id} — claim no longer requests {} verification; remove the obsolete proof",
+                    method_name(pf.verdict.method)
+                );
+                continue;
+            }
+            Some(pf) if pf.verdict.produced_at_text_hash != entry.text_hash => {
+                "claim text drifted since verification"
+            }
+            Some(pf) if pf.verdict.produced_at_body_hash != entry.body_hash => {
+                "code drifted since verification"
+            }
+            _ => "proof no longer validates",
+        };
+        eprintln!("  • stale: {id} — {reason}; re-verify");
+    }
+    for id in &refuted {
+        eprintln!("  • refuted: {id} — counterexample on record; fix the code or the claim");
+    }
+    for id in &orphans {
+        eprintln!("  • orphan proof: {id} — .proof on disk has no source annotation");
+    }
+
+    for id in &deleted {
+        eprintln!("  • deleted proof: {id} — restore its .proof file and re-verify it");
+    }
+
+    if let Some(message) = history_error {
+        return Err(CliError::Other {
+            message,
+            exit_code: 1,
+        });
+    }
+    let categories = [
+        (stale.len(), "stale", "Re-verify the drifted entries."),
+        (refuted.len(), "refuted", "Fix the code or the claim."),
+        (
+            orphans.len(),
+            "orphan proof(s)",
+            "Remove the orphaned proofs.",
+        ),
+        (
+            missing_neural.len(),
+            "unverified neural",
+            "Verify claims without neural proofs.",
+        ),
+        (
+            deleted.len(),
+            "deleted proof(s)",
+            "Restore the deleted proofs.",
+        ),
+    ];
+    let problems: usize = categories.iter().map(|(count, _, _)| count).sum();
+    if strict && problems > 0 {
+        let mut counts = Vec::new();
+        let mut advice = Vec::new();
+        for (count, label, remedy) in categories {
+            if count > 0 {
+                counts.push(format!("{count} {label}"));
+                advice.push(remedy);
+            }
+        }
+        return Err(CliError::Other {
+            message: format!(
+                "{problems} freshness problem(s): {}. {}",
+                counts.join(", "),
+                advice.join(" ")
+            ),
+            exit_code: 1,
+        });
+    }
+    if problems == 0 {
+        if unknown == 0 && inconclusive == 0 && fresh > 0 {
+            println!();
+            println!("ok: all verification-bearing annotations are fresh.");
+        } else {
+            println!("0 stale, {} unverified.", unknown + inconclusive);
+        }
+    }
+    Ok(())
+}
+
+fn method_name(method: VerifyMethod) -> &'static str {
+    match method {
+        VerifyMethod::Neural => "neural",
+        VerifyMethod::Test => "test",
+        VerifyMethod::Full => "full",
+    }
+}
+
+/// Evidence left behind by a removed or renamed annotation.
+fn orphan_proof_ids(ws: &Workspace, owners: &ProofOwners<'_>) -> CliResult<Vec<String>> {
+    let dir = ws.aristo_dir().join("proofs");
+    if !dir.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let mut orphans = Vec::new();
+    for path in apply::collect_proof_files(&dir)? {
+        if !owners.contains_key(&path) {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            orphans.push(stem.replace("__", ":"));
+        }
+    }
+    orphans.sort();
+    Ok(orphans)
 }
 
 #[aristo::intent(
@@ -276,108 +520,12 @@ pub(crate) fn run(
     verify = "neural",
     id = "verify_pop_next_prints_task_or_empty_exit_zero"
 )]
-#[aristo::intent(
-    "`aristo verify --audit` regenerates the index from source and \
-     `.aristo/proofs/` rather than trusting the committed cache. Under \
-     `--strict` it exits non-zero on any STALE, COUNTEREXAMPLE, or ORPHAN \
-     proof, but never on an `unknown` entry — never-verified is a legitimate \
-     starting state, not a regression.",
-    verify = "neural",
-    id = "verify_audit_reds_on_stale_refuted_or_orphan_not_unknown"
-)]
-fn run_audit(ws: &Workspace, strict: bool) -> CliResult<()> {
-    let index = crate::commands::stamp::regenerate_index(ws)?;
-
-    let mut fresh = 0usize;
-    let mut unknown = 0usize;
-    let mut stale: Vec<String> = Vec::new();
-    let mut refuted: Vec<String> = Vec::new();
-    for (id, entry) in &index.entries {
-        let IndexEntry::Intent(e) = entry else {
-            continue; // assumes are documentation-only; not a verification target
-        };
-        if !matches!(e.verify, VerifyLevel::Method(_)) {
-            continue; // verify=true/false carry no proof obligation
-        }
-        match e.status {
-            Status::Stale => stale.push(id.as_str().to_string()),
-            Status::Counterexample => refuted.push(id.as_str().to_string()),
-            s if s.is_terminal_clean() => fresh += 1,
-            _ => unknown += 1,
-        }
-    }
-    let orphans = orphan_proof_ids(ws, &index);
-
-    println!(
-        "→ Audited {} annotation(s) from source + .aristo/proofs/",
-        index.entries.len()
-    );
-    println!(
-        "  fresh: {fresh}, unknown (unverified): {unknown}, stale: {}, refuted: {}, orphan proofs: {}",
-        stale.len(),
-        refuted.len(),
-        orphans.len()
-    );
-    for id in &stale {
-        eprintln!("  • stale: {id} — code drifted since verification; re-verify");
-    }
-    for id in &refuted {
-        eprintln!("  • refuted: {id} — counterexample on record; fix code or intent");
-    }
-    for id in &orphans {
-        eprintln!("  • orphan proof: {id} — .proof on disk has no source annotation");
-    }
-
-    let problems = stale.len() + refuted.len() + orphans.len();
-    if strict && problems > 0 {
-        return Err(CliError::Other {
-            message: format!(
-                "{problems} freshness problem(s): {} stale, {} refuted, {} orphan proof(s). \
-                 Re-verify the drifted entries or remove the orphaned proofs.",
-                stale.len(),
-                refuted.len(),
-                orphans.len()
-            ),
-            exit_code: 1,
-        });
-    }
-    if problems == 0 {
-        println!();
-        println!("ok: all verification-bearing annotations are fresh.");
-    }
-    Ok(())
-}
-
-/// `.proof` files on disk whose decoded id has no entry in the regenerated
-/// index — verification artifacts left behind by a removed or renamed
-/// annotation. Mirrors the `:`→`__` filename convention.
-fn orphan_proof_ids(ws: &Workspace, index: &IndexFile) -> Vec<String> {
-    let dir = ws.aristo_dir().join("proofs");
-    let mut orphans = Vec::new();
-    let Ok(rd) = std::fs::read_dir(&dir) else {
-        return orphans;
-    };
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("proof") {
-            continue;
-        }
-        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let id_str = stem.replace("__", ":");
-        if let Ok(id) = AnnotationId::parse(&id_str) {
-            if !index.entries.contains_key(&id) {
-                orphans.push(id_str);
-            }
-        }
-    }
-    orphans.sort();
-    orphans
-}
-
 fn run_pop_next(ws: &Workspace) -> CliResult<()> {
     let qdir = pipeline::queue::QueueDir::for_pipeline(ws, pending::PIPELINE_NAME);
+    if !qdir.pending_dir().is_dir() {
+        return Ok(());
+    }
+    let _lock = pending::QueueLock::acquire(&qdir)?;
     match pipeline::queue::pop_next(&qdir)? {
         Some(task) => {
             // stdout: the task body verbatim. Workers parse this as TOML
@@ -414,7 +562,7 @@ struct Stats {
     skipped_clean: usize,
 }
 
-fn emit_summary(stats: &Stats, pending_neural: usize, pending_test: usize, pending_full: usize) {
+fn emit_summary(stats: &Stats, pending_neural: usize) {
     let total_skipped = stats.skipped_doc_only + stats.skipped_clean;
     let reason: String = match (stats.skipped_doc_only, stats.skipped_clean) {
         (_, 0) => "documentation-only".to_string(),
@@ -442,7 +590,6 @@ fn emit_summary(stats: &Stats, pending_neural: usize, pending_test: usize, pendi
             "  files; run `aristo verify --apply-verdicts` to validate and apply them to the index."
         );
     }
-    let _ = (pending_test, pending_full); // surfaced by the NotImplemented error after this fn
 }
 
 fn parse_filters(filter_strings: &[String]) -> CliResult<Vec<Filter>> {
@@ -585,7 +732,7 @@ fn skip_because_proof_still_holds(
     if !is_terminal_status(status_of(entry)) {
         return false;
     }
-    let path = proof_path_for(ws, id);
+    let path = pending::proof_path_for(ws, id);
     if !path.is_file() {
         // Terminal status but no proof file → inconsistency. Force re-verify.
         return false;
@@ -608,11 +755,6 @@ fn is_terminal_status(s: Status) -> bool {
             | Status::Counterexample
             | Status::Inconclusive
     )
-}
-
-fn proof_path_for(ws: &Workspace, id: &AnnotationId) -> PathBuf {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    ws.aristo_dir().join("proofs").join(filename)
 }
 
 #[cfg(test)]

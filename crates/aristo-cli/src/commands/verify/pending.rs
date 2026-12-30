@@ -25,6 +25,43 @@ use crate::{CliError, CliResult, Workspace};
 /// across siblings.
 pub(crate) const PIPELINE_NAME: &str = "verify";
 
+/// The shared queue uses atomic rename for competing pops. Also serialize
+/// dispatch, pop and completion: otherwise a pop between a claim check and
+/// enqueue can give two workers the same id (or even claim the temp file).
+pub(super) struct QueueLock {
+    _file: fs::File,
+}
+
+impl QueueLock {
+    #[aristo::intent(
+        "The verify queue lock is an OS file lock held as long as the \
+         returned guard. The OS releases it when the process exits, even \
+         after Ctrl-C or a crash, so an interrupted command never leaves the \
+         queue locked. A command that finds the lock held waits for the \
+         holder instead of giving up after a fixed time.",
+        verify = "test",
+        id = "verify_queue_lock_releases_on_exit"
+    )]
+    pub(super) fn acquire(qdir: &QueueDir) -> CliResult<Self> {
+        fs::create_dir_all(qdir.root())?;
+        let path = qdir.root().join("queue.lock");
+        let file = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        match fs4::FileExt::try_lock(&file) {
+            Ok(()) => {}
+            Err(fs4::TryLockError::WouldBlock) => {
+                eprintln!("waiting for the verify queue lock at {}", path.display());
+                fs4::FileExt::lock(&file)?;
+            }
+            Err(fs4::TryLockError::Error(e)) => return Err(e.into()),
+        }
+        Ok(Self { _file: file })
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct VerifyTask {
     pub id: String,
@@ -47,6 +84,28 @@ fn is_zero_u32(n: &u32) -> bool {
 }
 
 #[aristo::intent(
+    "At most one pending or claimed verify task exists per id. A broad \
+     rerun leaves live workers alone; only changed source or an explicit \
+     single-id rerun supersedes a claim.",
+    verify = "test",
+    id = "verify_dispatch_preserves_one_task_per_id"
+)]
+pub(super) fn dispatch(
+    ws: &Workspace,
+    index: &IndexFile,
+    ids: &[&AnnotationId],
+    reclaim: bool,
+) -> CliResult<usize> {
+    if ids.is_empty() && !ws.aristo_dir().join("pending-neural.toml").is_file() {
+        return Ok(0);
+    }
+    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
+    let _lock = QueueLock::acquire(&qdir)?;
+    migrate_legacy_pending_if_present(ws, index)?;
+    enqueue_pending(ws, index, ids, reclaim)
+}
+
+#[aristo::intent(
     "Each pending verify task is a request from the SDK to the in-agent \
      skill, not a result the SDK reads back. The SDK writes it to the \
      verify queue and consumes verdicts only through the submit path, \
@@ -56,15 +115,16 @@ fn is_zero_u32(n: &u32) -> bool {
     verify = "neural",
     id = "pending_neural_file_is_sdk_to_agent_request_not_a_result"
 )]
-pub(crate) fn enqueue_pending(
+fn enqueue_pending(
     ws: &Workspace,
     index: &IndexFile,
     ids: &[&AnnotationId],
+    reclaim: bool,
 ) -> CliResult<usize> {
     let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
     qdir.ensure_dirs()?;
     let mut budget_exhausted: Vec<&AnnotationId> = Vec::new();
-    let mut enqueued = 0usize;
+    let mut pending_count = 0usize;
     for id in ids {
         let Some(entry) = index.entries.get(*id) else {
             continue;
@@ -74,11 +134,6 @@ pub(crate) fn enqueue_pending(
             budget_exhausted.push(id);
             continue;
         }
-        // Single-deep backup: move any existing .proof to .proof.bak so the
-        // user can compare a rejected re-attempt against the prior verdict.
-        // Overwrites any pre-existing .bak — the system tracks only the
-        // most-recent prior attempt, not full history.
-        backup_existing_proof(ws, id);
         let task = VerifyTask {
             id: id.as_str().to_string(),
             text: entry_text(entry).to_string(),
@@ -92,13 +147,42 @@ pub(crate) fn enqueue_pending(
             message: format!("serializing verify-queue task {}: {e}", id.as_str()),
             exit_code: 1,
         })?;
-        queue::enqueue(&qdir, id, &task_toml)?;
-        enqueued += 1;
+        let claimed = qdir.claimed_path(id);
+        if claimed.is_file() {
+            if !reclaim && claim_matches(&qdir, id, &task.text_hash, &task.body_hash)? {
+                eprintln!("  • {id}: already claimed; {}", reclaim_hint(id));
+                continue;
+            }
+            queue::submit_done(&qdir, id)?;
+            eprintln!("  • {id}: reclaimed; use `aristo verify --pop-next` for the new task");
+        }
+        let pending = qdir.pending_path(id);
+        // Report pending work, not writes. An identical task already counts.
+        if !pending.is_file() || fs::read_to_string(pending)? != task_toml {
+            queue::enqueue(&qdir, id, &task_toml)?;
+        }
+        pending_count += 1;
     }
     if !budget_exhausted.is_empty() {
         warn_budget_exhausted(&budget_exhausted);
     }
-    Ok(enqueued)
+    Ok(pending_count)
+}
+
+pub(super) fn claim_matches(
+    qdir: &QueueDir,
+    id: &AnnotationId,
+    text_hash: &Sha256,
+    body_hash: &Sha256,
+) -> CliResult<bool> {
+    let raw = fs::read_to_string(qdir.claimed_path(id))?;
+    Ok(toml::from_str::<VerifyTask>(&raw).is_ok_and(|task| {
+        task.id == id.as_str() && &task.text_hash == text_hash && &task.body_hash == body_hash
+    }))
+}
+
+pub(super) fn reclaim_hint(id: &AnnotationId) -> String {
+    format!("only after the worker stops, reclaim with `aristo verify --rerun --filter id={id}`")
 }
 
 #[aristo::intent(
@@ -112,7 +196,7 @@ pub(crate) fn enqueue_pending(
     verify = "test",
     id = "verify_migrates_legacy_pending_neural_toml_to_queue"
 )]
-pub(crate) fn migrate_legacy_pending_if_present(ws: &Workspace) -> CliResult<()> {
+fn migrate_legacy_pending_if_present(ws: &Workspace, index: &IndexFile) -> CliResult<()> {
     let legacy_path = ws.aristo_dir().join("pending-neural.toml");
     if !legacy_path.is_file() {
         return Ok(());
@@ -136,18 +220,12 @@ pub(crate) fn migrate_legacy_pending_if_present(ws: &Workspace) -> CliResult<()>
             return Ok(());
         }
     };
-    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
-    qdir.ensure_dirs()?;
-    for task in parsed.pending {
-        let Ok(id) = AnnotationId::parse(&task.id) else {
-            continue;
-        };
-        let task_toml = toml::to_string_pretty(&task).map_err(|e| CliError::Other {
-            message: format!("re-serializing migrated task {}: {e}", task.id),
-            exit_code: 1,
-        })?;
-        queue::enqueue(&qdir, &id, &task_toml)?;
-    }
+    let ids: Vec<_> = parsed
+        .pending
+        .iter()
+        .filter_map(|task| AnnotationId::parse(&task.id).ok())
+        .collect();
+    enqueue_pending(ws, index, &ids.iter().collect::<Vec<_>>(), false)?;
     let _ = fs::remove_file(&legacy_path);
     eprintln!(
         "note: migrated legacy `.aristo/pending-neural.toml` to \
@@ -170,8 +248,7 @@ pub(crate) fn migrate_legacy_pending_if_present(ws: &Workspace) -> CliResult<()>
     id = "pending_carries_prior_attempts_from_existing_proof"
 )]
 fn read_prior_attempts(ws: &Workspace, id: &AnnotationId) -> u32 {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    let path = ws.aristo_dir().join("proofs").join(filename);
+    let path = proof_path_for(ws, id);
     if !path.is_file() {
         return 0;
     }
@@ -195,21 +272,20 @@ pub(crate) fn proof_bak_path_for(ws: &Workspace, id: &AnnotationId) -> std::path
 }
 
 #[aristo::intent(
-    "When `aristo verify` re-enqueues an entry that already has a .proof \
-     on disk, the existing proof is moved to <id>.proof.bak before the \
-     next attempt overwrites it. The backup is single-deep and overwrites \
-     any prior .bak.",
+    "The previous proof remains the active evidence throughout a rerun, \
+     even if the worker fails. Only a validated replacement may supersede \
+     it; making the single-deep backup never removes the active proof.",
     verify = "test",
     id = "pending_backs_up_existing_proof_on_rerun"
 )]
-fn backup_existing_proof(ws: &Workspace, id: &AnnotationId) {
+pub(super) fn backup_existing_proof(ws: &Workspace, id: &AnnotationId) {
     let src = proof_path_for(ws, id);
     if !src.is_file() {
         return;
     }
     let bak = proof_bak_path_for(ws, id);
     // Best-effort: failures here shouldn't abort the verify pipeline.
-    let _ = std::fs::rename(&src, &bak);
+    let _ = std::fs::copy(&src, &bak);
 }
 
 fn warn_budget_exhausted(ids: &[&AnnotationId]) {

@@ -21,14 +21,12 @@
 //! text matches what hit the file (cheap integrity check; the SDK is
 //! the writer so divergence implies subagent cache corruption).
 
-use std::path::PathBuf;
-
 use aristo_core::hash::body_hash;
 use aristo_core::index::{AnnotationId, IndexFile};
 use aristo_core::proof::ProofFile;
 
 use crate::commands::verify::apply::{stamp_ground_hashes, write_proof_atomic};
-use crate::commands::verify::pending::PIPELINE_NAME;
+use crate::commands::verify::pending::{self, PIPELINE_NAME};
 use crate::commands::verify::validator::validate;
 use crate::pipeline::queue::{self, QueueDir};
 use crate::{CliError, CliResult, Workspace};
@@ -79,23 +77,48 @@ pub(crate) fn run_submit_verdict(
         message: format!("--id {id_str:?}: {e}"),
         exit_code: 2,
     })?;
+    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
     if !index.entries.contains_key(&id) {
+        queue::submit_done(&qdir, &id)?;
         return Err(CliError::Other {
             message: format!(
-                "--id {id_str}: no such annotation in current index (run `aristo stamp` if you just added it)"
+                "--id {id_str}: no such annotation in current source; check the id with `aristo list`"
             ),
             exit_code: 2,
         });
     }
     let mut pf: ProofFile = serde_json::from_str(json_str).map_err(|e| CliError::Other {
-        message: format!("--json: parse error: {e}"),
+        message: format!(
+            "{id}: --json: parse error: {e}; {}",
+            pending::reclaim_hint(&id)
+        ),
         exit_code: 2,
     })?;
 
     let report = validate(&id, &pf, index, &ws.root);
     if !report.is_empty() {
-        eprintln!("error: {}", report.render());
+        eprintln!("error: {id}: {}", report.render());
+        if qdir.claimed_path(&id).is_file() {
+            eprintln!("  • {id}: {}", pending::reclaim_hint(&id));
+        }
         return Err(CliError::Silent { exit_code: 1 });
+    }
+
+    // A worker cannot patch up an obsolete claim by copying newer hashes.
+    if qdir.claimed_path(&id).is_file()
+        && !pending::claim_matches(
+            &qdir,
+            &id,
+            &pf.verdict.produced_at_text_hash,
+            &pf.verdict.produced_at_body_hash,
+        )?
+    {
+        return Err(CliError::Other {
+            message: format!(
+                "{id}: source changed since task was popped; re-run `aristo verify --filter id={id}`"
+            ),
+            exit_code: 1,
+        });
     }
 
     // Validator passed → stamp computed ground hashes (intent/assume id
@@ -103,10 +126,11 @@ pub(crate) fn run_submit_verdict(
     // freshness anchor for the next --apply-verdicts staleness check.
     stamp_ground_hashes(&mut pf, index, &ws.root);
 
-    let path = proof_path_for(ws, &id);
+    let path = pending::proof_path_for(ws, &id);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    pending::backup_existing_proof(ws, &id);
     write_proof_atomic(&path, &pf)?;
 
     let written = std::fs::read_to_string(&path).map_err(|e| CliError::Other {
@@ -114,18 +138,14 @@ pub(crate) fn run_submit_verdict(
         exit_code: 1,
     })?;
     let h = body_hash(&written);
-    // Clear the queue entry now that the artifact has landed. Idempotent —
-    // submit-done is a no-op if the entry isn't in claimed/ (e.g., submitted
-    // out-of-band by --apply-verdicts replay, or never popped from the queue).
-    let qdir = QueueDir::for_pipeline(ws, PIPELINE_NAME);
+    // An out-of-band submission can complete a task that was never popped.
     queue::submit_done(&qdir, &id)?;
+    let pending_path = qdir.pending_path(&id);
+    if pending_path.is_file() {
+        std::fs::remove_file(pending_path)?;
+    }
     println!("accepted: {h}");
     Ok(())
-}
-
-fn proof_path_for(ws: &Workspace, id: &AnnotationId) -> PathBuf {
-    let filename = format!("{}.proof", id.as_str().replace(':', "__"));
-    ws.aristo_dir().join("proofs").join(filename)
 }
 
 #[cfg(test)]
