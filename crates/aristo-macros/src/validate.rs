@@ -16,9 +16,8 @@
 //! - text: must be non-empty (after `trim`)
 //! - verify (if present): bool literal, OR string literal in {"false",
 //!   "test", "neural", "full"}
-//! - id (if present): must NOT start with `aret_` or `aristos:` — those
-//!   namespaces are tool-managed (stamp/sync). Must be snake_case
-//!   (lowercase ASCII, digits, underscores; first char a letter).
+//! - Bare ids must be snake_case. Tool-managed ids (`aret_`, `aristos:`,
+//!   `kanon:`) pass through for the CLI to check against the workspace.
 //!
 //! Project-wide rules (cycles, parent-id existence, duplicate ids,
 //! signature validation) live in `aristo-cli`, not here — see TOOLS.md
@@ -131,16 +130,9 @@ fn validate_verify(expr: &syn::Expr) -> Result<(), syn::Error> {
 #[cfg(feature = "aristo_check")]
 fn validate_id(id: &syn::LitStr) -> Result<(), syn::Error> {
     let s = id.value();
-    // Namespace / provenance is intentionally NOT enforced here. `aristos:`
-    // (sync-bound) and `aret_` (stamp-assigned) are provenance claims a
-    // proc-macro cannot verify: it sees only this annotation's tokens, with no
-    // binding/sync/stamp context, so it cannot distinguish a legitimate
-    // tool-written id from a hand-typed one. Enforcing it in the macro can only
-    // produce false rejects (a real bound id fails to compile) or false passes.
-    // That policy belongs to `aristo lint`, which can read the repo + binding
-    // state. The macro only checks that a *bare* (un-namespaced) id is a valid
-    // snake_case identifier; recognized-namespace ids pass through untouched.
-    if s.starts_with("aristos:") || s.starts_with("aret_") {
+    // Only the CLI has the workspace and binding state needed to check
+    // the provenance of an id written by canon accept or stamp.
+    if s.starts_with("aristos:") || s.starts_with("kanon:") || s.starts_with("aret_") {
         return Ok(());
     }
     if !is_valid_user_id(&s) {

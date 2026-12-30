@@ -2,7 +2,7 @@
 //! entries, detect cycles, write atomically. `aristo stamp` drives it;
 //! the helpers here are shared by every command that reads the index.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{btree_map::Entry, BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -78,10 +78,7 @@ pub(crate) fn build_entries(
             continue;
         };
 
-        let parent_link = parent_link_from_ids(&parent_ids);
-        let entry = build_index_entry(d, parent_link, verify);
-
-        if entries.insert(ann_id.clone(), entry).is_some() {
+        let Entry::Vacant(slot) = entries.entry(ann_id.clone()) else {
             eprintln!(
                 "warning: skipping {}:{}: duplicate id `{}` (each id must appear at most once)",
                 d.file.display(),
@@ -90,7 +87,10 @@ pub(crate) fn build_entries(
             );
             skipped += 1;
             continue;
-        }
+        };
+        let parent_link = parent_link_from_ids(&parent_ids);
+        let entry = build_index_entry(d, parent_link, verify);
+        slot.insert(entry);
         parents_map.insert(ann_id, parent_ids);
     }
 
