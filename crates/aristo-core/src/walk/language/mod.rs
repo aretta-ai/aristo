@@ -2,20 +2,17 @@
 //! display name and coverage policy, but may use different grammars.
 
 use super::count::{skip_ts_file, ts_function_body};
-use super::fs::SourceError;
 use super::{extract_from_c_source, extract_from_source, extract_from_ts_source};
-use super::{ExtractedAnnotation, TsDialect};
+use super::{ExtractError, ExtractedAnnotation, TsDialect};
 use std::path::Path;
 use tree_sitter::Node;
 
-/// The established CLI sheets stay at their original location; new
-/// comment grammars carry their examples with the parser.
+/// The syntax sheet shared by every dialect of a language.
 #[derive(Clone, Copy)]
 pub enum Syntax {
     Rust,
     C,
     TypeScript,
-    Inline(&'static str),
 }
 
 pub struct SourceLanguage {
@@ -25,7 +22,7 @@ pub struct SourceLanguage {
     manifest: fn(&Path) -> Option<String>,
     infer_from_source: bool,
     pub extensions: &'static [&'static str],
-    pub(super) extract: fn(&str) -> Result<Vec<ExtractedAnnotation>, SourceError>,
+    pub(super) extract: fn(&str) -> Result<Vec<ExtractedAnnotation>, ExtractError>,
     pub(super) strict_utf8: bool,
     pub(super) counter: Counter,
 }
@@ -58,10 +55,8 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
         },
         extensions: dialect.extensions(),
         extract: match dialect {
-            TsDialect::TypeScript => {
-                |s| extract_from_ts_source(s, TsDialect::TypeScript).map_err(Into::into)
-            }
-            TsDialect::Tsx => |s| extract_from_ts_source(s, TsDialect::Tsx).map_err(Into::into),
+            TsDialect::TypeScript => |s| extract_from_ts_source(s, TsDialect::TypeScript),
+            TsDialect::Tsx => |s| extract_from_ts_source(s, TsDialect::Tsx),
         },
         strict_utf8: false,
         counter: Counter::Tree {
@@ -152,7 +147,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
                 .then(|| format!("Cargo.toml at {}", manifest.display()))
         },
         extensions: &["rs"],
-        extract: |s| extract_from_source(s).map_err(Into::into),
+        extract: extract_from_source,
         strict_utf8: true,
         counter: Counter::Rust,
     },
@@ -165,7 +160,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
         extensions: C_EXTENSIONS,
         infer_from_source: true,
         manifest: c_signal,
-        extract: |s| extract_from_c_source(s).map_err(Into::into),
+        extract: extract_from_c_source,
         strict_utf8: true,
         counter: Counter::None,
     },

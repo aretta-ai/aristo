@@ -144,7 +144,6 @@ fn syntax(language: &SourceLanguage) -> &'static str {
         Syntax::Rust => RUST_CHEAT_SHEET,
         Syntax::C => C_CHEAT_SHEET,
         Syntax::TypeScript => TYPESCRIPT_CHEAT_SHEET,
-        Syntax::Inline(text) => text,
     }
 }
 
