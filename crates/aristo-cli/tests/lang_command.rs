@@ -64,6 +64,26 @@ fn file_help_lists_supported_languages_and_extensions() {
 }
 
 #[test]
+fn c_selector_example_names_a_real_definition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let help = aristo_in(tmp.path())
+        .args(["lang", "--file", "example.c"])
+        .assert()
+        .success();
+    let sheet = std::str::from_utf8(&help.get_output().stdout).unwrap();
+    let (_, section) = sheet.split_once("## Explicit target").unwrap();
+    let example = section
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let rows = aristo_core::walk::extract_from_c_source(&example).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].site, "fn do_read");
+}
+
+#[test]
 fn typescript_cheat_sheet_examples_work_together_as_source() {
     let tmp = tempfile::tempdir().unwrap();
     let help = aristo_in(tmp.path())

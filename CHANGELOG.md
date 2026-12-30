@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- lang: the C `site` example now names an actual function instead of a macro invocation.
+
 - C: recognize literal function names after `#undef` and reject macro-dependent names split across physical lines.
 
 - C: reject unexpanded or line-spliced function names and never attach nested statements to an outer function.

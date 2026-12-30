@@ -24,9 +24,8 @@
 //! - **Attachment is by adjacency, or by explicit target.** A directive with no
 //!   `site` attaches to the item on the line directly below it (a blank-line gap
 //!   detaches it). A directive whose first argument is `site = "name"` instead
-//!   attaches to the function or type named `name` anywhere in the file — the
-//!   escape hatch for macro-defined or doc-comment-separated targets adjacency
-//!   can't reach.
+//!   attaches to the function or type named `name` anywhere in the file,
+//!   even across a doc comment. The name must not require macro expansion.
 //! - **Block comments `/* ... */` are not directives** — only `//` line comments,
 //!   because a block comment can float anywhere (mid-expression, mid-argument).
 //! - **The covered region is the item's brace-delimited body** (`{ ... }`) — a
@@ -225,8 +224,8 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
 
 /// Recognize `// @aristo intent(<args>)` / `// @aristo assume(<args>)` and
 /// fully parse the argument list. Returns `None` for a non-directive comment
-/// or malformed args — the compile/lint layer reports malformed args; the
-/// extractor does not double-report. Only `//` line comments are directives.
+/// or malformed arguments. The final comment pass reports malformed claims.
+/// Only `//` line comments are directives.
 fn parse_directive(comment_text: &str) -> Option<CDirective> {
     let body = comment_text.strip_prefix("//")?.trim_start();
     let rest = body.strip_prefix("@aristo")?.trim_start();
@@ -301,8 +300,7 @@ struct CPendingDirective {
 /// Resolve one contiguous run of directives to their target items and push the
 /// resulting annotations (in run order = source order). A directive with
 /// `site` resolves by name; otherwise by adjacency to the item directly below
-/// the run. A directive with no resolvable target (unknown `site`, or no item
-/// below) is dropped.
+/// the run. The final comment pass diagnoses unresolved directives by line.
 fn resolve_run(
     run: &[CPendingDirective],
     block_end_row: Option<usize>,
