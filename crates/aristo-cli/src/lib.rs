@@ -153,7 +153,7 @@ enum Commands {
         gc: bool,
     },
 
-    /// Look up an annotation by id, item name, or file:line.
+    #[command(about = "Look up an annotation by id, item name, or file:line", after_help = READ_HELP)]
     Show {
         /// Bare id, `file:line`, or an item such as `fn answer` (quotes optional).
         /// Item kinds: fn, mod, struct, enum, trait, impl, type, class, interface, const, field.
@@ -167,7 +167,7 @@ enum Commands {
         toml_out: bool,
     },
 
-    /// List every annotation in the index.
+    #[command(about = "List annotations in id order", after_help = READ_HELP)]
     List {
         /// Unified filter clause (`id=<id>`, `file=<path>`,
         /// `parent=<id>`, `status=<state>`). Repeatable; multiple
@@ -1160,6 +1160,9 @@ fn dispatch(cmd: Commands) -> CliResult<()> {
         },
     }
 }
+
+const READ_HELP: &str = "Aristo uses the nearest aristo.toml in this directory or a parent.\n\
+    Without one, it reads the current directory with default settings and writes no project files.";
 
 fn output_mode(json: bool, toml_out: bool) -> commands::show::OutputMode {
     if json {

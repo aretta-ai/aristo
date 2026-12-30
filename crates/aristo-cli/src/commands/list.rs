@@ -9,13 +9,12 @@
 use aristo_core::index::{AnnotationId, IndexEntry, ParentLink};
 use serde::Serialize;
 
-use crate::commands::index::workspace_or_error;
 use crate::commands::show::{load_index, status_label, verify_label, AnnotationDetails};
 use crate::filter::Filter;
-use crate::{CliError, CliResult};
+use crate::{CliError, CliResult, Workspace};
 
 pub(crate) fn run(filter_strings: &[String], json: bool) -> CliResult<()> {
-    let ws = workspace_or_error()?;
+    let ws = Workspace::for_inspection();
     let index = load_index(&ws)?;
     let filters = parse_filters(filter_strings)?;
 

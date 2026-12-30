@@ -1,6 +1,6 @@
 //! `aristo list` — imperative integration tests.
 //!
-//! Covers: error paths (no workspace, no index), empty inventory, basic
+//! Covers: inventory without setup, empty workspaces, basic
 //! enumeration with summary footer, J2 `--filter` (single + AND of
 //! multiple), and `--json` round-trip.
 
@@ -31,14 +31,18 @@ fn init_with_three_annotations(dir: &Path) {
 }
 
 #[test]
-fn errors_outside_a_workspace() {
+fn empty_directory_without_config_lists_zero() {
     let tmp = tempfile::tempdir().unwrap();
     aristo_in(tmp.path())
         .arg("list")
         .assert()
-        .failure()
-        .code(2)
-        .stderr(contains("not inside an Aristo workspace"));
+        .success()
+        .stdout("\n0 annotations  (0 intent / 0 assume)\n");
+    aristo_in(tmp.path())
+        .args(["list", "--json"])
+        .assert()
+        .success()
+        .stdout("[]\n");
 }
 
 #[test]

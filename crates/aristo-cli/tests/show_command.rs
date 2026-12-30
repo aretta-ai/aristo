@@ -1,7 +1,7 @@
 //! `aristo show` — imperative integration tests.
 //!
 //! Covers the surfaces trycmd can't easily express:
-//! - error paths (no workspace, missing index, no match, did-you-mean)
+//! - lookup without setup, missing index, no match, did-you-mean
 //! - structured-output round-trip (JSON parses back into the same record)
 //! - selector dispatch (id vs `fn name` vs `file:line`)
 
@@ -28,14 +28,14 @@ fn init_with_one_intent(dir: &Path) {
 }
 
 #[test]
-fn errors_outside_a_workspace() {
+fn empty_directory_without_config_reports_the_missing_id() {
     let tmp = tempfile::tempdir().unwrap();
-    aristo_in(tmp.path())
-        .args(["show", "any_id"])
-        .assert()
-        .failure()
-        .code(2)
-        .stderr(contains("not inside an Aristo workspace"));
+    for args in [&["show", "any_id"][..], &["show", "any_id", "--json"]] {
+        aristo_in(tmp.path()).args(args).assert().code(1).stderr(
+            "error: no annotation with id `any_id`.\n\
+             Try `aristo list` to see what's indexed, or `aristo show fn <name>` to look up by item.\n",
+        );
+    }
 }
 
 #[test]
