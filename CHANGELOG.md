@@ -8,6 +8,24 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- Python: selectors now recognize Unicode-equivalent identifiers and diagnose collisions without changing the covered bytes.
+
+- Python: claims in .pyi stubs now cover declarations, including the signature, without inflating implementation counts.
+
+- Python: compare function and class claims against CPython's AST, including nested classes and decorators.
+
+- authoring: use the target file's syntax sheet for comment claims, including Python's hash comments.
+
+- Python: compare a target's indentation to the opening comment, not its continuation. Ignore a leading BOM and examples inside docstrings.
+
+- Python: CLI tests now cover project detection and drift after editing a decorated function.
+
+- Python: attach hash-comment claims to classes, decorated, async or nested functions and in-function statements; hash the exact suite tokens.
+
+- Python: Aristo now includes the Python parser without needing an interpreter on the host.
+
+- core: reuse the TypeScript last-token rule for comment grammars with different line prefixes.
+
 - C#: selectors distinguish verbatim user types from built-in keywords, ignore Unicode formatting characters and preserve parameter modes on enclosing methods.
 
 - C#: signed selectors distinguish value parameters from ref, in and out, and Unicode escapes resolve to their declared identifiers.

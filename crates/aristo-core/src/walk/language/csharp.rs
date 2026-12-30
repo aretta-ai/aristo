@@ -33,6 +33,8 @@ Use explicit stable ids for overloads. A partial type claim covers one declarati
             s,
             "C#",
             grammar(),
+            crate::walk::directive::Style::Slash,
+            |_, n, _| Some(n),
             &|n, src| region(n, src, &ns),
             &comments::Selector {
                 normalize: unescape,

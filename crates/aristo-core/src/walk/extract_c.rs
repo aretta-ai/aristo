@@ -203,7 +203,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             "line {line}: @aristo directive inside a macro definition"
         )));
     }
-    for directive in super::directive::directives(root, source) {
+    for directive in super::directive::directives(root, source, super::directive::Style::Slash) {
         let d = directive.map_err(ExtractError::CParse)?;
         if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
             return Err(ExtractError::CParse(format!(
@@ -225,7 +225,10 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
         }
         let tree = parser.parse(value, None)?;
         for comment in super::directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
-            if !matches!(super::directive::parse(comment, value), Ok(None)) {
+            if !matches!(
+                super::directive::parse(comment, value, super::directive::Style::Slash),
+                Ok(None)
+            ) {
                 return Some(arg.start_position().row + comment.start_position().row + 1);
             }
         }

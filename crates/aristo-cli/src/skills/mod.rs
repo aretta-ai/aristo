@@ -690,6 +690,16 @@ mod tests {
     }
 
     #[test]
+    fn authoring_skill_uses_the_file_sheet_for_comment_claims() {
+        let body = AUTHORING.resolved_content();
+        for syntax in ["# @aristo", "// @aristo", "aristo lang --file <path>"] {
+            assert!(body.contains(syntax), "missing {syntax}");
+        }
+        assert!(!body.contains("C uses single-line directives"));
+        assert!(body.contains("can't rewrite comment directives"));
+    }
+
+    #[test]
     fn authoring_skill_typescript_example_attaches_both_directives() {
         use aristo_core::index::AnnotationKind;
         use aristo_core::walk::{extract_from_ts_source, TsDialect};

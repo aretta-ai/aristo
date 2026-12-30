@@ -1,6 +1,6 @@
 # PHILOSOPHY.md — `aristo-authoring` skill
 
-Distilled principles for writing `intent` and `assume` annotations (Rust macros or C and TS/JS directives). Each principle: one-line rule, brief rationale, links to case files in `./cases/` that exemplify it.
+Distilled principles for writing `intent` and `assume` annotations (Rust macros or comment directives). Each principle: one-line rule, brief rationale, links to case files in `./cases/` that exemplify it.
 
 This file is the durable record of taste. It is **not** a status log, todo list, retrospective, or process narrative — that material belongs in case files (which are the audit trail) and in CLAUDE.md (which holds process).
 
@@ -94,7 +94,7 @@ Cases: [cycle-first-only](./cases/2026-05-15-cycle-first-only.md).
 
 ## P-VERIFY-MATCHES-SHAPE — verify level tracks the load-bearing claim's shape
 
-Pick the `verify` level based on the *verifiability shape of the load-bearing claim*, not the importance of the intent or the testability of side claims. In TS/JS use `"neural"` for local checks. `"test"` does not invoke the project's test runner.
+Pick the `verify` level based on the *verifiability shape of the load-bearing claim*, not the importance of the intent or the testability of side claims. For comment directives use `"neural"` for local checks. `"test"` does not invoke the project's test runner.
 
 | Load-bearing claim is… | `verify =` |
 |---|---|

@@ -10,7 +10,7 @@ When the user asks you to add annotations to their code, or when you proactively
 
 ## What annotations are
 
-Aristo annotations are **natural-language statements** about behavior, attached to source. They are not type assertions or executable checks. Rust uses macros; C and TypeScript/JavaScript use structured line comments.
+Aristo annotations are **natural-language statements** about behavior, attached to source. They are not type assertions or executable checks. Rust uses macros; other supported languages use structured comments.
 
 Before editing, run `aristo lang --file <path>` for the exact syntax of the target file, even in a Cargo workspace. Two annotation kinds:
 - `intent` — describes what THIS code does (postconditions, invariants, behavioral promises).
@@ -27,7 +27,9 @@ If you find yourself writing "we assume" / "given that X holds" / "the OS provid
 export const retryDelay = (seconds: number) => Math.min(seconds, 30);
 ```
 
-Continue an open argument list on consecutive `//` lines. No blank line before the target. Comments and decorators can intervene, but JSDoc tags and decorators aren't directives. To target by name anywhere in the file, put `site = "retryDelay"` or `site = "Store.read"` **before** the text. C uses single-line directives; check its own sheet.
+Continue an open argument list on consecutive `//` lines. No blank line before the target. Comments and decorators can intervene, but JSDoc tags and decorators aren't directives. To target by name anywhere in the file, put `site = "retryDelay"` or `site = "Store.read"` **before** the text. Check the file's own sheet for supported targets and how it qualifies names.
+
+**Other comment languages** — use the syntax shown by `aristo lang --file <path>`. For example, use `# @aristo intent(...)` above any Python decorators and `// @aristo intent(...)` before C# attributes. Prefer adjacency and explicit ids for overloads. No compiler, SDK package or source import is required.
 
 **Rust** — two forms:
 - **Attribute form** — `#[aristo::intent(...)]` on an item (fn / struct / impl / trait / mod / type).
@@ -80,7 +82,7 @@ Search the snapshot's `canonical_text` / `category` for your invariant. On a hit
 
 ### Accepting a canon match is the USER's decision — route it through the review flow
 
-**C and TS/JS:** show matches for review only. This CLI can't rewrite comment directives. Don't run `canon accept` or record an acceptance that triggers it.
+**Comment directives:** show matches for review only. This CLI can't rewrite comment directives. Don't run `canon accept` or record an acceptance that triggers it.
 
 `aristo canon accept` is not a formality: it **rewrites the user's source** (annotation text → the canonical text, id → the tier-prefixed id) and creates a durable binding in the committed `.aristo/canon-matches.toml`. A wrong binding attaches the wrong proof obligations to the code — the decision belongs to the user.
 
@@ -112,7 +114,7 @@ Write intents as English sentences with the precision of a spec. Closer to POSIX
 
 ## Setting `verify`
 
-The `verify` field is **only on `intent`** (not on `assume`). For local TS/JS checks, set `verify = "neural"` explicitly; use `verify = false` for documentation. The table describes claim shape, not backend availability: `"test"` does not run your test suite here, and `"full"` requires a supported server binding.
+The `verify` field is **only on `intent`** (not on `assume`). For local checks of comment directives, set `verify = "neural"` explicitly; use `verify = false` for documentation. The table describes claim shape, not backend availability: `"test"` does not run your test suite here, and `"full"` requires a supported server binding.
 
 Pick the level based on the **verifiability shape of the load-bearing claim** — not the importance of the intent, and not the testability of side claims.
 
@@ -145,8 +147,8 @@ The code element an annotation attaches to is not just a label, it is the **scop
 - **The site should encompass exactly the code whose change could affect the invariant.** Ask: "if someone edits this code, does the intent need to be re-checked?" The smallest element for which the answer is *yes for every change inside it, and no for changes outside it* is the right site.
 - **Too broad is churn.** Annotating a large function, `impl`, or `mod` when the invariant only concerns a few lines means every unrelated edit inside that span marks the proof stale and re-queues a re-check. The user learns to ignore staleness, which defeats the signal.
 - **Too narrow is dangerous.** Annotating a tiny helper that does *not* contain the load-bearing logic means real changes to the code that actually governs the invariant never drift the hash, so a now-invalid proof keeps reporting as verified. This is the worse failure: silent staleness.
-- **Use the statement form to tighten scope.** When the enclosing function does more than the invariant covers, attach `aristo::intent_stmt!(...)` (Rust) or `// @aristo intent(...)` (C, TS/JS) to the specific statement, block, or loop that carries the property rather than putting the annotation on the whole function. The statement's span becomes the staleness boundary.
-- **Annotate the item when the whole item is the unit.** If any change to the function, class or other declaration could plausibly affect the property, a tighter scope would miss real drift. For a TS/JS function with an implementation, the body hash excludes its signature.
+- **Use the statement form to tighten scope.** When the enclosing function does more than the invariant covers, attach `aristo::intent_stmt!(...)` (Rust) or the file's comment directive to the specific statement, block, or loop that carries the property rather than putting the annotation on the whole function. The statement's span becomes the staleness boundary.
+- **Annotate the item when the whole item is the unit.** If any change to the function, class or other declaration could plausibly affect the property, a tighter scope would miss real drift. For a function with a body in a comment language, the body hash excludes its signature.
 
 ## One annotation, one invariant
 
@@ -164,7 +166,7 @@ When you supply an `id` field, follow these rules:
 - **NEVER use the `aret_` prefix** — reserved for stamp-assigned opaque IDs. Rust's `aristo_check` Cargo feature catches this at compile time; comments have no such check.
 - **NEVER write `aristos:` or `kanon:` ids by hand** — `aristo canon accept` applies those prefixes.
 
-If you omit `id`, Aristo assigns an opaque one (`aret_<hash>`). In Rust you can promote it later via `aristo rename`. For C and TS/JS, prefer a stable explicit id up front: this CLI can't rename comment directives.
+If you omit `id`, Aristo assigns an opaque one (`aret_<hash>`). In Rust you can promote it later via `aristo rename`. For comment directives, prefer a stable explicit id up front: this CLI can't rename comment directives.
 
 ## Parent linkage
 
@@ -452,7 +454,7 @@ If the candidate fails the gate, say so briefly and skip — don't write a comme
 
 5. **`aristo lang --file <path>`** for each language in the diff. Trust the installed CLI over your training data.
 
-6. **`aristo lint --check`.** Catches placeholder text, weasel words, length problems. Fast, free, no LLM. **Always run this**: CI's `lint --check` gate fails the build otherwise. Use `aristo lint --fix` for Rust whitespace outside review sessions. Edit C and TS/JS directives by hand.
+6. **`aristo lint --check`.** Catches placeholder text, weasel words, length problems. Fast, free, no LLM. **Always run this**: CI's `lint --check` gate fails the build otherwise. Use `aristo lint --fix` for Rust whitespace outside review sessions. Edit comment directives by hand.
 
 7. **`aristo stamp --skip-canon`** (optional, outside review sessions). Refresh the local index and configured docs, check parent cycles and archive orphan proofs. Omit `--skip-canon` only when you want canon matching.
 
@@ -461,7 +463,7 @@ If the candidate fails the gate, say so briefly and skip — don't write a comme
 `.aristo/` is a tracked project directory, not per-user scratch. **Commit the durable artifacts** in the same commit as the code that changed them:
 
 - `.aristo/proofs/*.proof` — durable verification results; they gate trust.
-- `.aristo/doc/*.md` — generated per-annotation docs when `[doc] commit_artifacts` is enabled. Only Rust uses `include_str!` for rustdoc; TS/JS never imports them.
+- `.aristo/doc/*.md` — generated per-annotation docs when `[doc] commit_artifacts` is enabled. Only Rust uses `include_str!` for rustdoc; other languages never import them.
 - `aristo.toml` and your annotated source.
 
 `.aristo/index.toml` is **not** committed: it's a regenerable, gitignored cache. CI checks proofs against source with `aristo verify --audit --strict`. Check unverified counts separately.
@@ -498,7 +500,7 @@ Both outcomes are silent quality losses. The fix is structural: write intents as
 
 ## After accept: the instrumentation contract (probe, act, escalate)
 
-**Rust SUTs only.** Skip this section for TS/JS and C files. No Rust probe, Cargo feature or `aristo::instrument` macro applies to them.
+**Rust SUTs only.** Skip this section for non-Rust files. No Rust probe, Cargo feature or `aristo::instrument` macro applies to them.
 
 A canon match can arrive **carrying an instrumentation bundle** (`verification.instrumentation` on the suggestion — it persists into `.aristo/canon-matches.toml` at match time and survives `canon accept`). The bundle is the delivery half of the instrumentation handoff: it lists every `aristo::instrument` accessor the entry's routed conformance tests need from THIS repo. Each record carries the landing coordinates, the verbatim cfg-gated annotation, the expected symbol + signature, and the exact call the harness makes.
 

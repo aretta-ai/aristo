@@ -8,7 +8,7 @@ use crate::walk::{directive, names};
 use tree_sitter::{Language, Node, Parser};
 
 pub(super) type Target<'t> = (String, CoveredRegion, Node<'t>);
-type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
+pub(super) type Resolve<'a> = dyn for<'t> Fn(Node<'t>, &str) -> Option<Target<'t>> + 'a;
 
 /// A printed site is not an overload key. All spellings must agree on
 /// one identity before a definition can take precedence over a signature.
@@ -17,10 +17,21 @@ pub(super) struct Selector {
     pub identify: fn(Node, &str, &str) -> (String, Vec<String>),
 }
 
+pub(super) const EXACT: Selector = Selector {
+    normalize: str::to_owned,
+    identify: exact,
+};
+
+pub(super) fn exact(_: Node, name: &str, _: &str) -> (String, Vec<String>) {
+    (name.to_owned(), vec![name.to_owned()])
+}
+
 pub(super) fn extract(
     source: &str,
     language: &'static str,
     grammar: Language,
+    style: directive::Style,
+    adjacent: for<'t> fn(Node<'t>, Node<'t>, &str) -> Option<Node<'t>>,
     resolve: &Resolve<'_>,
     selector: &Selector,
 ) -> Result<Vec<ExtractedAnnotation>, SourceError> {
@@ -43,7 +54,7 @@ pub(super) fn extract(
     let root = tree.root_node();
     let mut rows = Vec::new();
     let mut index = None;
-    for directive in directive::directives(root, source) {
+    for directive in directive::directives(root, source, style) {
         let d = directive.map_err(error)?;
         let fail = |reason: &str| error(format!("line {}: {reason}", d.line));
         let target = if let Some(site) = &d.site {
@@ -54,7 +65,8 @@ pub(super) fn extract(
             *names::lookup(names, key, d.line)
                 .map_err(|_| fail(&format!("ambiguous @aristo site '{site}'")))?
         } else {
-            d.adjacent().map_err(error)?
+            adjacent(d.first, d.adjacent().map_err(error)?, source)
+                .ok_or_else(|| fail("detached or invalid @aristo target"))?
         };
         if target.has_error()
             || std::iter::successors(Some(target), Node::parent).any(|n| n.is_error())
@@ -63,8 +75,10 @@ pub(super) fn extract(
         }
         let (site, region, body) =
             resolve(target, source).ok_or_else(|| fail("unsupported @aristo target"))?;
+        let end = directive::code_end(body).ok_or_else(|| fail("empty body"))?;
         let text = source
-            .get(body.byte_range())
+            .get(body.start_byte()..end)
+            .filter(|text| !text.is_empty())
             .ok_or_else(|| fail("invalid body range"))?;
         let form = if region == CoveredRegion::Statement {
             AnnotationForm::Statement
@@ -81,7 +95,7 @@ pub(super) fn extract(
             text.to_owned(),
         ));
     }
-    if let Some(line) = directive::hidden(root, source, &rows) {
+    if let Some(line) = directive::hidden(root, source, &rows, style) {
         return Err(error(format!(
             "line {line}: @aristo directive hidden by a syntax error"
         )));
