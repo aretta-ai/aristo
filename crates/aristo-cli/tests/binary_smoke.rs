@@ -50,6 +50,54 @@ fn help_flag_lists_offline_subcommands() {
 }
 
 #[test]
+fn rename_help_explains_partial_writes_and_artifact_scope() {
+    Command::cargo_bin("aristo")
+        .unwrap()
+        .args(["rename", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("Either every change lands or none do").not())
+        .stdout(contains("partial changes"))
+        .stdout(contains("proof"))
+        .stdout(contains("critique"))
+        .stdout(contains("aristo doc"))
+        .stdout(contains("aristo stamp").not())
+        .stdout(contains(".aristo/index.toml").not())
+        .stdout(contains("No saved index is required"));
+}
+
+#[test]
+fn rename_without_an_index_can_generate_docs_with_commit_artifacts_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("aristo.toml"),
+        "[doc]\ncommit_artifacts = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("lib.rs"),
+        r#"#[intent("Returns one.", id = "old")] fn one() -> u8 { 1 }"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::cargo_bin("aristo")
+            .unwrap()
+            .current_dir(root)
+            .args(args)
+            .assert()
+            .success();
+    };
+    assert!(!root.join(".aristo/index.toml").exists());
+    run(&["rename", "old", "new"]);
+    let doc = root.join(".aristo/doc/new.md");
+    run(&["stamp", "--skip-canon"]);
+    assert!(!doc.exists());
+    run(&["doc"]);
+    assert!(doc.is_file());
+}
+
+#[test]
 fn unknown_subcommand_argument_rejected_with_exit_2() {
     // After slice 32 shipped, every defined subcommand has a real
     // implementation — there are no more `not_yet(...)` stubs in
