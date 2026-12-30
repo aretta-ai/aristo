@@ -14,6 +14,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - aristo: re-anchored a self proof after the cited code moved by two lines. Strict audit still reports 9 fresh, 0 stale and 2 refuted.
 - macros: Annotations written by `aristo canon accept` with a `kanon:` ID now compile with default checks enabled.
 - cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so queuing or completing one cannot replace or drop the other's task.
+- cli: Mermaid graphs keep distinct annotation nodes and parent edges when a local id resembles a canon id.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
 - cli: After an offline stamp, `aristo canon accept` refuses cached matches for an older version of the claim and explains how to refresh them.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
