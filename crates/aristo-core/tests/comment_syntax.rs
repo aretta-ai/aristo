@@ -15,14 +15,24 @@ struct Example {
     statement: &'static str,
 }
 
-const EXAMPLES: &[Example] = &[Example {
-    file: "example.ts",
-    prefix: "//",
-    source: "FIRST\nfunction read(x: number) BLOCK\nLAST",
-    name: "read",
-    body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
-    statement: "return x;",
-}];
+const EXAMPLES: &[Example] = &[
+    Example {
+        file: "example.ts",
+        prefix: "//",
+        source: "FIRST\nfunction read(x: number) BLOCK\nLAST",
+        name: "read",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
+    Example {
+        file: "example.cs",
+        prefix: "//",
+        source: "class Box {\nFIRST\nint Read(int x) BLOCK\nLAST\n}",
+        name: "Box.Read(int)",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
+];
 
 impl Example {
     fn claim(&self, args: &str) -> String {
@@ -162,4 +172,43 @@ fn source_files_and_exclusions_are_identical_for_freshness() {
             .map(|r| root.path().join(r.file))
             .collect::<Vec<_>>()
     );
+}
+
+fn coverage(file: &str, source: &str, expected: u32) {
+    use aristo_core::{badge::count_fns_for_index, index::IndexFile, walk::WalkOptions};
+    use std::path::Path;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(file), source).unwrap();
+    fs::write(root.join("unclaimed.js"), "function ignore() {}").unwrap();
+    let count = |index: &IndexFile, options: &WalkOptions| {
+        count_fns_for_index(index, root, options).unwrap()
+    };
+    let empty = "[__meta__]\nschema_version=1\n";
+    let index = toml::from_str(empty).unwrap();
+    assert!(count(&index, &WalkOptions::none()).is_empty());
+    let with_assume: IndexFile = toml::from_str(&format!(
+        r#"{empty}
+[claim]
+kind="assume"
+text="shape"
+status="unknown"
+text_hash="{hash}"
+body_hash="{hash}"
+file="{file}"
+site="fn f (line 1)"
+covered_region="function"
+"#,
+        hash = body_hash("shape")
+    ))
+    .unwrap();
+    let counts = count(&with_assume, &WalkOptions::none());
+    assert_eq!(counts.len(), 1);
+    assert_eq!(counts[Path::new(file)], expected);
+    assert!(count(&with_assume, &WalkOptions::from_patterns(&[file]).unwrap()).is_empty());
+}
+
+#[test]
+fn csharp_counts_implementations_but_not_properties_or_signatures() {
+    coverage("Api.cs", "abstract class Api { Api() {} abstract int F(); int X => 1; int M() { int G() => X; return G(); } }",3);
 }

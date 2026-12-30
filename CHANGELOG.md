@@ -8,13 +8,41 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
-- core: the registry selects existing syntax sheets and parsers directly, without an extra error conversion.
+- C#: selectors distinguish verbatim user types from built-in keywords, ignore Unicode formatting characters and preserve parameter modes on enclosing methods.
+
+- C#: signed selectors distinguish value parameters from ref, in and out, and Unicode escapes resolve to their declared identifiers.
+
+- C#: local claims use declared names, skipping accessor keywords and never inheriting an outer method from a lambda.
+
+- C#: overload selection now respects generic owners, interface methods, passing modes, verbatim identifiers and comments in tuples.
+
+- C# comparison: keep preprocessor lines as comments so the Roslyn probe does not invent gaps after conditional attributes.
+
+- C#: params arrays count once in constructor, method and local-function selectors, as checked against Roslyn.
+
+- C#: document source syntax and count executable methods, constructors and local functions in coverage.
+
+- tests: a Roslyn comparison checks C# directive placement and exact body hashes on real projects.
+
+- lang: the C# syntax sheet includes a runnable example, overload selection and partial types.
+
+- C#: scan for a file-scoped namespace once, keeping named selectors fast even in large files without a namespace.
+
+- C#: blank lines after attributes detach a claim. A syntax error elsewhere no longer turns a raw string example into a directive.
+
+- C#: bare method selectors include tuple overloads in ambiguity checks. A matching partial implementation takes precedence over its declaration.
+
+- C#: select overloaded methods by parameter types and distinguish statement, property, type and local-function regions.
+
+- C#: the source walk now reads line-comment claims on methods and expression bodies without building the project.
+
+- C#: the parser now ships with Aristo, without a local .NET installation.
 
 - lang: `--help` keeps the existing extension list in display order, independent of project detection priority.
 
 - tests: each registered comment grammar can now use one fixture for source boundaries, named sites, syntax errors, exclusions and drift.
 
-- core: compile-time checks guard callers that match all public extraction errors.
+- core: file readers can diagnose invalid source data without adding variants to the public extraction error type.
 
 - core: comment parsers share name lookup rules so a local declaration cannot hide a public site.
 

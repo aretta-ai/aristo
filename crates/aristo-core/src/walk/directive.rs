@@ -63,7 +63,7 @@ pub(super) fn hidden(root: Node, source: &str, rows: &[ExtractedAnnotation]) -> 
         return None;
     }
     // Rows are always in directive order.
-    spelled(source).find(|line| rows.binary_search_by_key(line, |a| a.line).is_err())
+    spelled(root, source).find(|line| rows.binary_search_by_key(line, |a| a.line).is_err())
 }
 
 pub(super) struct Directive<N> {
@@ -101,12 +101,30 @@ fn opening(text: &str) -> Option<(AnnotationKind, &'static str, &str)> {
     .find_map(|(kind, keyword)| Some((kind, keyword, strip_keyword(rest, keyword)?)))
 }
 
+/// A recovery elsewhere in a file must not turn a literal's example
+/// annotation into a missing claim. Inspect the token at this exact marker.
+fn in_string(root: Node, row: usize, column: usize) -> bool {
+    let start = tree_sitter::Point::new(row, column);
+    let end = tree_sitter::Point::new(row, column + DIRECTIVE_MARKER.len());
+    let Some(token) = root.descendant_for_point_range(start, end) else {
+        return false;
+    };
+    std::iter::successors(Some(token), Node::parent)
+        .take_while(|n| !n.has_error() && n.kind() != "comment")
+        .any(|n| {
+            matches!(
+                n.kind(),
+                "raw_string_literal" | "string_literal" | "verbatim_string_literal"
+            )
+        })
+}
+
 /// One-based lines where a `//` comment would open a directive, going by
-/// the text alone. Only a parse can say which of them are comments, or
+/// the text outside recognized literals. Only a parse can say which of them are comments, or
 /// whether a slash before the `//` closes a block comment or a regex. So a
 /// longer run of slashes counts too, unless it opens its line as `///` does.
-pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
-    source.lines().enumerate().filter_map(|(row, line)| {
+fn spelled<'a>(root: Node<'a>, source: &'a str) -> impl Iterator<Item = usize> + 'a {
+    source.lines().enumerate().filter_map(move |(row, line)| {
         line.match_indices(DIRECTIVE_MARKER)
             .any(|(at, _)| {
                 let before = line[..at].trim_end();
@@ -114,7 +132,9 @@ pub(super) fn spelled(source: &str) -> impl Iterator<Item = usize> + '_ {
                 // ECMAScript reads a byte-order mark as whitespace.
                 let opens_line = head.chars().all(|c| c.is_whitespace() || c == '\u{feff}');
                 let slashes = before.len() - head.len();
-                (slashes == 2 || (slashes > 2 && !opens_line)) && opening(&line[at..]).is_some()
+                (slashes == 2 || (slashes > 2 && !opens_line))
+                    && opening(&line[at..]).is_some()
+                    && !in_string(root, row, at)
             })
             .then_some(row + 1)
     })
@@ -284,7 +304,7 @@ impl<'t> Directive<Node<'t>> {
                 if child.start_position().row > prev.end_position().row + 1 {
                     return Err(blank());
                 }
-                if !matches!(child.kind(), "comment" | "decorator") {
+                if !matches!(child.kind(), "comment" | "decorator" | "attribute_list") {
                     break;
                 }
                 prev = child;
