@@ -77,6 +77,8 @@ pub(crate) fn apply_acceptance(
     canon_id: &str,
     now: &str,
 ) -> CliResult<()> {
+    use aristo_core::{index::IdNamespace, walk::extract::extract_attribute_at};
+
     // 1. Parse the annotation id.
     let ann_id = AnnotationId::parse(annotation_id_raw).map_err(|e| CliError::Other {
         message: format!(
@@ -198,6 +200,50 @@ pub(crate) fn apply_acceptance(
         prefix_tier: pending.prefix_tier,
     };
     let rewrite = compute_rewrite(&source, &rewrite_request).map_err(rewrite_error_to_cli)?;
+
+    // load_index can regenerate from edited source. Use the saved identity
+    // when available, but the current line: accepting a sibling can move it.
+    let saved = crate::commands::show::read_index(&index_path).ok();
+    let target = match saved.as_ref().and_then(|i| i.entries.get(&ann_id)) {
+        Some(IndexEntry::Intent(previous)) => previous,
+        _ => &intent,
+    };
+    // Validate the exact bytes we will splice. The rewriter can see attributes
+    // on items (e.g. constants) that the indexer skips.
+    let arguments = rewrite.byte_start..rewrite.byte_end;
+    let current = extract_attribute_at(&source, arguments).map_err(|e| CliError::Other {
+        message: format!("cannot check `{}`: {e}", src_path.display()),
+        exit_code: 1,
+    })?;
+    let matches_target = current.is_some_and(|a| {
+        if intent.file != target.file
+            || a.text_hash != target.text_hash
+            || a.site != crate::commands::show::split_site(&target.site).0
+        {
+            return false;
+        }
+        if let Some(id) = a.id {
+            return id == ann_id.as_str();
+        }
+        // A generated ID can differ from a sibling's only by ordinal.
+        // The index has no column to distinguish identical same-line intents.
+        ann_id.namespace() == IdNamespace::Opaque
+            && !index.entries.iter().any(|(id, entry)| {
+                id != &ann_id
+                    && id.namespace() == IdNamespace::Opaque
+                    && matches!(entry, IndexEntry::Intent(other)
+                        if other.file == intent.file && other.site == intent.site
+                            && other.text_hash == a.text_hash)
+            })
+    });
+    if !matches_target {
+        return Err(CliError::Other {
+            message: format!(
+                "annotation `{annotation_id_raw}` changed since indexing. Run `aristo stamp` and review the match again."
+            ),
+            exit_code: 1,
+        });
+    }
 
     // 6. Apply source rewrite (atomic temp-then-rename).
     let new_source = splice_source(&source, &rewrite);
