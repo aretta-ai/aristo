@@ -144,6 +144,37 @@ fn assigns_opaque_id_when_user_omits_id() {
 }
 
 #[test]
+fn skipping_a_duplicate_keeps_the_first_entry_and_its_parent_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    fs::write(
+        tmp.path().join("lib.rs"),
+        r#"#[aristo::intent("original", id = "shared")]
+fn first() {}
+#[aristo::intent("duplicate", id = "shared", parent = "shared")]
+fn second() {}"#,
+    )
+    .unwrap();
+
+    aristo_in(tmp.path())
+        .args(["stamp", "--skip-canon"])
+        .assert()
+        .success()
+        .stderr(contains("lib.rs:3: duplicate id `shared`"));
+
+    let index = fs::read_to_string(tmp.path().join(".aristo/index.toml")).unwrap();
+    let parsed: aristo_core::index::IndexFile = toml::from_str(&index).unwrap();
+    assert_eq!(parsed.entries.len(), 1);
+    let id = aristo_core::index::AnnotationId::parse("shared").unwrap();
+    let aristo_core::index::IndexEntry::Intent(entry) = &parsed.entries[&id] else {
+        panic!("expected an intent");
+    };
+    assert_eq!(entry.text, "original");
+    assert_eq!(entry.site, "fn first (line 1)");
+    assert!(entry.parent.is_none());
+}
+
+#[test]
 fn permissive_mode_skips_invalid_annotations_with_warning() {
     let tmp = tempfile::tempdir().unwrap();
     aristo_in(tmp.path()).arg("init").assert().success();

@@ -100,15 +100,25 @@ pub enum ExtractError {
     id = "extract_returns_annotations_in_source_order"
 )]
 pub fn extract_from_source(source: &str) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
-    let file: syn::File = syn::parse_str(source)?;
-    let mut visitor = Walker::new(source);
-    visitor.visit_file(&file);
-    Ok(visitor.found)
+    Walker::new(source).extract()
+}
+
+/// Look up the indexed attribute whose argument list (including delimiters)
+/// occupies these exact bytes. An unindexed attribute has no match, even if
+/// another annotation starts on the same line.
+pub fn extract_attribute_at(
+    source: &str,
+    arguments: std::ops::Range<usize>,
+) -> Result<Option<ExtractedAnnotation>, ExtractError> {
+    let mut walker = Walker::new(source);
+    walker.attribute_args = Some(arguments);
+    Ok(walker.extract()?.pop())
 }
 
 struct Walker<'a> {
     source: &'a str,
     found: Vec<ExtractedAnnotation>,
+    attribute_args: Option<std::ops::Range<usize>>,
     /// Site label active for any `intent_stmt!` / `assume_stmt!` invocation
     /// discovered during a `visit_block` descent. Set when entering an
     /// item-level fn / impl-method / trait default method; restored on
@@ -123,8 +133,15 @@ impl<'a> Walker<'a> {
         Self {
             source,
             found: Vec::new(),
+            attribute_args: None,
             current_site: None,
         }
+    }
+
+    fn extract(mut self) -> Result<Vec<ExtractedAnnotation>, ExtractError> {
+        let file = syn::parse_str(self.source)?;
+        self.visit_file(&file);
+        Ok(self.found)
     }
 
     /// Run `f` with `current_site` temporarily set to `site`. Used when
@@ -148,6 +165,14 @@ impl<'a> Walker<'a> {
             let Some(kind) = match_aristo_attr(attr) else {
                 continue;
             };
+            if let Some(expected) = &self.attribute_args {
+                let syn::Meta::List(list) = &attr.meta else {
+                    continue;
+                };
+                if list.delimiter.span().join().byte_range() != *expected {
+                    continue;
+                }
+            }
             let Ok(args) = attr.parse_args::<AnnotationArgs>() else {
                 // Malformed args: skip silently here — the proc-macro layer
                 // emits a compile_error! for the same input, so the user
@@ -168,6 +193,9 @@ impl<'a> Walker<'a> {
     }
 
     fn process_stmt_macro(&mut self, stmt: &syn::StmtMacro, enclosing_site: &str) {
+        if self.attribute_args.is_some() {
+            return;
+        }
         let Some(kind) = match_aristo_stmt_macro(&stmt.mac) else {
             return;
         };
@@ -590,6 +618,19 @@ mod tests {
     }
 
     // ─── attribute form on items ─────────────────────────────────────────
+
+    #[test]
+    fn attribute_lookup_uses_the_exact_argument_bytes() {
+        let args = r#"("same", id = "a")"#;
+        let src = format!(
+            "/* 🦀 */ #[intent{args}] const B: u8 = 0; #[intent{args}] fn f() {{ intent_stmt!(\"s\"); }}"
+        );
+        let lookup = |start| extract_attribute_at(&src, start..start + args.len()).unwrap();
+        assert_eq!(lookup(src.find(args).unwrap()), None);
+        let start = src.rfind(args).unwrap();
+        assert_eq!(lookup(start).unwrap().site, "fn f");
+        assert_eq!(lookup(start + 1), None);
+    }
 
     #[test]
     fn extracts_intent_attribute_on_free_fn() {
