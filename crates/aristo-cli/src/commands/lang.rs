@@ -194,6 +194,8 @@ pub(crate) fn extension_help() -> String {
             groups.push((language.name, extensions.collect()));
         }
     }
+    // Keep Rust first, then sort by name rather than manifest priority.
+    groups.sort_by_key(|&(name, _)| (name != "Rust", name));
     let labels = groups
         .into_iter()
         .map(|(name, extensions)| {
@@ -205,7 +207,8 @@ pub(crate) fn extension_help() -> String {
             format!("{label} ({})", extensions.join(", "))
         })
         .collect::<Vec<_>>();
-    format!("Detect by file extension: {}.", labels.join(", "))
+    let (last, rest) = labels.split_last().expect("registered source languages");
+    format!("Detect by file extension: {}, or {last}", rest.join(", "))
 }
 
 fn unsupported_error(file: Option<&Path>) -> CliError {

@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- lang: `--help` keeps the existing extension list in display order, independent of project detection priority.
+
 - tests: each registered comment grammar can now use one fixture for source boundaries, named sites, syntax errors, exclusions and drift.
 
 - core: file readers can diagnose invalid source data without adding variants to the public extraction error type.

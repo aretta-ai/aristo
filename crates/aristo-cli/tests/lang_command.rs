@@ -54,8 +54,8 @@ fn file_help_lists_supported_languages_and_extensions() {
         .args(["lang", "--help"])
         .assert()
         .success()
-        .stdout(contains("Rust (.rs)"))
-        .stdout(contains("C (.c, .h)"))
+        .stdout(contains("Rust (.rs), C (.c, .h), "))
+        .stdout(contains(", or "))
         .stdout(contains("TypeScript/JavaScript"));
     let text = String::from_utf8_lossy(&help.get_output().stdout);
     for ext in [".ts", ".mts", ".cts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] {
