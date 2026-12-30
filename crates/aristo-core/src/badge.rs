@@ -186,7 +186,6 @@ pub fn compute_tier(
     // coverage_score denominator.
     let mut intents_by_file: BTreeMap<PathBuf, u32> = BTreeMap::new();
 
-    let include_ts = has_ts_annotation(index);
     for (id, entry) in &index.entries {
         let IndexEntry::Intent(e) = entry else {
             // Assumes excluded entirely (A5).
@@ -219,7 +218,7 @@ pub fn compute_tier(
     };
 
     // ─── coverage_score ──────────────────────────────────────────────
-    let coverage_score = compute_coverage_score(fn_counts, &intents_by_file, include_ts);
+    let coverage_score = compute_coverage_score(fn_counts, &intents_by_file, coverage_scope(index));
 
     // ─── articulation_floor ──────────────────────────────────────────
     let articulation_floor = (verifiable.min(ART_CAP)) as f64 * ART_PER_INTENT;
@@ -246,32 +245,31 @@ pub fn compute_tier(
     }
 }
 
-/// Whether `index` holds an annotation in a TypeScript or JavaScript file:
-/// the one condition that puts that family in the coverage denominator.
-fn has_ts_annotation(index: &IndexFile) -> bool {
-    index.entries.values().any(|entry| {
-        is_ts_source(Path::new(match entry {
-            IndexEntry::Intent(e) => &e.file,
-            IndexEntry::Assume(e) => &e.file,
-        }))
-    })
-}
-
-fn is_ts_source(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .and_then(crate::walk::TsDialect::for_extension)
-        .is_some()
+/// One indexed annotation, including a non-verifiable one, opts in the
+/// entire source family. Use this same predicate before reading and scoring.
+fn coverage_scope(index: &IndexFile) -> impl Fn(&Path) -> bool {
+    use crate::walk::language::coverage_family;
+    let families: std::collections::HashSet<_> = index
+        .entries
+        .values()
+        .filter_map(|entry| {
+            coverage_family(Path::new(match entry {
+                IndexEntry::Intent(e) => &e.file,
+                IndexEntry::Assume(e) => &e.file,
+            }))
+        })
+        .collect();
+    move |path| coverage_family(path).is_none_or(|family| families.contains(family))
 }
 
 fn compute_coverage_score(
     fn_counts: &BTreeMap<PathBuf, u32>,
     intents_by_file: &BTreeMap<PathBuf, u32>,
-    include_ts: bool,
+    include: impl Fn(&Path) -> bool,
 ) -> f64 {
     let mut local_credits = Vec::new();
     for (module, &fn_count) in fn_counts {
-        if !include_ts && is_ts_source(module) {
+        if !include(module) {
             continue;
         }
         if fn_count == 0 {
@@ -339,7 +337,7 @@ pub fn count_fns_for_index(
     root: &Path,
     opts: &crate::walk::WalkOptions,
 ) -> Result<BTreeMap<PathBuf, u32>, crate::walk::FsWalkError> {
-    crate::walk::count::count_fns_per_module_scoped(root, opts, has_ts_annotation(index))
+    crate::walk::count::count_fns_per_module_scoped(root, opts, coverage_scope(index))
 }
 
 #[cfg(test)]

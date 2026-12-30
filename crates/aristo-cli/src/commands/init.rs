@@ -130,20 +130,23 @@ pub(crate) fn run(_force: bool, ci: bool, ci_verify: bool, hook: bool) -> CliRes
     let mut any_change = false;
 
     // 1. aristo.toml at the workspace root.
-    let mut seeded_typescript = false;
+    let mut seeded = None;
     create_or_note_file(
         &cwd.join("aristo.toml"),
         "aristo.toml",
         || {
-            seeded_typescript = super::lang::is_typescript_project(&cwd);
-            serialize_default_config(seeded_typescript)
+            seeded = aristo_core::walk::language::detect_project(&cwd)
+                .map(|(language, _)| language)
+                .filter(|language| !language.build_output.is_empty());
+            serialize_default_config(seeded.map_or(&[], |language| language.build_output))
         },
         &mut any_change,
     )?;
-    if seeded_typescript {
+    if let Some(language) = seeded {
         println!(
-            "ok: seeded [index] exclude for TypeScript build output: {}",
-            TS_BUILD_OUTPUT.join(", ")
+            "ok: seeded [index] exclude for {} build output: {}",
+            language.name,
+            language.build_output.join(", ")
         );
     }
 
@@ -385,18 +388,10 @@ fn print_verify_token_help(cwd: &Path) {
     println!("  Pushing over HTTPS with a PAT needs the `workflow` scope (`gh auth refresh -s workflow`).");
 }
 
-const TS_BUILD_OUTPUT: &[&str] = &[
-    "**/dist/**",
-    "**/build/**",
-    "**/out/**",
-    "**/.next/**",
-    "**/coverage/**",
-];
-
-fn serialize_default_config(typescript: bool) -> CliResult<String> {
+fn serialize_default_config(build_output: &[&str]) -> CliResult<String> {
     let mut cfg = ConfigFile::default();
-    if typescript {
-        cfg.index.exclude = TS_BUILD_OUTPUT.iter().map(|s| s.to_string()).collect();
+    if !build_output.is_empty() {
+        cfg.index.exclude = build_output.iter().map(|s| s.to_string()).collect();
     }
     toml::to_string_pretty(&cfg).map_err(|e| {
         CliError::Io(std::io::Error::other(format!(
@@ -461,7 +456,9 @@ mod tests {
 
     #[test]
     fn ts_init_excludes_only_generated_build_paths() {
-        let cfg: ConfigFile = toml::from_str(&serialize_default_config(true).unwrap()).unwrap();
+        let ts = aristo_core::walk::language::language_for_extension(Some("ts")).unwrap();
+        let cfg: ConfigFile =
+            toml::from_str(&serialize_default_config(ts.build_output).unwrap()).unwrap();
         let opts = aristo_core::walk::WalkOptions::from_index_config(&cfg.index).unwrap();
         for dir in ["dist", "build", "out", ".next", "coverage"] {
             for prefix in ["", "packages/client/"] {
@@ -470,7 +467,7 @@ mod tests {
             }
         }
         assert!(!opts.excludes_path(Path::new("src/build.ts")));
-        let rust: ConfigFile = toml::from_str(&serialize_default_config(false).unwrap()).unwrap();
+        let rust: ConfigFile = toml::from_str(&serialize_default_config(&[]).unwrap()).unwrap();
         assert_eq!(rust, ConfigFile::default());
     }
 }

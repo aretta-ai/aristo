@@ -5,59 +5,8 @@ use super::{
     nodes,
     targets::{self, Target},
 };
-use std::collections::HashMap;
+use crate::walk::names::{record, Index};
 use tree_sitter::Node;
-
-pub(super) type Index<T> = HashMap<String, Binding<T>>;
-
-pub(super) struct Binding<T> {
-    local: bool,
-    unique: Option<T>,
-}
-
-pub(super) fn lookup<'a, T>(
-    index: &'a Index<T>,
-    name: &str,
-    line: usize,
-) -> Result<&'a T, super::ExtractError> {
-    let binding = index
-        .get(name)
-        .ok_or_else(|| super::error(line, format!("unknown @aristo site '{name}'")))?;
-    binding
-        .unique
-        .as_ref()
-        .ok_or_else(|| super::error(line, format!("ambiguous @aristo site '{name}'")))
-}
-
-#[aristo::intent(
-    "A local binding cannot hijack a file or namespace declaration's \
-     explicit selector. Distinct targets at the same priority are \
-     ambiguous; overloads sharing one implementation are not.",
-    verify = "test",
-    id = "ts_explicit_sites_prefer_nonlocal_bindings"
-)]
-pub(super) fn record<T: PartialEq>(index: &mut Index<T>, name: String, local: bool, target: T) {
-    use std::collections::hash_map::Entry;
-    match index.entry(name) {
-        Entry::Vacant(slot) => {
-            slot.insert(Binding {
-                local,
-                unique: Some(target),
-            });
-        }
-        Entry::Occupied(mut slot) => {
-            let binding = slot.get_mut();
-            if binding.local && !local {
-                *binding = Binding {
-                    local,
-                    unique: Some(target),
-                };
-            } else if binding.local == local && binding.unique.as_ref() != Some(&target) {
-                binding.unique = None;
-            }
-        }
-    }
-}
 
 fn local(scope: Node) -> bool {
     // A member inherits the scope of its owning class, enum or object.
@@ -72,7 +21,7 @@ fn local(scope: Node) -> bool {
 }
 
 pub(super) fn index<'t>(root: Node<'t>, source: &str) -> Index<Target<'t>> {
-    let mut by_name = HashMap::new();
+    let mut by_name = Index::new();
     for scope in nodes(root) {
         if !matches!(
             scope.kind(),

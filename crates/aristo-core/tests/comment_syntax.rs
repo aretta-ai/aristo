@@ -1,0 +1,165 @@
+//! The same source, selector, drift and error contracts for each comment grammar.
+use aristo_core::hash::{body_hash, text_hash};
+use aristo_core::index::CoveredRegion;
+use aristo_core::walk::{
+    walk_directory, walk_directory_with, walk_for_freshness_with, WalkOptions,
+};
+use std::fs;
+
+struct Example {
+    file: &'static str,
+    prefix: &'static str,
+    source: &'static str,
+    name: &'static str,
+    body: &'static str,
+    statement: &'static str,
+}
+
+const EXAMPLES: &[Example] = &[Example {
+    file: "example.ts",
+    prefix: "//",
+    source: "FIRST\nfunction read(x: number) BLOCK\nLAST",
+    name: "read",
+    body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+    statement: "return x;",
+}];
+
+impl Example {
+    fn claim(&self, args: &str) -> String {
+        format!("{} @aristo intent({args})", self.prefix)
+    }
+
+    fn source(&self, first: &str, body: &str, last: &str) -> String {
+        self.source
+            .replace("BLOCK", body)
+            .replace("FIRST", first)
+            .replace("LAST", last)
+    }
+}
+
+#[test]
+fn continuations_selectors_and_statements_hash_exact_bytes() {
+    for ex in EXAMPLES {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join(ex.file);
+        let body = ex.body.replace("INNER", &ex.claim("\"statement\""));
+        let first = format!(
+            "{} @aristo assume(\"finite\", id=\"finite\")\n{}\n{} docs",
+            ex.prefix,
+            ex.claim(&format!(
+                "\"positive (π)\", // details\n{} parent=[\"finite\"], verify=\"neural\"",
+                ex.prefix
+            )),
+            ex.prefix
+        );
+        let source = ex.source(
+            &first,
+            &body,
+            &ex.claim(&format!("site=\"{}\", \"named\"", ex.name)),
+        );
+        let extract = |source: &str| {
+            fs::write(&file, source).unwrap();
+            let rows = walk_directory(root.path()).unwrap();
+            assert_eq!(rows.len(), 4, "{}", ex.file);
+            let ann = |i: usize| &rows[i].annotation;
+            for row in &rows {
+                assert_eq!(row.annotation.site, format!("fn {}", ex.name));
+            }
+            assert_eq!(ann(0).body_hash, ann(1).body_hash);
+            assert_eq!(ann(0).body_hash, ann(3).body_hash);
+            assert_eq!(ann(1).line, ann(0).line + 1);
+            assert_eq!(ann(2).covered_region, CoveredRegion::Statement);
+            assert_eq!(ann(2).body_hash, body_hash(ex.statement));
+            assert_eq!(ann(3).text_hash, text_hash("named"));
+            ann(0).body_hash.clone()
+        };
+        let original = extract(&source);
+        assert_eq!(original, body_hash(&body));
+        assert_eq!(
+            extract(&source.replace('\n', "\r\n")),
+            body_hash(&body.replace('\n', "\r\n"))
+        );
+        assert_eq!(
+            original,
+            extract(&source.replace("positive", "changed text"))
+        );
+        assert_ne!(
+            original,
+            extract(&source.replace("keep", "changed comment"))
+        );
+        assert_ne!(original, extract(&source.replace("x > 0", "x  > 0")));
+        for (end, _) in source.char_indices() {
+            fs::write(&file, &source[..end]).unwrap();
+            let _ = walk_directory(root.path());
+        }
+    }
+}
+
+#[test]
+fn malformed_or_detached_claims_report_the_opening_line() {
+    for ex in EXAMPLES {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join(ex.file);
+        let body = ex.body.replace("INNER", "");
+        let prefix = ex.prefix;
+        let check = |source: String, line| {
+            fs::write(&file, &source).unwrap();
+            let error = walk_directory(root.path()).unwrap_err().to_string();
+            assert!(
+                error.contains(ex.file) && error.contains(&format!("line {line}:")),
+                "{source}: {error}"
+            );
+        };
+        for invalid in [
+            ex.claim(&format!(
+                "\"bad\", verify = {}1{}",
+                "(".repeat(128),
+                ")".repeat(128)
+            )),
+            ex.claim("not_text"),
+            ex.claim("\"bad\", bad=true"),
+            ex.claim("site=\"Missing\", \"unknown\""),
+            format!(
+                "{prefix} @aristo intent(\"open\", // details\n{}",
+                ex.claim("\"other\"")
+            ),
+            format!("{}\n", ex.claim("\"detached\"")),
+        ] {
+            check(
+                ex.source(&invalid, &body, ""),
+                ex.source.lines().position(|s| s == "FIRST").unwrap() + 1,
+            );
+        }
+        let source = ex.source(&ex.claim("\"good\""), &body, "");
+        check(
+            format!("{source}\n{}", ex.claim("\"late\"")),
+            source.matches('\n').count() + 2,
+        );
+    }
+}
+
+#[test]
+fn source_files_and_exclusions_are_identical_for_freshness() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("skip")).unwrap();
+    for ex in EXAMPLES {
+        let text = ex.source(
+            &ex.claim("\"freshness\""),
+            &ex.body.replace("INNER", ""),
+            "",
+        );
+        for folder in ["", "skip"] {
+            fs::write(root.path().join(folder).join(ex.file), &text).unwrap();
+        }
+    }
+    let opts = WalkOptions::from_patterns(&["skip/**"]).unwrap();
+    let files = walk_for_freshness_with(root.path(), &opts).unwrap();
+    let rows = walk_directory_with(root.path(), &opts).unwrap();
+    assert_eq!(rows.len(), EXAMPLES.len());
+    assert_eq!(
+        files,
+        rows.into_iter()
+            .map(|r| root.path().join(r.file))
+            .collect::<Vec<_>>()
+    );
+}

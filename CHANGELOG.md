@@ -8,6 +8,28 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- core: the registry selects existing syntax sheets and parsers directly, without an extra error conversion.
+
+- lang: `--help` keeps the existing extension list in display order, independent of project detection priority.
+
+- tests: each registered comment grammar can now use one fixture for source boundaries, named sites, syntax errors, exclusions and drift.
+
+- core: compile-time checks guard callers that match all public extraction errors.
+
+- core: comment parsers share name lookup rules so a local declaration cannot hide a public site.
+
+- cli: the file-extension list and default build exclusions for new projects come from the registered parsers.
+
+- lang: use the registry for directory and per-file detection while retaining the existing CLI syntax sheets.
+
+- core: project discovery and syntax selection share the language registry, with manifests taking precedence over loose source files.
+
+- coverage: scoring and source reads use the same opt-in rule across all dialects of a language.
+
+- core: the source walk, freshness checks and function counting now select a parser from one extension table.
+
+- TypeScript: the parser and language inventory share one list of filename extensions.
+
 - C: when the first declaration cannot be resolved, a directive reports its line instead of claiming a later function on the same line.
 
 - lang: the C `site` example now names an actual function instead of a macro invocation.

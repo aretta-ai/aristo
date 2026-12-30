@@ -19,6 +19,8 @@ pub mod extract;
 pub mod extract_c;
 pub mod extract_ts;
 pub mod fs;
+pub mod language;
+mod names;
 pub mod scan_ids;
 
 pub use count::{

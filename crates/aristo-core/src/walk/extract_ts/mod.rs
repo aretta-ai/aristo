@@ -48,10 +48,15 @@ impl TsDialect {
     /// matching how the walk treats `.rs`/`.c`/`.h`). `None` when the
     /// extension is not part of the TypeScript / JavaScript family.
     pub fn for_extension(ext: &str) -> Option<Self> {
-        match ext {
-            "ts" | "mts" | "cts" => Some(Self::TypeScript),
-            "tsx" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::Tsx),
-            _ => None,
+        [Self::TypeScript, Self::Tsx]
+            .into_iter()
+            .find(|d| d.extensions().contains(&ext))
+    }
+
+    pub(super) const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::TypeScript => &["ts", "mts", "cts"],
+            Self::Tsx => &["tsx", "js", "jsx", "mjs", "cjs"],
         }
     }
 }
@@ -163,7 +168,9 @@ fn primary<'t>(
             |failed, reason| fallback(failed, line).unwrap_or_else(|| Err(error(line, reason)));
         let target = if let Some(site) = &directive.site {
             let index = names.get_or_insert_with(|| names::index(root, source));
-            names::lookup(index, site, line)?.clone()
+            super::names::lookup(index, site, line)
+                .map_err(ExtractError::TsParse)?
+                .clone()
         } else {
             let next = directive.adjacent().map_err(ExtractError::TsParse)?;
             let Some(target) = statements::adjacent(next, source) else {

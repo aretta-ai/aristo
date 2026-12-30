@@ -1,9 +1,9 @@
 //! Index syntax by the start of each attachable node, not by containment:
 //! a comment before a closing delimiter must not bind outside the block.
-use super::super::names;
 use super::{error, slice, whitespace, ExtractError};
 use crate::index::CoveredRegion::{self, Field, Function, ModuleInlineBody, Type};
 use crate::walk::extract::AnnotationForm;
+use crate::walk::names;
 use oxc_ast::{ast::*, AstKind};
 use oxc_ast_visit::{walk, Visit};
 use oxc_span::{GetSpan, Span};
@@ -54,7 +54,7 @@ impl<'s> Index<'s> {
     }
 
     pub fn named(&self, name: &str, line: usize) -> Result<&Target, ExtractError> {
-        names::lookup(&self.names, name, line)
+        names::lookup(&self.names, name, line).map_err(ExtractError::TsParse)
     }
 
     #[aristo::intent(
