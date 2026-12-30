@@ -49,6 +49,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: new audit workflows fetch the full history needed to check for deleted proofs.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- core: When C definitions share a line, a directive above them now covers the first definition unless it names a target.
 - core: TypeScript and JSX can use the same tree-sitter runtime as C.
 - core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
 - core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
