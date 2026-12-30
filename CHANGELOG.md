@@ -8,6 +8,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: when the first declaration cannot be resolved, a directive reports its line instead of claiming a later function on the same line.
+
 - lang: the C `site` example now names an actual function instead of a macro invocation.
 
 - C: recognize literal function names after `#undef` and reject macro-dependent names split across physical lines.
