@@ -75,6 +75,8 @@ pub(crate) fn apply_acceptance(
     canon_id: &str,
     now: &str,
 ) -> CliResult<()> {
+    use aristo_core::{index::IdNamespace, walk::extract::extract_attribute_at};
+
     // 1. Parse the annotation id.
     let ann_id = AnnotationId::parse(annotation_id_raw).map_err(|e| CliError::Other {
         message: format!(
@@ -200,23 +202,34 @@ pub(crate) fn apply_acceptance(
         Some(IndexEntry::Intent(previous)) => previous,
         _ => &intent,
     };
-    // The rewriter targets the first attribute on that line.
-    let current = extract_from_source(&source).map_err(|e| CliError::Other {
+    // Validate the exact bytes we will splice. The rewriter can see attributes
+    // on items (e.g. constants) that the indexer skips.
+    let arguments = rewrite.byte_start..rewrite.byte_end;
+    let current = extract_attribute_at(&source, arguments).map_err(|e| CliError::Other {
         message: format!("cannot check `{}`: {e}", src_path.display()),
         exit_code: 1,
     })?;
-    let matches_target = current
-        .iter()
-        .find(|a| a.line == item_line && a.form == aristo_core::walk::AnnotationForm::Attribute)
-        .is_some_and(|a| {
-            intent.file == target.file
-                && a.text_hash == target.text_hash
-                && a.site == crate::commands::show::split_site(&target.site).0
-                && match a.id.as_deref() {
-                    Some(id) => id == ann_id.as_str(),
-                    None => ann_id.namespace() == aristo_core::index::IdNamespace::Opaque,
-                }
-        });
+    let matches_target = current.is_some_and(|a| {
+        if intent.file != target.file
+            || a.text_hash != target.text_hash
+            || a.site != crate::commands::show::split_site(&target.site).0
+        {
+            return false;
+        }
+        if let Some(id) = a.id {
+            return id == ann_id.as_str();
+        }
+        // A generated ID can differ from a sibling's only by ordinal.
+        // The index has no column to distinguish identical same-line intents.
+        ann_id.namespace() == IdNamespace::Opaque
+            && !index.entries.iter().any(|(id, entry)| {
+                id != &ann_id
+                    && id.namespace() == IdNamespace::Opaque
+                    && matches!(entry, IndexEntry::Intent(other)
+                        if other.file == intent.file && other.site == intent.site
+                            && other.text_hash == a.text_hash)
+            })
+    });
     if !matches_target {
         return Err(CliError::Other {
             message: format!(

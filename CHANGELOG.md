@@ -25,7 +25,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
 - cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
 - cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
-- cli: `aristo canon accept` now asks you to stamp again if the intent at the indexed line has a different ID, claim or site. This protects edits made since the last stamp.
+- cli: `aristo canon accept` checks the exact attribute it would edit against the indexed ID, claim and site. It refuses ambiguous matches instead of overwriting a different annotation on the same line.
 - cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.
 - cli: reads recover from a corrupt or missing index and notice canon changes and deleted files.
 - cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
