@@ -60,7 +60,41 @@ fn rename_help_explains_partial_writes_and_artifact_scope() {
         .stdout(contains("partial changes"))
         .stdout(contains("proof"))
         .stdout(contains("critique"))
-        .stdout(contains("aristo stamp"));
+        .stdout(contains("aristo doc"))
+        .stdout(contains("aristo stamp").not())
+        .stdout(contains(".aristo/index.toml").not())
+        .stdout(contains("No saved index is required"));
+}
+
+#[test]
+fn rename_without_an_index_can_generate_docs_with_commit_artifacts_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("aristo.toml"),
+        "[doc]\ncommit_artifacts = false\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("lib.rs"),
+        r#"#[intent("Returns one.", id = "old")] fn one() -> u8 { 1 }"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::cargo_bin("aristo")
+            .unwrap()
+            .current_dir(root)
+            .args(args)
+            .assert()
+            .success();
+    };
+    assert!(!root.join(".aristo/index.toml").exists());
+    run(&["rename", "old", "new"]);
+    let doc = root.join(".aristo/doc/new.md");
+    run(&["stamp", "--skip-canon"]);
+    assert!(!doc.exists());
+    run(&["doc"]);
+    assert!(doc.is_file());
 }
 
 #[test]
