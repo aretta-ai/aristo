@@ -241,6 +241,44 @@ fn accept_updates_index_binding_state_to_bound() {
 }
 
 #[test]
+fn accepted_index_matches_a_fresh_stamp_for_both_tiers() {
+    for (source, local, canon, fixture_writer) in [
+        (
+            ARISTOS_SOURCE,
+            "edit_page_cell_write_invariant",
+            "cell_written_exactly_once_per_page_edit",
+            write_aristos_fixture as fn(&Path),
+        ),
+        (
+            KANON_SOURCE,
+            "checkout_total_invariant",
+            "checkout_total_non_negative",
+            write_kanon_fixture,
+        ),
+    ] {
+        let ws = setup_workspace(source);
+        let fixture = ws.path().join("fixtures/canon");
+        fixture_writer(&fixture);
+        stamp(ws.path(), &fixture);
+        let out = aristo_in(ws.path())
+            .args(["canon", "accept", local, canon])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+
+        let entries = || {
+            let raw = std::fs::read_to_string(ws.path().join(".aristo/index.toml")).unwrap();
+            toml::from_str::<aristo_core::index::IndexFile>(&raw)
+                .unwrap()
+                .entries
+        };
+        let accepted = entries();
+        stamp(ws.path(), &fixture);
+        assert_eq!(accepted, entries(), "{canon}");
+    }
+}
+
+#[test]
 fn accept_moves_pending_to_accepted_in_cache() {
     let ws = setup_workspace(ARISTOS_SOURCE);
     let fixture = ws.path().join("fixtures/canon");
@@ -338,6 +376,45 @@ fn accept_with_unknown_annotation_id_errors() {
 }
 
 #[test]
+fn accept_rejects_a_pending_match_for_older_indexed_text() {
+    let ws = setup_workspace(ARISTOS_SOURCE);
+    let fixture = ws.path().join("fixtures/canon");
+    write_aristos_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+
+    // An offline stamp refreshes the index but cannot refresh the pending match.
+    let source = ws.path().join("src/lib.rs");
+    let index = ws.path().join(".aristo/index.toml");
+    let cache = ws.path().join(".aristo/canon-matches.toml");
+    let pending = std::fs::read_to_string(&cache).unwrap();
+    let edited = ARISTOS_SOURCE.replace("exactly once", "at most twice");
+    std::fs::write(&source, &edited).unwrap();
+    assert!(aristo_in(ws.path())
+        .args(["stamp", "--skip-canon"])
+        .status()
+        .unwrap()
+        .success());
+    let current = std::fs::read_to_string(&index).unwrap();
+    assert!(current.contains("at most twice"));
+    assert_eq!(std::fs::read_to_string(&cache).unwrap(), pending);
+
+    let out = aristo_in(ws.path())
+        .args([
+            "canon",
+            "accept",
+            "edit_page_cell_write_invariant",
+            "cell_written_exactly_once_per_page_edit",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(source).unwrap(), edited);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("aristo stamp --refresh-canon"));
+    assert_eq!(std::fs::read_to_string(index).unwrap(), current);
+    assert_eq!(std::fs::read_to_string(cache).unwrap(), pending);
+}
+
+#[test]
 fn accept_with_unknown_canon_id_errors() {
     let ws = setup_workspace(ARISTOS_SOURCE);
     let fixture = ws.path().join("fixtures/canon");
@@ -359,6 +436,105 @@ fn accept_with_unknown_canon_id_errors() {
         stderr.contains("no pending canon match"),
         "expected unknown-canon-id diagnostic; got: {stderr}"
     );
+}
+
+#[test]
+fn accept_refuses_to_overwrite_an_annotation_edited_since_stamp() {
+    let ws = setup_workspace(ARISTOS_SOURCE);
+    let fixture = ws.path().join("fixtures/canon");
+    write_aristos_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+
+    let source = ws.path().join("src/lib.rs");
+    let index = ws.path().join(".aristo/index.toml");
+    let cache = ws.path().join(".aristo/canon-matches.toml");
+    let stamped_index = std::fs::read_to_string(&index).unwrap();
+    let pending = std::fs::read_to_string(&cache).unwrap();
+    for edited in [
+        ARISTOS_SOURCE.replace("edit_page_cell_write_invariant", "another_intent"),
+        ARISTOS_SOURCE.replace("exactly once", "at most twice"),
+        ARISTOS_SOURCE.replace("fn edit_page", "fn delete_page"),
+        ARISTOS_SOURCE.replace(
+            "#[aristo::intent(",
+            r#"#[intent("another", id = "b")] const B: u8 = 0; #[aristo::intent("#,
+        ),
+        ARISTOS_SOURCE.replace(r#"id = "edit_page_cell_write_invariant""#, ""),
+    ] {
+        std::fs::write(&source, &edited).unwrap();
+        let out = aristo_in(ws.path())
+            .args([
+                "canon",
+                "accept",
+                "edit_page_cell_write_invariant",
+                "cell_written_exactly_once_per_page_edit",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), edited);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("aristo stamp"));
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), stamped_index);
+        assert_eq!(std::fs::read_to_string(&cache).unwrap(), pending);
+    }
+}
+
+#[test]
+fn accept_refuses_an_ambiguous_generated_id_on_the_same_line() {
+    let source = r#"#[intent("one")] #[intent("one")] fn f() {}"#;
+    let ws = setup_workspace(source);
+    let fixture = ws.path().join("fixtures/canon");
+    write_two_match_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+    let id = aristo_core::id::deterministic_id(
+        aristo_core::index::AnnotationKind::Intent,
+        "one",
+        "fn f",
+        1,
+    );
+    let cache =
+        aristo_core::canon::CanonMatchesFile::read(&ws.path().join(".aristo/canon-matches.toml"))
+            .unwrap();
+    let canon = &cache.entries[&id].pending_matches[0].canon_id;
+    let out = aristo_in(ws.path())
+        .args(["canon", "accept", id.as_str(), canon])
+        .output()
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(ws.path().join("src/lib.rs")).unwrap(),
+        source
+    );
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn accept_still_supports_unchanged_intents_with_generated_ids() {
+    let source = r#"#[aristo::intent("write once")] fn edit_page() {}"#;
+    let ws = setup_workspace(source);
+    let fixture = ws.path().join("fixtures/canon");
+    write_aristos_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+    let id = aristo_core::id::deterministic_id(
+        aristo_core::index::AnnotationKind::Intent,
+        "write once",
+        "fn edit_page",
+        0,
+    );
+    let out = aristo_in(ws.path())
+        .args([
+            "canon",
+            "accept",
+            id.as_str(),
+            "cell_written_exactly_once_per_page_edit",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bound = std::fs::read_to_string(ws.path().join("src/lib.rs")).unwrap();
+    assert!(bound.contains("aristos:cell_written_exactly_once_per_page_edit"));
 }
 
 #[test]
