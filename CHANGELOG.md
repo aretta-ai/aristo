@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: `aristo canon accept` keeps stacked intents on their own lines in a hand-written index, so you can accept the lower intent first.
 - cli: `aristo rename --help` explains how to preview changes, why a failure can leave partial edits, and how to regenerate docs with `aristo doc`. No saved index is required.
 - cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
 - cli: `aristo lint --fix` now fixes whitespace in annotation text even when it is followed by named arguments or a trailing comma.

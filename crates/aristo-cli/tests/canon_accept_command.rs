@@ -673,6 +673,55 @@ fn accept_then_sibling_accept_succeeds_after_line_shift() {
     );
 }
 
+#[test]
+fn hand_written_snapshot_keeps_stacked_intents_on_their_own_lines() {
+    let source = TWO_MULTILINE_SOURCE.replace("pub fn first_fn() {}", "");
+    let ws = setup_workspace(&source);
+    let fixture = ws.path().join("fixtures/canon");
+    write_two_match_fixture(&fixture);
+    stamp(ws.path(), &fixture);
+
+    // A hand-written v1 snapshot has no fingerprint or generation metadata.
+    let index = ws.path().join(".aristo/index.toml");
+    let read_index = || {
+        std::fs::read_to_string(&index)
+            .unwrap()
+            .parse::<toml::Table>()
+            .unwrap()
+    };
+    let mut snapshot = read_index();
+    snapshot["__meta__"] = toml::toml! { schema_version = 1 }.into();
+    std::fs::write(&index, snapshot.to_string()).unwrap();
+
+    for (id, canon) in [
+        ("second_anno", "checkout_total_non_negative"),
+        ("first_anno", "cell_written_exactly_once_per_page_edit"),
+    ] {
+        let out = aristo_in(ws.path())
+            .args(["canon", "accept", id, canon])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    let post = std::fs::read_to_string(ws.path().join("src/lib.rs")).unwrap();
+    assert!(
+        post.contains("aristos:cell_written_exactly_once_per_page_edit"),
+        "{post}"
+    );
+    assert!(post.contains("kanon:checkout_total_non_negative"), "{post}");
+
+    let saved = read_index();
+    assert_eq!(
+        saved["aristos:cell_written_exactly_once_per_page_edit"]["site"].as_str(),
+        Some("fn second_fn (line 2)")
+    );
+    assert_eq!(
+        saved["kanon:checkout_total_non_negative"]["site"].as_str(),
+        Some("fn second_fn (line 5)")
+    );
+}
+
 // ─── equal-confidence dual-tier tie-break regression ─────────────────────
 
 /// Server response listing the SAME canon entry at BOTH prefix tiers
