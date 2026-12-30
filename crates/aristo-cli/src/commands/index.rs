@@ -89,7 +89,8 @@ pub(crate) fn build_entries(
             continue;
         };
         let parent_link = parent_link_from_ids(&parent_ids);
-        slot.insert(build_index_entry(d, parent_link, verify));
+        let entry = build_index_entry(d, parent_link, verify);
+        slot.insert(entry);
         parents_map.insert(ann_id, parent_ids);
     }
 
