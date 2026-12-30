@@ -45,6 +45,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: concurrent dispatch and pop leave one worker per id. A broad rerun does not take a current task away from its worker.
 - cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
 - cli: critique and review see current claim text without a stamp, even for work queued before an edit.
+- cli: `aristo rename` now updates IDs and parent references written as Rust raw strings while preserving their delimiters.
 - cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
 - cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
 - cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
