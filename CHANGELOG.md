@@ -76,6 +76,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 - TypeScript: the parser and language inventory share one list of filename extensions.
 
+- C: when the first declaration cannot be resolved, a directive reports its line instead of claiming a later function on the same line.
+
 - lang: the C `site` example now names an actual function instead of a macro invocation.
 
 - C: recognize literal function names after `#undef` and reject macro-dependent names split across physical lines.
@@ -88,12 +90,18 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 - TypeScript: trailing comments no longer claim the next function, and a continued argument list cannot hide another directive. Older source caches are re-read.
 
+- cli: `aristo rename --help` explains how to preview changes, why a failure can leave partial edits, and how to regenerate docs with `aristo doc`. No saved index is required.
 - cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
+- cli: `aristo lint --fix` now fixes whitespace in annotation text even when it is followed by named arguments or a trailing comma.
 - cli: `aristo show` now finds TypeScript methods with quoted names such as `"x (line 99)"` by name or by `file:line`. Canon verification reports the annotation's line, not the number in the name.
 - aristo: re-anchored a self proof after the cited code moved by two lines. Strict audit still reports 9 fresh, 0 stale and 2 refuted.
+- macros: Annotations written by `aristo canon accept` with a `kanon:` ID now compile with default checks enabled.
 - cli: a local claim id such as `kanon__zero` no longer shares a verification queue file with `kanon:zero`, so queuing or completing one cannot replace or drop the other's task.
+- cli: Mermaid graphs keep distinct annotation nodes and parent edges when a local id resembles a canon id.
 - cli: queue task files stay distinct on file systems that ignore case, and an id such as `aux` no longer names a Windows device.
+- cli: After an offline stamp, `aristo canon accept` refuses cached matches for an older version of the claim and explains how to refresh them.
 - core: the canon cache's freshness check ends in one expression instead of an `if` that returns `false` or `true`, which the clippy shipped with Rust 1.100 rejects (no behavior change).
+- cli: A fresh canon cache now lets signed-in users run `aristo stamp` without waiting for a repository lookup.
 - cli: verification and critique queues skip files that are not tasks, so a worker can no longer claim another writer's half-written staging file.
 - core: conductor paths generated from registry v0.2.244; no request URL or method the CLI sends changes. Route ids and the `aristo_core::conductor::paths` constant names follow the registry's route rename (for example `VERIFY_SESSIONS_START` is now `SESSIONS_SESSIONS_START`), and four staff routes are added (`CONFIG_ORG_GET`, `CONFIG_ORG_PUT`, `MIRRORS_CLONE_SYNC`, `MIRRORS_MIRROR_SYNC`).
 - cli: concurrent backlog and index writes no longer share a temporary file that could expose empty or incomplete content to readers.
@@ -103,8 +111,12 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: the backlog write claim no longer lists every way a partial file could fail.
 - ci: the conductor-paths drift check regenerates from a copy of the vendored registry, so `spec/` holds only the files its sha256 list locks.
 - cli: status, badge, metrics and nudge use the same file exclusions as stamp, so generated files cannot lower the score.
+- cli: Verification immediately after `aristo canon accept` uses the canonical text hash and the verification method written to source.
 - cli: stamp and in-memory regeneration use the same canon bindings and proof statuses.
+- cli: When `aristo stamp` warns that it skipped a duplicate ID, the index now keeps the first annotation and its parent links.
+- cli: the duplicate ID fix now preserves the cited lines in the index writer, so four self-proofs no longer appear stale.
 - cli: reads detect edits, new paths and changed exclusions without a stamp and always consult current proofs on a cache hit.
+- cli: `aristo canon accept` checks the exact attribute it would edit against the indexed ID, claim and site. It refuses ambiguous matches instead of overwriting a different annotation on the same line.
 - cli: same-size edits, changed grounds and missing proof files are checked without rewriting workspace state.
 - cli: reads recover from a corrupt or missing index and notice canon changes and deleted files.
 - cli: init indexes existing claims instead of seeding an empty inventory. An unfinished source file leaves the cache absent.
@@ -118,6 +130,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: concurrent dispatch and pop leave one worker per id. A broad rerun does not take a current task away from its worker.
 - cli: an obsolete worker cannot submit copied hashes or displace a newer claim. Rejections explain how to reclaim one id.
 - cli: critique and review see current claim text without a stamp, even for work queued before an edit.
+- cli: `aristo rename` now updates IDs and parent references written as Rust raw strings while preserving their delimiters.
 - cli: orphan detection no longer misreads double underscores in local ids or skips malformed proof filenames.
 - cli: audit no longer declares an unverified inventory fresh and distinguishes text edits from code drift.
 - cli: strict audit checks tracked proof deletions and warns when Git history is unavailable. Removing a claim with its proof is informational.
@@ -129,6 +142,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - cli: new audit workflows fetch the full history needed to check for deleted proofs.
 - cli: the cached statusline counts counterexamples as refuted, not stale.
 - cli: strict audit gives separate remedies for refutations, drift, orphan proofs and missing evidence.
+- core: When C definitions share a line, a directive above them now covers the first definition unless it names a target.
 - core: TypeScript and JSX can use the same tree-sitter runtime as C.
 - core: `.ts`, `.mts` and `.cts` use TypeScript syntax; JavaScript and JSX use the TSX grammar.
 - core: fixtures pin the exact source covered by exported functions, bindings, classes and types.
