@@ -201,7 +201,8 @@ pub(crate) fn load_index(ws: &Workspace) -> CliResult<IndexFile> {
     Ok(current)
 }
 
-const CACHE_TAG: &str = "# aristo-source-v1 ";
+// Bump when extraction changes even if the package version does not.
+const CACHE_TAG: &str = "# aristo-source-v2 ";
 
 #[aristo::intent(
     "Source cache identity covers config, canon, and every included path and its bytes. \
@@ -1043,6 +1044,27 @@ mod load_index_tests {
         assert!(read_index(&ws.index_path()).is_err());
         let idx = load_index(&ws).expect("load_index must not error on a missing index");
         assert_eq!(idx.entries.len(), 0);
+    }
+
+    #[test]
+    fn extraction_changes_invalidate_an_otherwise_current_cache() {
+        let (_tmp, ws) = make_ws_no_index();
+        fs::write(
+            ws.root.join("f.c"),
+            "// @aristo intent(\"one\")\nint one(void) {}",
+        )
+        .unwrap();
+        let mut index = crate::commands::stamp::regenerate_index(&ws).unwrap();
+        index.entries.clear();
+        let payload = toml::to_string(&index).unwrap();
+        let raw = format!(
+            "# aristo-source-v1 {} {}\n{payload}",
+            source_key(&ws).unwrap(),
+            Sha256::from_bytes(payload.as_bytes())
+        );
+        fs::write(ws.index_path(), &raw).unwrap();
+        assert_eq!(load_index(&ws).unwrap().entries.len(), 1);
+        assert_eq!(fs::read_to_string(ws.index_path()).unwrap(), raw);
     }
 
     #[test]

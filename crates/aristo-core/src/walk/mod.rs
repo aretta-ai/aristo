@@ -14,6 +14,7 @@
 //! its own focused tests for things like `target/` exclusion.
 
 pub mod count;
+mod directive;
 pub mod extract;
 pub mod extract_c;
 pub mod extract_ts;
@@ -36,3 +37,12 @@ pub use fs::{
     DiscoveredAnnotation, FsWalkError, WalkOptions,
 };
 pub use scan_ids::{scan_id_occurrences, IdOccurrence, IdOccurrenceKind};
+
+/// Only a comment starting its own line may claim the next declaration.
+fn starts_line(source: &str, offset: usize) -> bool {
+    source[..offset]
+        .chars()
+        .rev()
+        .take_while(|&c| c != '\n')
+        .all(|c| c.is_whitespace() || c == '\u{feff}')
+}

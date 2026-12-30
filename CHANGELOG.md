@@ -8,6 +8,20 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: when the first declaration cannot be resolved, a directive reports its line instead of claiming a later function on the same line.
+
+- lang: the C `site` example now names an actual function instead of a macro invocation.
+
+- C: recognize literal function names after `#undef` and reject macro-dependent names split across physical lines.
+
+- C: reject unexpanded or line-spliced function names and never attach nested statements to an outer function.
+
+- C: trailing, malformed and unresolved claims report their line, including macro replacement lists and declarations whose names depend on macro expansion.
+
+- core: the comment parser now exposes the same ordered directive stream and line diagnostics to source walkers.
+
+- TypeScript: trailing comments no longer claim the next function, and a continued argument list cannot hide another directive. Older source caches are re-read.
+
 - cli: `aristo rename --help` explains how to preview changes, why a failure can leave partial edits, and how to regenerate docs with `aristo doc`. No saved index is required.
 - cli: `aristo list --json` now includes `text`, `text_hash`, `body_hash` and `covered_region` without a separate `show` call per annotation. Both commands include a numeric `line` when known.
 - cli: `aristo lint --fix` now fixes whitespace in annotation text even when it is followed by named arguments or a trailing comma.
