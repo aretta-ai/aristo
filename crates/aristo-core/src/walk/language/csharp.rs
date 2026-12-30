@@ -24,6 +24,7 @@ Use explicit stable ids for overloads. A partial type claim covers one declarati
 "#,
     ),
     infer_from_source: true,
+    ignored_dirs: &[],
     manifest: |root| root_file(root, &["csproj", "sln", "slnx"]),
     build_output: &["**/bin/**", "**/obj/**"],
     strict_utf8: false,

@@ -136,3 +136,9 @@ fn python() {
         "return value > 0",
     );
 }
+
+#[test]
+fn go() {
+    project("go.mod", "Go", &["vendor"]);
+    drift("check.go", "package checks\n// CLAIM\nfunc (q *Queue[T]) Positive(value int) bool { return value > 0 }", "fn Queue.Positive", "{ return value > 0 }");
+}

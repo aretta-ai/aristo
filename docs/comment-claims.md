@@ -53,3 +53,23 @@ including the signature. Stubs do not count as implementations. For `.py`
 the walker counts definitions with bodies except under
 `tests/` and in `test_*.py` or `*_test.py`. `init` excludes `.venv`, `venv`,
 `__pycache__`, `build` and `dist` in new Python projects.
+
+## Go
+
+Put a `// @aristo` directive above a function or method. No build is needed.
+
+```go
+// @aristo intent("Reports how many rows are queued.", verify = "neural", id = "row_count")
+func (q *Queue[T]) Count() int { return len(q.rows) }
+```
+
+The receiver type gives the method its name: `site = "Queue.Count"` for
+both `Queue` and `*Queue[T]`, regardless of the receiver variable. Function
+bodies include braces. A declaration without a body hashes the declaration
+itself but doesn't count towards implementation coverage. A statement
+inside a function covers just that statement. Anonymous functions aren't
+separate targets. Only line comments count.
+
+The walker reads `.go` files without evaluating build constraints.
+`*_test.go` files participate in extraction but not coverage. The walk skips
+Go files under `vendor/` even in projects initialized before Go support.

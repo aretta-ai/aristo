@@ -40,6 +40,14 @@ const EXAMPLES: &[Example] = &[
         body: "if x > 0: # keep\n        INNER\n        return x\n    return 0",
         statement: "return x",
     },
+    Example {
+        file: "example.go",
+        prefix: "//",
+        source: "package sample\nFIRST\nfunc (q Box) Read(x int) int BLOCK\nLAST",
+        name: "Box.Read",
+        body: "{ /* keep */ if x > 0 {\nINNER\nreturn x\n}; return 0 }",
+        statement: "return x",
+    },
 ];
 
 impl Example {
@@ -242,4 +250,13 @@ fn python_stub_claims_cover_the_signature_without_counting_an_implementation() {
     assert_eq!(rows[0].annotation.site, "fn read");
     assert_eq!(rows[0].annotation.body_hash, body_hash(signature));
     coverage("api.pyi", &source, 0);
+}
+
+#[test]
+fn go_counts_implementations_not_declarations() {
+    coverage(
+        "api.go",
+        "package api\nfunc F() {}\nfunc (*S) G() {}\nfunc extern()\n",
+        2,
+    );
 }

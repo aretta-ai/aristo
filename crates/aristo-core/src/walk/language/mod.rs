@@ -3,6 +3,7 @@
 
 mod comments;
 mod csharp;
+mod go;
 mod python;
 
 use super::count::{skip_ts_file, ts_function_body};
@@ -28,6 +29,7 @@ pub struct SourceLanguage {
     pub build_output: &'static [&'static str],
     manifest: fn(&Path) -> Option<String>,
     infer_from_source: bool,
+    ignored_dirs: &'static [&'static str],
     pub extensions: &'static [&'static str],
     pub(super) extract: fn(&str) -> Result<Vec<ExtractedAnnotation>, SourceError>,
     pub(super) strict_utf8: bool,
@@ -56,6 +58,7 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
             "**/coverage/**",
         ],
         infer_from_source: false,
+        ignored_dirs: &[],
         manifest: match dialect {
             TsDialect::TypeScript => typescript_signal,
             TsDialect::Tsx => |_| None,
@@ -77,6 +80,17 @@ const fn typescript(dialect: TsDialect) -> SourceLanguage {
             skip: skip_ts_file,
         },
     }
+}
+
+/// File exclusions belong to the file's language, even in a mixed project.
+pub(super) fn language_for_path(root: &Path, path: &Path) -> Option<&'static SourceLanguage> {
+    let language = language_for_extension(path.extension()?.to_str())?;
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    (!language
+        .ignored_dirs
+        .iter()
+        .any(|dir| relative.iter().any(|part| part == *dir)))
+    .then_some(language)
 }
 
 /// A project manifest outranks any loose helper file; registry order breaks ties.
@@ -149,6 +163,7 @@ pub static LANGUAGES: &[SourceLanguage] = &[
         syntax: Syntax::Rust,
         build_output: &[],
         infer_from_source: false,
+        ignored_dirs: &[],
         manifest: |root| {
             let manifest = root.join("Cargo.toml");
             manifest
@@ -165,12 +180,14 @@ pub static LANGUAGES: &[SourceLanguage] = &[
     csharp::LANGUAGE,
     python::LANGUAGE,
     python::STUB,
+    go::LANGUAGE,
     SourceLanguage {
         name: "C",
         syntax: Syntax::C,
         build_output: &[],
         extensions: C_EXTENSIONS,
         infer_from_source: true,
+        ignored_dirs: &[],
         manifest: c_signal,
         extract: |s| extract_from_c_source(s).map_err(Into::into),
         strict_utf8: true,
