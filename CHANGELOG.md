@@ -100,6 +100,8 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 - C#: the parser now ships with Aristo, without a local .NET installation.
 
+- lang: `--help` keeps the existing extension list in display order, independent of project detection priority.
+
 - tests: each registered comment grammar can now use one fixture for source boundaries, named sites, syntax errors, exclusions and drift.
 
 - core: file readers can diagnose invalid source data without adding variants to the public extraction error type.
@@ -117,6 +119,10 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 - core: the source walk, freshness checks and function counting now select a parser from one extension table.
 
 - TypeScript: the parser and language inventory share one list of filename extensions.
+
+- lang: the C `site` example now names an actual function instead of a macro invocation.
+
+- C: recognize literal function names after `#undef` and reject macro-dependent names split across physical lines.
 
 - C: reject unexpanded or line-spliced function names and never attach nested statements to an outer function.
 

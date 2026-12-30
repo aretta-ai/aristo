@@ -61,9 +61,10 @@ a function body — to the statement on the next line.
 
 ## Explicit target (site = \"name\" as the FIRST argument)
   // @aristo intent(site = \"do_read\", \"text here\", verify = \"test\")
-  SYSCALL_DEFINE3(read, ...) { ... }
-Reaches a target adjacency can't: a macro-defined function, or one held off
-from its directive by a doc-comment block. Resolves by name anywhere in the file.
+  /** Return the next available byte. */
+  int do_read(void) { return 42; }
+Name a function or type in the same file, even across a documentation block.
+Macros are not expanded. Name the helper itself, not a macro that calls it.
 
 ## Parent linkage (singular or list)
   parent = \"balance_no_duplicate_cells\"
@@ -195,6 +196,8 @@ pub(crate) fn extension_help() -> String {
             groups.push((language.name, extensions.collect()));
         }
     }
+    // Keep Rust first, then sort by name rather than manifest priority.
+    groups.sort_by_key(|&(name, _)| (name != "Rust", name));
     let labels = groups
         .into_iter()
         .map(|(name, extensions)| {
@@ -206,7 +209,8 @@ pub(crate) fn extension_help() -> String {
             format!("{label} ({})", extensions.join(", "))
         })
         .collect::<Vec<_>>();
-    format!("Detect by file extension: {}.", labels.join(", "))
+    let (last, rest) = labels.split_last().expect("registered source languages");
+    format!("Detect by file extension: {}, or {last}", rest.join(", "))
 }
 
 fn unsupported_error(file: Option<&Path>) -> CliError {
