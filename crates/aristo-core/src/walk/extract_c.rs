@@ -24,9 +24,8 @@
 //! - **Attachment is by adjacency, or by explicit target.** A directive with no
 //!   `site` attaches to the item on the line directly below it (a blank-line gap
 //!   detaches it). A directive whose first argument is `site = "name"` instead
-//!   attaches to the function or type named `name` anywhere in the file — the
-//!   escape hatch for macro-defined or doc-comment-separated targets adjacency
-//!   can't reach.
+//!   attaches to the function or type named `name` anywhere in the file,
+//!   even across a doc comment. The name must not require macro expansion.
 //! - **Block comments `/* ... */` are not directives** — only `//` line comments,
 //!   because a block comment can float anywhere (mid-expression, mid-argument).
 //! - **The covered region is the item's brace-delimited body** (`{ ... }`) — a
@@ -228,8 +227,8 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
 
 /// Recognize `// @aristo intent(<args>)` / `// @aristo assume(<args>)` and
 /// fully parse the argument list. Returns `None` for a non-directive comment
-/// or malformed args — the compile/lint layer reports malformed args; the
-/// extractor does not double-report. Only `//` line comments are directives.
+/// or malformed arguments. The final comment pass reports malformed claims.
+/// Only `//` line comments are directives.
 fn parse_directive(comment_text: &str) -> Option<CDirective> {
     let body = comment_text.strip_prefix("//")?.trim_start();
     let rest = body.strip_prefix("@aristo")?.trim_start();
@@ -304,8 +303,7 @@ struct CPendingDirective {
 /// Resolve one contiguous run of directives to their target items and push the
 /// resulting annotations (in run order = source order). A directive with
 /// `site` resolves by name; otherwise by adjacency to the item directly below
-/// the run. A directive with no resolvable target (unknown `site`, or no item
-/// below) is dropped.
+/// the run. The final comment pass diagnoses unresolved directives by line.
 fn resolve_run(
     run: &[CPendingDirective],
     block_end_row: Option<usize>,
@@ -979,15 +977,49 @@ fn type_keyword(spec: &Node) -> Option<&'static str> {
     }
 }
 
-/// Tree-sitter sees the source before line splicing and macro expansion.
-/// Keep the affected declarations out of both the item and statement walks.
-/// An export qualifier is harmless; expanding the declarator itself is not.
-pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+// C removes backslash-newlines before recognizing identifiers
+// or preprocessing directives. Keep the cumulative byte displacement at
+// each join; the original tree still owns comment lines and body bytes.
+fn logical_lines(source: &str) -> (std::borrow::Cow<'_, str>, Vec<(usize, usize)>) {
+    let mut joined = String::new();
+    let mut gaps = Vec::new();
+    let mut start = 0;
+    for (at, _) in source.match_indices('\\') {
+        let end = if source[at..].starts_with("\\\n") {
+            at + 2
+        } else if source[at..].starts_with("\\\r\n") {
+            at + 3
+        } else {
+            continue;
+        };
+        joined.push_str(&source[start..at]);
+        gaps.push((joined.len(), end - joined.len()));
+        start = end;
+    }
+    if gaps.is_empty() {
+        return (source.into(), gaps);
+    }
+    joined.push_str(&source[start..]);
+    (joined.into(), gaps)
+}
+
+// Index every physical fragment of a split or macro-dependent name, not
+// just its first token: recovery can expose a suffix as a complete name.
+fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize> {
+    let (source, gaps) = logical_lines(source);
+    let tree = (!gaps.is_empty()).then(|| {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&root.language())
+            .expect("language of a parsed tree");
+        parser
+            .parse(source.as_bytes(), None)
+            .expect("parser has a language and no cancellation")
+    });
+    let root = tree.as_ref().map_or(root, |tree| tree.root_node());
+
     let mut macros = HashMap::new();
     let mut uncertain = std::collections::HashSet::new();
-    if !source.contains(['#', '\\']) {
-        return uncertain;
-    }
     for part in super::directive::nodes(root) {
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
@@ -998,17 +1030,17 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
                     );
                 }
             }
-            "identifier" | "field_identifier" => {
-                let before = &source[..part.start_byte()];
-                let after = &source[part.end_byte()..];
-                let spliced = before
-                    .strip_suffix("\\\n")
-                    .or_else(|| before.strip_suffix("\\\r\n"))
-                    .is_some_and(|s| s.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
-                    || after
-                        .strip_prefix("\\\n")
-                        .or_else(|| after.strip_prefix("\\\r\n"))
-                        .is_some_and(|s| s.starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+            "preproc_call" if part.parent() == Some(root) => {
+                if let (Some(directive), Some(arg)) = (
+                    part.child_by_field_name("directive"),
+                    part.child_by_field_name("argument"),
+                ) {
+                    if &source[directive.byte_range()] == "#undef" {
+                        macros.remove(source[arg.byte_range()].trim());
+                    }
+                }
+            }
+            "identifier" => {
                 let invoked = macros
                     .get(&source[part.byte_range()])
                     .is_some_and(|function| {
@@ -1017,25 +1049,48 @@ pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections:
                                 .parent()
                                 .is_some_and(|n| n.kind() == "function_declarator")
                     });
-                if !invoked && !spliced {
+                let range = part.byte_range();
+                if range.is_empty() {
                     continue;
                 }
-                for parent in std::iter::successors(part.parent(), Node::parent) {
-                    match parent.kind() {
-                        "function_definition" | "declaration" | "field_declaration" => {
-                            uncertain.insert(parent.id());
-                            break;
-                        }
-                        "function_declarator"
-                        | "qualified_identifier"
-                        | "pointer_declarator"
-                        | "parenthesized_declarator"
-                        | "reference_declarator" => {}
-                        _ => break,
-                    }
+                let first = gaps.partition_point(|&(pos, _)| pos <= range.start);
+                let last = gaps.partition_point(|&(pos, _)| pos < range.end);
+                if !invoked && first == last {
+                    continue;
                 }
+                let shift = gaps[..first].last().map_or(0, |&(_, shift)| shift);
+                uncertain.insert(range.start + shift);
+                uncertain.extend(gaps[first..last].iter().map(|(pos, shift)| pos + shift));
             }
             _ => {}
+        }
+    }
+    uncertain
+}
+
+/// Keep the affected declarations out of both the item and statement walks.
+/// An export qualifier is harmless; expanding the declarator itself is not.
+fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+    let mut uncertain = std::collections::HashSet::new();
+    if !source.contains(['#', '\\']) {
+        return uncertain;
+    }
+    let names = uncertain_names(root, source);
+    if names.is_empty() {
+        return uncertain;
+    }
+    for part in super::directive::nodes(root)
+        .filter(|n| n.kind() == "identifier" && names.contains(&n.start_byte()))
+    {
+        for parent in std::iter::successors(part.parent(), Node::parent) {
+            match parent.kind() {
+                "function_definition" | "declaration" => {
+                    uncertain.insert(parent.id());
+                    break;
+                }
+                "function_declarator" | "pointer_declarator" | "parenthesized_declarator" => {}
+                _ => break,
+            }
         }
     }
     uncertain
@@ -1082,6 +1137,29 @@ mod tests {
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn macro_names_become_literal_again_after_undef() {
+        let src = "#define READ fetch\n#undef READ\n// @aristo intent(\"read\")\nint READ(void) {return 8;}";
+        let row = &extract(src)[0];
+        assert_eq!(row.site, "fn READ");
+        assert_eq!(row.body_hash, crate::hash::body_hash("{return 8;}"));
+    }
+
+    #[test]
+    fn splices_cannot_make_a_macro_or_suffix_look_like_a_function_name() {
+        for (prefix, name) in [
+            ("#de\\\nfine READ fetch\n", "READ"),
+            ("#define RE\\\r\n\\\r\nAD fetch\n", "READ"),
+            ("", "re\\\n\\\nad"),
+        ] {
+            let src =
+                format!("{prefix}// @aristo intent(\"load\")\nint {name}(void) {{return 1;}}");
+            let line = prefix.lines().count() + 1;
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+        }
     }
 
     #[test]
