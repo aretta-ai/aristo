@@ -8,6 +8,42 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- C: line splices in a name or macro definition no longer let a claim select a different function. Lines and body hashes still follow the original file.
+
+- C: repeated prototypes now select only a compatible implementation, and a tag with an identical typedef stays one target.
+
+- C: a macro in a different conditional branch no longer hides a literal function declaration.
+
+- C: claims now account for tags declared alongside objects or aliases and report a second unresolved block on the same line.
+
+- C: diagnose out-of-line methods in headers when C syntax recovery drops their qualified owner.
+
+- C: reopen indexes stamped before block claims were supported, even when the source bytes are unchanged.
+
+- C: document prototype, macro and statement boundaries with runnable comment examples.
+
+- C comparison: check the declaration name and exact implementation bytes with libclang, on raw or preprocessed sources.
+
+- C: single function prototypes cover their signatures. Explicit names prefer a matching definition, never a local tag or an unrelated declaration.
+
+- C: follow the declarator nearest the name, including parenthesized names and functions that return function pointers.
+
+- C: write a claim in one block comment or consecutive line comments. Macro replacement text cannot attach to a later item; codegen remains line-only.
+
+- C: keep complete, brace-delimited definitions with export macros, _Atomic types or conditional statements, while rejecting missing bodies.
+
+- C: check that the covered bytes belong to the adjacent declaration, not a later function on the same line as a variable.
+
+- C: a statement claim covers the actual declaration or statement, including local typedefs under #if, never an argument or expression fragment.
+
+- core: keep site selection in the shared comment grammar and out of the Rust macro arguments.
+
+- C: ordinary comments may follow a claim. Continued arguments use the same lexer as TypeScript, keeping the opening line for diagnostics.
+
+- C: every claim now passes the same parser checks before the walker starts resolving targets.
+
+- coverage: count implementations in C files and headers only for projects with an indexed C claim.
+
 - Go: compare every discovered function in a source tree to go/parser, including generic methods and external declarations.
 
 - Go: keep vendored Go dependencies out of the annotation and freshness walks, including projects initialized before Go support.

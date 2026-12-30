@@ -48,6 +48,14 @@ const EXAMPLES: &[Example] = &[
         body: "{ /* keep */ if x > 0 {\nINNER\nreturn x\n}; return 0 }",
         statement: "return x",
     },
+    Example {
+        file: "example.c",
+        prefix: "//",
+        source: "FIRST\nint read(int x) BLOCK\nLAST",
+        name: "read",
+        body: "{ /* keep */ if (x > 0) {\nINNER\nreturn x;\n} return 0; }",
+        statement: "return x;",
+    },
 ];
 
 impl Example {
@@ -259,4 +267,75 @@ fn go_counts_implementations_not_declarations() {
         "package api\nfunc F() {}\nfunc (*S) G() {}\nfunc extern()\n",
         2,
     );
+}
+
+#[test]
+fn c_counts_definitions_but_not_prototypes() {
+    coverage("a.c", "int f(void); int g(void) { return 0; }", 1);
+    coverage(
+        "a.h",
+        "#pragma once\nstatic inline int h(void) { return 1; }",
+        1,
+    );
+}
+
+#[test]
+fn declaration_only_functions_in_headers_cover_their_signatures() {
+    let root = tempfile::tempdir().unwrap();
+    for (file, source, site, body) in [
+        (
+            "read.c",
+            "// @aristo intent(\"read\")\nint (read)(int a);",
+            "fn read",
+            "int (read)(int a);",
+        ),
+        (
+            "api.c",
+            "// @aristo assume(\"external\")\nint f(void);",
+            "fn f",
+            "int f(void);",
+        ),
+        (
+            "api.h",
+            "/* @aristo assume(\"external\") */\nconst char *name(int id);",
+            "fn name",
+            "const char *name(int id);",
+        ),
+    ] {
+        let path = root.path().join(file);
+        fs::write(&path, source).unwrap();
+        let rows = aristo_core::walk::walk_directory(root.path()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].annotation.site, site);
+        assert_eq!(rows[0].annotation.body_hash, body_hash(body));
+        fs::remove_file(path).unwrap();
+    }
+    for ext in ["c", "h"] {
+        let file = root.path().join(format!("api.{ext}"));
+        for target in [
+            "int (*callback)(int);",
+            "int a(void), b(void);",
+            "int value;",
+            "int API(f)(void);",
+        ] {
+            fs::write(&file, format!("// @aristo intent(\"bad\")\n{target}")).unwrap();
+            let err = aristo_core::walk::walk_directory(root.path())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("line 1"), "{err}");
+        }
+        fs::remove_file(file).unwrap();
+    }
+}
+
+#[test]
+fn explicit_c_selector_prefers_an_implementation_to_its_prototype() {
+    for ext in ["c", "h"] {
+        let root = tempfile::tempdir().unwrap();
+        let source =
+            "// @aristo intent(site=\"f\", \"named\")\nint f(void);\nint f(void) { return 7; }";
+        fs::write(root.path().join(format!("api.{ext}")), source).unwrap();
+        let rows = aristo_core::walk::walk_directory(root.path()).unwrap();
+        assert_eq!(rows[0].annotation.body_hash, body_hash("{ return 7; }"));
+    }
 }

@@ -1,13 +1,12 @@
-//! Only parser-confirmed line comments can start or continue a directive.
-//! Keep C's argument parser, including the leading site selector, but
-//! let each front-end wrap diagnostics with the source language.
+//! Only parser-confirmed comments can start or continue a directive.
+//! Parse the leading site selector separately from the Rust arguments.
+//! Each front-end wraps diagnostics with the source language.
 
 use proc_macro2::{TokenStream, TokenTree};
 use tree_sitter::Node;
 
 use crate::index::AnnotationKind;
 use crate::walk::extract::{AnnotationArgs, ExtractedAnnotation};
-use crate::walk::extract_c::{strip_keyword, CArgs};
 
 pub(super) const DIRECTIVE_MARKER: &str = "@aristo";
 
@@ -62,6 +61,7 @@ pub(super) fn code_end(mut node: Node) -> Option<usize> {
 pub(super) enum Style {
     Slash,
     Hash,
+    C,
 }
 
 pub(super) fn directives<'s, 't: 's>(
@@ -116,11 +116,55 @@ fn comment<'s>(node: Node, source: &'s str, style: Style) -> Option<&'s str> {
         source
             .get(node.byte_range())?
             .strip_prefix(match style {
-                Style::Slash => "//",
+                Style::Slash | Style::C => "//",
                 Style::Hash => "#",
             })?
             .trim_start(),
     )
+}
+
+/// Parse the optional explicit target before handing the claim to Rust.
+#[aristo::intent(
+    "Only a comment directive can select a target by name. The selector \
+     must precede the claim text and is never part of the Rust macro grammar.",
+    verify = "neural",
+    id = "c_site_selector_stays_out_of_shared_grammar"
+)]
+struct DirectiveArgs {
+    site: Option<String>,
+    args: AnnotationArgs,
+}
+
+impl syn::parse::Parse for DirectiveArgs {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let mut site = None;
+        // A leading `site = "..."` is the only ident-first form: the shared
+        // grammar always starts with the positional text string literal, so an
+        // identifier in first position can only be a directive key.
+        if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
+            let ident: syn::Ident = input.fork().parse()?;
+            if ident == "site" {
+                input.parse::<syn::Ident>()?;
+                input.parse::<syn::Token![=]>()?;
+                let lit: syn::LitStr = input.parse()?;
+                site = Some(lit.value());
+                input.parse::<syn::Token![,]>()?;
+            }
+        }
+        let args: AnnotationArgs = input.parse()?;
+        Ok(DirectiveArgs { site, args })
+    }
+}
+
+/// Strip a directive keyword only at a real word boundary: `strip_keyword("inspect(…", "inspect")`
+/// succeeds, but `strip_keyword("inspected…", "inspect")` returns `None` — an
+/// `inspect`-prefixed longer identifier is not the `inspect` keyword.
+pub(super) fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+    let rest = s.strip_prefix(kw)?;
+    match rest.chars().next() {
+        Some(c) if c.is_alphanumeric() || c == '_' => None,
+        _ => Some(rest),
+    }
 }
 
 /// The annotation a comment's text opens, and the text after its keyword.
@@ -149,6 +193,9 @@ fn in_string(root: Node, row: usize, column: usize, style: Style) -> bool {
                 n.kind(),
                 "raw_string_literal" | "string_literal" | "verbatim_string_literal"
             ) || (style == Style::Hash && n.kind() == "string")
+                // C replacement lists are parsed separately for real comment
+                // tokens, since the outer tree cannot see their literals.
+                || (style == Style::C && n.kind() == "preproc_arg")
         })
 }
 
@@ -165,6 +212,9 @@ fn spelled<'a>(root: Node<'a>, source: &'a str, style: Style) -> impl Iterator<I
                     return before.ends_with('#')
                         && opening(&line[at..]).is_some()
                         && !in_string(root, row, at, style);
+                }
+                if style == Style::C && before.ends_with("/*") {
+                    return opening(&line[at..]).is_some() && !in_string(root, row, at, style);
                 }
                 let head = before.trim_end_matches('/');
                 // ECMAScript reads a byte-order mark as whitespace.
@@ -183,10 +233,23 @@ pub(super) fn parse<'t>(
     source: &str,
     style: Style,
 ) -> Result<Option<Directive<Node<'t>>>, String> {
-    let Some(text) = comment(first, source, style) else {
+    let block = (style == Style::C && first.kind() == "comment")
+        .then(|| {
+            source[first.byte_range()]
+                .strip_prefix("/*")?
+                .strip_suffix("*/")
+        })
+        .flatten();
+    let Some(text) = block
+        .map(str::trim)
+        .or_else(|| comment(first, source, style))
+    else {
         return Ok(None);
     };
     let directive = parse_with(first, first.start_position().row + 1, text, |last| {
+        if block.is_some() {
+            return None;
+        }
         let next =
             following(last).filter(|n| n.start_position().row == last.end_position().row + 1)?;
         Some((next, comment(next, source, style)?))
@@ -249,7 +312,8 @@ pub(super) fn parse_with<'s, N: Copy>(
                         .map_err(|_| error(line, "invalid continued arguments"))?;
                 }
 
-                let CArgs { site, args } = syn::parse2(tokens).map_err(|e| error(line, e))?;
+                let DirectiveArgs { site, args } =
+                    syn::parse2(tokens).map_err(|e| error(line, e))?;
                 return Ok(Some(Directive {
                     kind,
                     site,
@@ -344,7 +408,14 @@ impl<'t> Directive<Node<'t>> {
                 if child.start_position().row > prev.end_position().row + 1 {
                     return Err(blank());
                 }
-                if !matches!(child.kind(), "comment" | "decorator" | "attribute_list") {
+                if !matches!(
+                    child.kind(),
+                    "comment"
+                        | "decorator"
+                        | "attribute_list"
+                        | "attribute_declaration"
+                        | "attribute_specifier"
+                ) {
                     break;
                 }
                 prev = child;
@@ -358,6 +429,23 @@ impl<'t> Directive<Node<'t>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_is_a_leading_comment_argument_not_a_rust_macro_field() {
+        let selected = r#"site = "Queue.push", "pushes once""#;
+        let parsed = parse_with(1, 1, &format!("@aristo intent({selected})"), |_| None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.site.as_deref(), Some("Queue.push"));
+        assert!(syn::parse_str::<AnnotationArgs>(selected).is_err());
+        assert!(parse_with(
+            1,
+            1,
+            r#"@aristo intent("pushes once", site = "Queue.push")"#,
+            |_| None
+        )
+        .is_err());
+    }
 
     #[test]
     fn a_hash_comment_does_not_start_a_slash_directive() {

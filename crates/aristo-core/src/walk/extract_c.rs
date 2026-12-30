@@ -1,6 +1,6 @@
 //! Parse a C source string and extract every Aristo comment-directive annotation.
 //!
-//! C has no attribute syntax, so annotations ride in **line-comment directives**
+//! C has no attribute syntax, so annotations ride in **comment directives**
 //! placed on the line immediately above the function they describe:
 //!
 //! ```c
@@ -24,32 +24,22 @@
 //! - **Attachment is by adjacency, or by explicit target.** A directive with no
 //!   `site` attaches to the item on the line directly below it (a blank-line gap
 //!   detaches it). A directive whose first argument is `site = "name"` instead
-//!   attaches to the function or type named `name` anywhere in the file,
-//!   even across a doc comment. The name must not require macro expansion.
-//! - **Block comments `/* ... */` are not directives** — only `//` line comments,
-//!   because a block comment can float anywhere (mid-expression, mid-argument).
+//!   attaches to the function or type named `name` anywhere in the file — the
+//!   escape hatch for targets adjacency can't reach. Macros are not expanded.
+//! - Use consecutive `//` lines or a single `/* @aristo ... */` block.
+//!   Code generation still uses only line comments.
 //! - **The covered region is the item's brace-delimited body** (`{ ... }`) — a
 //!   function's block, or a type's field / enumerator list — hashed verbatim,
 //!   like a Rust `fn` block or struct body, so a code edit flips `body_hash`
-//!   while a prose-only edit to the directive does not.
+//!   while a prose-only edit to the directive does not. A prototype
+//!   covers its signature instead, including the semicolon.
 
 use std::collections::HashMap;
-
 use tree_sitter::{Node, Parser};
 
-use crate::index::{AnnotationKind, CoveredRegion};
-use crate::walk::extract::{
-    make_annotation, AnnotationArgs, AnnotationForm, ExtractError, ExtractedAnnotation,
-};
-
-/// A recognized, fully-parsed `// @aristo <kind>(<args>)` directive. `site` is
-/// the optional C-only target selector (Option B: peeled off before the shared
-/// Rust grammar sees the args); `args` is the shared grammar's output.
-struct CDirective {
-    kind: AnnotationKind,
-    site: Option<String>,
-    args: AnnotationArgs,
-}
+use crate::index::CoveredRegion;
+use crate::walk::directive::{self, strip_keyword, Style};
+use crate::walk::extract::{make_annotation, AnnotationForm, ExtractError, ExtractedAnnotation};
 
 #[aristo::intent(
     "C annotations return in source order — top of file first — mirroring the \
@@ -69,8 +59,8 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         .parse(source, None)
         .ok_or_else(|| ExtractError::CParse("tree-sitter returned no parse tree".to_string()))?;
     let root = tree.root_node();
-    let src_bytes = source.as_bytes();
     let uncertain = uncertain_functions(root, source);
+    let src_bytes = source.as_bytes();
 
     // Pass 1: index every top-level item — by bare name (for `site = "..."`,
     // which may target an item defined anywhere in the file) and by start row
@@ -89,10 +79,10 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         // later one without hiding the later item's explicit selector.
         let row = child.start_position().row;
         let first_on_line = previous_row.replace(row) != Some(row);
-        if uncertain.contains(&child.id()) {
-            continue;
-        }
         if let Some(item) = c_item(&child, source) {
+            if uncertain.contains(&child.id()) {
+                continue;
+            }
             let idx = items.len();
             // First definition wins on a duplicate name (C forbids two anyway;
             // this just keeps `site` resolution deterministic).
@@ -102,7 +92,28 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
             }
             items.push(item);
         }
+        // A tagged definition can be nested in an object declaration
+        // or typedef. It competes by tag, not by the object's spelling.
+        if matches!(child.kind(), "declaration" | "type_definition") {
+            if let Some(tag) = child
+                .child_by_field_name("type")
+                .and_then(|n| c_tagged_type_item(&n, source))
+            {
+                by_name.entry(tag.name.clone()).or_insert(items.len());
+                items.push(tag);
+            }
+        }
     }
+
+    unique_sites(&items, &mut by_name, source);
+    if let Some(line) = macro_directive(root, source, &mut parser) {
+        return Err(ExtractError::CParse(format!(
+            "line {line}: @aristo directive inside a macro definition"
+        )));
+    }
+    let claims = directive::directives(root, source, Style::C)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ExtractError::CParse)?;
 
     // Pass 2: gather each contiguous run of directive comments and resolve it.
     // Comments are tree-sitter "extra" nodes interleaved among the top-level
@@ -110,7 +121,7 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
     // otherwise it attaches to the item on the line directly below its run.
     // Runs resolve in source order, so annotations come out in source order.
     let mut found = Vec::new();
-    let mut run: Vec<CPendingDirective> = Vec::new();
+    let mut run: Vec<&Claim> = Vec::new();
     // Row of the last `// @aristo` directive of ANY kind — adjacency to the
     // item below the block is measured from here, so a foreign directive
     // (e.g. inspect) between an intent and its item does not detach it.
@@ -120,58 +131,27 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
         if child.kind() == "comment" {
             // A comment not directly below the previous directive breaks the block.
             if let Some(last) = last_directive_row {
+                if child.start_position().row <= last {
+                    continue;
+                }
                 if child.start_position().row != last + 1 {
-                    resolve_run(
-                        &run,
-                        last_directive_row,
-                        &items,
-                        &by_name,
-                        &item_at_row,
-                        source,
-                        &mut found,
-                    );
+                    resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
                     run.clear();
                     last_directive_row = None;
                 }
             }
             let text = child.utf8_text(src_bytes).unwrap_or("");
-            if is_aristo_directive(text) {
-                // An intent/assume joins the run; a foreign aristo directive
-                // (inspect/expose) is transparent — it neither joins nor breaks.
-                if let Some(dir) = parse_directive(text) {
-                    run.push(CPendingDirective {
-                        dir,
-                        start_row: child.start_position().row,
-                        end_row: child.end_position().row,
-                    });
-                }
+            if let Some(dir) = claim_at(&claims, child) {
+                last_directive_row = Some(dir.last.end_position().row);
+                run.push(dir);
+            } else if !run.is_empty() || is_aristo_directive(text) {
+                // Ordinary documentation may intervene, like other directives.
                 last_directive_row = Some(child.end_position().row);
-            } else {
-                // A plain comment breaks the block.
-                resolve_run(
-                    &run,
-                    last_directive_row,
-                    &items,
-                    &by_name,
-                    &item_at_row,
-                    source,
-                    &mut found,
-                );
-                run.clear();
-                last_directive_row = None;
             }
         } else {
             // Any non-comment node ends the run; its adjacent item (if any) was
             // recorded in pass 1, so `resolve_run` finds it by row.
-            resolve_run(
-                &run,
-                last_directive_row,
-                &items,
-                &by_name,
-                &item_at_row,
-                source,
-                &mut found,
-            );
+            resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
             run.clear();
             last_directive_row = None;
             // Statement-form directives live inside function bodies; descend.
@@ -179,38 +159,30 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
                 if let Some(name) = c_function_name(&child, source) {
                     let site = format!("fn {name}");
                     if let Some(body) = child.child_by_field_name("body") {
-                        walk_stmt_directives(&body, &site, &items, &by_name, source, &mut found);
+                        walk_stmt_directives(
+                            &body, &site, &items, &by_name, source, &claims, &mut found,
+                        );
                     }
                 }
             }
         }
     }
-    resolve_run(
-        &run,
-        last_directive_row,
-        &items,
-        &by_name,
-        &item_at_row,
-        source,
-        &mut found,
-    );
+    resolve_run(&run, &items, &by_name, &item_at_row, source, &mut found);
 
-    // The C walker only sees comments in declaration or statement lists.
-    // Check the parser's complete comment stream before returning a partial
-    // inventory. Never interpret a skipped directive as an absent claim.
-    if let Some(line) = macro_directive(root, source, &mut parser) {
-        return Err(ExtractError::CParse(format!(
-            "line {line}: @aristo directive inside a macro definition"
-        )));
-    }
-    for directive in super::directive::directives(root, source, super::directive::Style::Slash) {
-        let d = directive.map_err(ExtractError::CParse)?;
-        if found.binary_search_by_key(&d.line, |row| row.line).is_err() {
+    // A directive outside a declaration or statement list cannot vanish.
+    let mut rows = found.iter();
+    for d in claims {
+        if rows.next().map(|row| row.line) != Some(d.line) {
             return Err(ExtractError::CParse(format!(
-                "line {}: unknown or unsupported @aristo target",
+                "line {}: unknown, ambiguous or unsupported @aristo target",
                 d.line
             )));
         }
+    }
+    if let Some(line) = directive::hidden(root, source, &found, Style::C) {
+        return Err(ExtractError::CParse(format!(
+            "line {line}: @aristo directive hidden by a syntax error"
+        )));
     }
     Ok(found)
 }
@@ -218,17 +190,14 @@ pub fn extract_from_c_source(source: &str) -> Result<Vec<ExtractedAnnotation>, E
 // A macro's replacement list is one opaque preproc_arg token. Parse just
 // that token to distinguish an actual comment from a marker inside a string.
 pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> Option<usize> {
-    for arg in super::directive::nodes(root).filter(|n| n.kind() == "preproc_arg") {
+    for arg in directive::nodes(root).filter(|n| n.kind() == "preproc_arg") {
         let value = &source[arg.byte_range()];
-        if !value.contains(super::directive::DIRECTIVE_MARKER) {
+        if !value.contains(directive::DIRECTIVE_MARKER) {
             continue;
         }
         let tree = parser.parse(value, None)?;
-        for comment in super::directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
-            if !matches!(
-                super::directive::parse(comment, value, super::directive::Style::Slash),
-                Ok(None)
-            ) {
+        for comment in directive::nodes(tree.root_node()).filter(|n| n.kind() == "comment") {
+            if !matches!(directive::parse(comment, value, Style::C), Ok(None)) {
                 return Some(arg.start_position().row + comment.start_position().row + 1);
             }
         }
@@ -236,88 +205,119 @@ pub(super) fn macro_directive(root: Node, source: &str, parser: &mut Parser) -> 
     None
 }
 
-/// Recognize `// @aristo intent(<args>)` / `// @aristo assume(<args>)` and
-/// fully parse the argument list. Returns `None` for a non-directive comment
-/// or malformed arguments. The final comment pass reports malformed claims.
-/// Only `//` line comments are directives.
-fn parse_directive(comment_text: &str) -> Option<CDirective> {
-    let body = comment_text.strip_prefix("//")?.trim_start();
-    let rest = body.strip_prefix("@aristo")?.trim_start();
+type Claim<'t> = directive::Directive<Node<'t>>;
 
-    // The kind keyword must be followed by `(` (after optional whitespace),
-    // so `intentional(...)` does not masquerade as an `intent` directive.
-    let (kind, rest) = rest
-        .strip_prefix("intent")
-        .map(|r| (AnnotationKind::Intent, r))
-        .or_else(|| {
-            rest.strip_prefix("assume")
-                .map(|r| (AnnotationKind::Assume, r))
-        })?;
-
-    let rest = rest.trim();
-    let inner = rest.strip_prefix('(')?.strip_suffix(')')?;
-    let parsed: CArgs = syn::parse_str(inner).ok()?;
-    Some(CDirective {
-        kind,
-        site: parsed.site,
-        args: parsed.args,
-    })
+// The shared lexer consumes continuation comments. Only the opening
+// node owns a directive, and the final node governs adjacency.
+fn claim_at<'a, 't>(claims: &'a [Claim<'t>], node: Node<'t>) -> Option<&'a Claim<'t>> {
+    let idx = claims
+        .binary_search_by_key(&node.start_byte(), |d| d.first.start_byte())
+        .ok()?;
+    claims.get(idx)
 }
 
-/// C directive arguments: an optional C-only `site = "..."` target selector
-/// peeled off here so it never reaches the shared Rust grammar (decision
-/// "Option B"), followed by the shared `AnnotationArgs`.
-#[aristo::intent(
-    "`site` is a C-only target selector and is peeled off here, never entering \
-     the shared AnnotationArgs grammar (design decision Option B). Adding site \
-     to AnnotationArgs to `simplify` this would pollute the Rust contract with \
-     a field Rust has no use for — Rust attaches structurally and never needs \
-     an explicit target. site must be the first argument so this peel stays a \
-     single leading-token check instead of a full re-parse of the arg list.",
-    verify = "neural",
-    id = "c_site_selector_stays_out_of_shared_grammar"
-)]
-pub(super) struct CArgs {
-    pub(super) site: Option<String>,
-    pub(super) args: AnnotationArgs,
-}
-
-impl syn::parse::Parse for CArgs {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        let mut site = None;
-        // A leading `site = "..."` is the only ident-first form: the shared
-        // grammar always starts with the positional text string literal, so an
-        // identifier in first position can only be a C-side key.
-        if input.peek(syn::Ident) && input.peek2(syn::Token![=]) {
-            let ident: syn::Ident = input.fork().parse()?;
-            if ident == "site" {
-                input.parse::<syn::Ident>()?;
-                input.parse::<syn::Token![=]>()?;
-                let lit: syn::LitStr = input.parse()?;
-                site = Some(lit.value());
-                input.parse::<syn::Token![,]>()?;
+/// A bare selector cannot distinguish a type tag from a function of
+/// the same name. Only a single implementation can displace a prototype.
+fn unique_sites(items: &[CItem], by_name: &mut HashMap<String, usize>, source: &str) {
+    if by_name.len() == items.len() {
+        return;
+    }
+    let mut repeated = std::collections::HashSet::new();
+    for (idx, item) in items.iter().enumerate() {
+        let Some(first) = by_name.get_mut(&item.name) else {
+            continue;
+        };
+        let previous = &items[*first];
+        if previous.body == item.body {
+            continue;
+        }
+        let declared = |item: &CItem| item.body.kind() == "declaration";
+        if item.region == CoveredRegion::Function && previous.region == item.region {
+            let signature = |entry: &CItem| {
+                let owner = if declared(entry) {
+                    entry.body
+                } else {
+                    entry.body.parent()?
+                };
+                let ty = owner.child_by_field_name("type")?;
+                let mut key = String::new();
+                let declarator = owner.child_by_field_name("declarator")?;
+                for part in owner.named_children(&mut owner.walk()) {
+                    if part == ty || part.kind() == "type_qualifier" || part == declarator {
+                        key.push_str(&declarator_key(part, source, part.start_byte()));
+                    }
+                }
+                Some(key)
+            };
+            if matches!((signature(previous), signature(item)), (Some(a), Some(b)) if a == b) {
+                match (declared(previous), declared(item)) {
+                    (true, true) => {
+                        repeated.insert(&item.name);
+                        continue;
+                    }
+                    (true, false) => {
+                        *first = idx;
+                        continue;
+                    }
+                    (false, true) => continue,
+                    (false, false) => {}
+                }
             }
         }
-        let args: AnnotationArgs = input.parse()?;
-        Ok(CArgs { site, args })
+        by_name.remove(&item.name);
+    }
+    for name in repeated {
+        if by_name
+            .get(name)
+            .is_some_and(|&idx| items[idx].body.kind() == "declaration")
+        {
+            by_name.remove(name);
+        }
     }
 }
 
-/// A pending directive within a contiguous run, carrying its comment's row
-/// span (for adjacency and the 1-indexed line the annotation records).
-struct CPendingDirective {
-    dir: CDirective,
-    start_row: usize,
-    end_row: usize,
+/// Match the type tokens, ignoring comments and parameter names. C
+/// includes return declarators; C++ overloads start at the parameter list.
+pub(super) fn declarator_key(decl: Node, source: &str, start: usize) -> String {
+    let mut key = String::new();
+    for token in crate::walk::directive::nodes(decl) {
+        if token.start_byte() < start || token.child_count() != 0 || token.kind() == "comment" {
+            continue;
+        }
+        if token.kind() == "identifier" && is_parameter_name(token) {
+            continue;
+        }
+        key.push(' ');
+        key.push_str(&source[token.byte_range()]);
+    }
+    key
+}
+
+fn is_parameter_name(mut n: Node) -> bool {
+    while let Some(parent) = n.parent() {
+        match parent.kind() {
+            "parameter_declaration" | "optional_parameter_declaration" => {
+                return parent.child_by_field_name("declarator") == Some(n);
+            }
+            "reference_declarator" => n = parent,
+            "pointer_declarator" | "array_declarator"
+                if parent.child_by_field_name("declarator") == Some(n) =>
+            {
+                n = parent
+            }
+            _ => break,
+        }
+    }
+    false
 }
 
 /// Resolve one contiguous run of directives to their target items and push the
 /// resulting annotations (in run order = source order). A directive with
 /// `site` resolves by name; otherwise by adjacency to the item directly below
-/// the run. The final comment pass diagnoses unresolved directives by line.
+/// the run. A directive with no resolvable target (unknown `site`, or no item
+/// below) is diagnosed by the final pass.
 fn resolve_run(
-    run: &[CPendingDirective],
-    block_end_row: Option<usize>,
+    run: &[&Claim],
     items: &[CItem],
     by_name: &HashMap<String, usize>,
     item_at_row: &HashMap<usize, usize>,
@@ -327,34 +327,65 @@ fn resolve_run(
     if run.is_empty() {
         return;
     }
-    // Adjacency is measured from the last aristo directive of any kind, so an
-    // interleaved foreign directive (inspect/expose) does not detach the run.
-    let adjacent = block_end_row.and_then(|r| item_at_row.get(&(r + 1)).copied());
     for pending in run {
-        let target = match &pending.dir.site {
+        let target = match &pending.site {
             Some(name) => by_name.get(name).copied(),
-            None => adjacent,
+            None => pending.adjacent().ok().and_then(|target| {
+                let idx = *item_at_row.get(&target.start_position().row)?;
+                // A row match can be an unrelated item after an unsupported
+                // declaration. Require containment in the actual syntax node.
+                let body = items[idx].body;
+                (target.start_byte() <= body.start_byte() && body.end_byte() <= target.end_byte())
+                    .then_some(idx)
+            }),
         };
         if let Some(idx) = target {
-            if let Some(ann) =
-                build_c_annotation(&pending.dir, &items[idx], pending.start_row + 1, source)
-            {
+            if let Some(ann) = build_c_annotation(pending, &items[idx], pending.line, source) {
                 found.push(ann);
             }
         }
     }
 }
 
+/// Preprocessor branches and unexpanded type macros can produce recovery
+/// nodes inside a complete C definition. They do not change the body range.
+/// A missing delimiter or a wholly unparsed expression is different.
+pub(super) fn complete_body(body: Node) -> bool {
+    if !body.has_error() {
+        return true;
+    }
+    let Some(end) = body
+        .child_count()
+        .checked_sub(1)
+        .and_then(|i| body.child(i))
+    else {
+        return false;
+    };
+    if end.kind() != "}" || end.is_missing() {
+        return false;
+    }
+    !directive::nodes(body).any(|n| {
+        n.is_error()
+            && n.parent().is_some_and(|p| {
+                matches!(p.kind(), "return_statement" | "expression_statement")
+                    && p.named_child_count() == 1
+            })
+    })
+}
+
 /// Build one [`ExtractedAnnotation`] from a directive attached to a C item.
 /// Reuses the (already-parsed) shared argument grammar and annotation builder
 /// verbatim, so hashing and field semantics are identical across languages.
 fn build_c_annotation(
-    dir: &CDirective,
+    dir: &Claim,
     item: &CItem,
     line: usize,
     source: &str,
 ) -> Option<ExtractedAnnotation> {
-    // Body = the item's brace-delimited region (a function's `{ ... }` block,
+    if item.body.kind() == "compound_statement" && !complete_body(item.body) {
+        return None;
+    }
+    // A prototype covers its signature. Other items cover their brace-delimited region (a function's `{ ... }` block,
     // or a type's `{ ... }` field / enumerator list), excluding the signature
     // and the directive — so a prose-only edit to the directive leaves
     // body_hash unchanged, and only a code edit to the body flips it.
@@ -372,116 +403,64 @@ fn build_c_annotation(
     ))
 }
 
-/// Walk a function body recursively for statement-form directives — the C
-/// analog of Rust's `intent_stmt!`. A directive attaches to the statement on
-/// the line directly below it, with the enclosing function as its `site` and
-/// `CoveredRegion::Statement`. A directive carrying `site` still resolves to
-/// the named top-level item, exactly as at file scope.
+/// Read each claim in this body once. A named selector still resolves
+/// at file scope; an adjacent expression fragment is not a statement.
 fn walk_stmt_directives(
-    block: &Node,
+    body: &Node,
     enclosing_site: &str,
     items: &[CItem],
     by_name: &HashMap<String, usize>,
     source: &str,
+    claims: &[Claim],
     found: &mut Vec<ExtractedAnnotation>,
 ) {
-    if block.kind() == "function_definition" {
-        return;
-    }
-    let mut run: Vec<CPendingDirective> = Vec::new();
-    let mut cursor = block.walk();
-    // `named_children` skips the `{ } ;` punctuation tokens, so every
-    // non-comment child here is a real statement / declaration.
-    for child in block.named_children(&mut cursor) {
-        if child.kind() == "comment" {
-            match parse_directive(child.utf8_text(source.as_bytes()).unwrap_or("")) {
-                Some(dir) => {
-                    if let Some(last) = run.last() {
-                        if child.start_position().row != last.end_row + 1 {
-                            resolve_stmt_run(
-                                &run,
-                                None,
-                                enclosing_site,
-                                items,
-                                by_name,
-                                source,
-                                found,
-                            );
-                            run.clear();
-                        }
-                    }
-                    run.push(CPendingDirective {
-                        dir,
-                        start_row: child.start_position().row,
-                        end_row: child.end_position().row,
-                    });
-                }
-                None => {
-                    resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
-                    run.clear();
-                }
-            }
+    let first = claims.partition_point(|d| d.first.start_byte() < body.start_byte());
+    for d in claims[first..]
+        .iter()
+        .take_while(|d| d.first.start_byte() < body.end_byte())
+    {
+        if std::iter::successors(d.first.parent(), Node::parent)
+            .find(|n| n.kind() == "function_definition")
+            != body.parent()
+        {
+            continue;
+        }
+        let annotation = if let Some(name) = &d.site {
+            by_name
+                .get(name)
+                .and_then(|&idx| build_c_annotation(d, &items[idx], d.line, source))
         } else {
-            resolve_stmt_run(
-                &run,
-                Some(child),
-                enclosing_site,
-                items,
-                by_name,
-                source,
-                found,
-            );
-            run.clear();
-            // Descend so directives nested in loop / if / block bodies attach too.
-            walk_stmt_directives(&child, enclosing_site, items, by_name, source, found);
+            d.adjacent()
+                .ok()
+                .filter(|n| n.end_byte() <= body.end_byte())
+                .filter(|n| is_statement(*n))
+                .and_then(|n| build_c_stmt_annotation(d, &n, enclosing_site, d.line, source))
+        };
+        if let Some(ann) = annotation {
+            found.push(ann);
         }
     }
-    resolve_stmt_run(&run, None, enclosing_site, items, by_name, source, found);
 }
 
-/// Resolve a run of in-body directives: `site` ones to their named top-level
-/// item, the rest by adjacency to `stmt` (the statement directly below the
-/// run, when it is on the next line).
-fn resolve_stmt_run(
-    run: &[CPendingDirective],
-    stmt: Option<Node>,
-    enclosing_site: &str,
-    items: &[CItem],
-    by_name: &HashMap<String, usize>,
-    source: &str,
-    found: &mut Vec<ExtractedAnnotation>,
-) {
-    let Some(last) = run.last() else {
-        return;
-    };
-    let adjacent = stmt.filter(|s| s.start_position().row == last.end_row + 1);
-    for pending in run {
-        let line = pending.start_row + 1;
-        match &pending.dir.site {
-            Some(name) => {
-                if let Some(&idx) = by_name.get(name) {
-                    if let Some(ann) = build_c_annotation(&pending.dir, &items[idx], line, source) {
-                        found.push(ann);
-                    }
-                }
-            }
-            None => {
-                if let Some(stmt) = adjacent {
-                    if let Some(ann) =
-                        build_c_stmt_annotation(&pending.dir, &stmt, enclosing_site, line, source)
-                    {
-                        found.push(ann);
-                    }
-                }
-            }
-        }
-    }
+fn is_statement(node: Node) -> bool {
+    !node.has_error()
+        && (node.kind().ends_with("_statement")
+            || matches!(
+                node.kind(),
+                "declaration"
+                    | "type_definition"
+                    | "struct_specifier"
+                    | "union_specifier"
+                    | "enum_specifier"
+                    | "preproc_if"
+                    | "preproc_ifdef"
+            ))
 }
 
 /// Build a statement-form annotation: covered region is the whole statement's
 /// bytes, the form is `Statement`, and the site is the enclosing function.
 fn build_c_stmt_annotation(
-    dir: &CDirective,
+    dir: &Claim,
     stmt: &Node,
     enclosing_site: &str,
     line: usize,
@@ -578,17 +557,6 @@ fn is_aristo_directive(comment_text: &str) -> bool {
         .strip_prefix("//")
         .map(|b| b.trim_start().starts_with("@aristo"))
         .unwrap_or(false)
-}
-
-/// Strip a directive keyword only at a real word boundary: `strip_keyword("inspect(…", "inspect")`
-/// succeeds, but `strip_keyword("inspected…", "inspect")` returns `None` — an
-/// `inspect`-prefixed longer identifier is not the `inspect` keyword.
-pub(super) fn strip_keyword<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = s.strip_prefix(kw)?;
-    match rest.chars().next() {
-        Some(c) if c.is_alphanumeric() || c == '_' => None,
-        _ => Some(rest),
-    }
 }
 
 /// Recognize `// @aristo inspect(...)` and parse its args. Returns `None` when
@@ -918,9 +886,13 @@ struct CItem<'t> {
 /// definitions (covered region = the `{ ... }` field / enumerator list).
 fn c_item<'t>(node: &Node<'t>, source: &str) -> Option<CItem<'t>> {
     match node.kind() {
-        "function_definition" => {
+        "function_definition" | "declaration" => {
             let name = c_function_name(node, source)?;
-            let body = node.child_by_field_name("body")?;
+            let body = if node.kind() == "declaration" {
+                *node
+            } else {
+                node.child_by_field_name("body")?
+            };
             Some(CItem {
                 site: format!("fn {name}"),
                 name,
@@ -988,7 +960,21 @@ fn type_keyword(spec: &Node) -> Option<&'static str> {
     }
 }
 
-// C removes backslash-newlines before recognizing identifiers
+// The two tokens occur in source order. A definition in the true arm
+// of a guard cannot expand a name inside its #elif or #else arm.
+fn can_expand(definition: Node, token: Node) -> bool {
+    std::iter::successors(definition.parent(), Node::parent).all(|guard| {
+        !guard
+            .child_by_field_name("alternative")
+            .is_some_and(|other| {
+                definition.end_byte() <= other.start_byte()
+                    && other.start_byte() <= token.start_byte()
+                    && token.end_byte() <= other.end_byte()
+            })
+    })
+}
+
+// C and C++ remove backslash-newlines before recognizing identifiers
 // or preprocessing directives. Keep the cumulative byte displacement at
 // each join; the original tree still owns comment lines and body bytes.
 fn logical_lines(source: &str) -> (std::borrow::Cow<'_, str>, Vec<(usize, usize)>) {
@@ -1029,16 +1015,16 @@ fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize>
     });
     let root = tree.as_ref().map_or(root, |tree| tree.root_node());
 
-    let mut macros = HashMap::new();
+    let mut macros: HashMap<&str, Vec<Node>> = HashMap::new();
     let mut uncertain = std::collections::HashSet::new();
     for part in super::directive::nodes(root) {
         match part.kind() {
             "preproc_function_def" | "preproc_def" => {
                 if let Some(name) = part.child_by_field_name("name") {
-                    macros.insert(
-                        &source[name.byte_range()],
-                        part.kind() == "preproc_function_def",
-                    );
+                    macros
+                        .entry(&source[name.byte_range()])
+                        .or_default()
+                        .push(part);
                 }
             }
             "preproc_call" if part.parent() == Some(root) => {
@@ -1051,15 +1037,16 @@ fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize>
                     }
                 }
             }
-            "identifier" => {
-                let invoked = macros
-                    .get(&source[part.byte_range()])
-                    .is_some_and(|function| {
-                        !function
+            "identifier" | "field_identifier" => {
+                let invoked = macros.get(&source[part.byte_range()]).is_some_and(|defs| {
+                    defs.iter().any(|&def| {
+                        (def.kind() == "preproc_def"
                             || part
                                 .parent()
-                                .is_some_and(|n| n.kind() == "function_declarator")
-                    });
+                                .is_some_and(|n| n.kind() == "function_declarator"))
+                            && can_expand(def, part)
+                    })
+                });
                 let range = part.byte_range();
                 if range.is_empty() {
                     continue;
@@ -1081,7 +1068,7 @@ fn uncertain_names(root: Node, source: &str) -> std::collections::HashSet<usize>
 
 /// Keep the affected declarations out of both the item and statement walks.
 /// An export qualifier is harmless; expanding the declarator itself is not.
-fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
+pub(super) fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<usize> {
     let mut uncertain = std::collections::HashSet::new();
     if !source.contains(['#', '\\']) {
         return uncertain;
@@ -1090,16 +1077,20 @@ fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<us
     if names.is_empty() {
         return uncertain;
     }
-    for part in super::directive::nodes(root)
-        .filter(|n| n.kind() == "identifier" && names.contains(&n.start_byte()))
-    {
+    for part in directive::nodes(root).filter(|n| {
+        matches!(n.kind(), "identifier" | "field_identifier") && names.contains(&n.start_byte())
+    }) {
         for parent in std::iter::successors(part.parent(), Node::parent) {
             match parent.kind() {
-                "function_definition" | "declaration" => {
+                "function_definition" | "declaration" | "field_declaration" => {
                     uncertain.insert(parent.id());
                     break;
                 }
-                "function_declarator" | "pointer_declarator" | "parenthesized_declarator" => {}
+                "function_declarator"
+                | "qualified_identifier"
+                | "pointer_declarator"
+                | "parenthesized_declarator"
+                | "reference_declarator" => {}
                 _ => break,
             }
         }
@@ -1107,47 +1098,201 @@ fn uncertain_functions(root: Node, source: &str) -> std::collections::HashSet<us
     uncertain
 }
 
-/// Resolve a `function_definition`'s name by descending its declarator chain
-/// (`pointer_declarator` / `parenthesized_declarator` wrappers for
-/// pointer-returning functions) down to the `function_declarator`'s identifier.
-fn c_function_name(func: &Node, source: &str) -> Option<String> {
-    let mut cur = func.child_by_field_name("declarator")?;
-    for _ in 0..16 {
-        if cur.kind() == "function_declarator" {
-            let name_node = cur.child_by_field_name("declarator")?;
-            // In API(name)(args) the token API names a macro, not a
-            // function. Expansion is not available to a source walk.
-            if name_node.kind() == "function_declarator" {
-                return None;
-            }
-            return declarator_identifier(&name_node, source);
-        }
-        cur = cur.child_by_field_name("declarator")?;
+/// Resolve the function nearest the declared identifier. Crossing a pointer
+/// clears the outer parameter list: `(*callback)(int)` is a variable but
+/// `(*get(void))(int)` names a function. Directly nested lists, as in
+/// `API(name)(int)`, require macro expansion, not a guess at the name.
+pub(super) fn function_declarator(node: Node) -> Option<Node> {
+    let mut cursor = node.walk();
+    let mut declarations = node.children_by_field_name("declarator", &mut cursor);
+    let mut current = declarations.next()?;
+    if declarations.next().is_some() {
+        return None;
     }
-    None
+    let mut function = None;
+    loop {
+        current = match current.kind() {
+            "pointer_declarator" => {
+                function = None;
+                current.child_by_field_name("declarator")?
+            }
+            "parenthesized_declarator" => current.named_child(0)?,
+            "function_declarator" => {
+                let name = current.child_by_field_name("declarator")?;
+                if name.kind() == "function_declarator" {
+                    return None;
+                }
+                function = Some(current);
+                name
+            }
+            _ => return function,
+        };
+    }
 }
 
-/// Descend a declarator to its innermost `identifier` (past any
-/// `parenthesized_declarator` / pointer wrappers).
-fn declarator_identifier(start: &Node, source: &str) -> Option<String> {
-    let mut cur = *start;
-    for _ in 0..16 {
-        if cur.kind() == "identifier" {
-            return cur.utf8_text(source.as_bytes()).ok().map(|s| s.to_string());
-        }
-        cur = cur.child_by_field_name("declarator")?;
+fn c_function_name(func: &Node, source: &str) -> Option<String> {
+    let mut name = function_declarator(*func)?.child_by_field_name("declarator")?;
+    while name.kind() == "parenthesized_declarator" {
+        name = name.named_child(0)?;
     }
-    None
+    // C recovery can turn `Cache::get` into an error followed by an
+    // ordinary-looking `get` declarator. A dropped owner changes the site,
+    // unlike an unexpanded export qualifier.
+    if func.has_error()
+        && directive::nodes(*func)
+            .take_while(|n| n.start_byte() < name.start_byte())
+            .any(|n| n.is_error() && source[n.byte_range()].trim_end().ends_with("::"))
+    {
+        return None;
+    }
+    (name.kind() == "identifier" && !name.is_missing())
+        .then(|| source[name.byte_range()].to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hash::text_hash;
+    use crate::index::AnnotationKind;
     use crate::walk::extract::ParentRaw;
 
     fn extract(s: &str) -> Vec<ExtractedAnnotation> {
         extract_from_c_source(s).expect("test source must parse as C")
+    }
+
+    #[test]
+    fn split_identifiers_never_bind_their_last_fragment() {
+        for splice in ["\\\n", "\\\r\n\\\r\n", "\\\n\\\n\\\n"] {
+            let claim = "// @aristo intent(site=\"port\", \"prototype\")";
+            let proto = "int port(void);";
+            let src = format!("{proto}\nint im{splice}port(void) {{ return 8; }}\n{claim}");
+            let ann = &extract(&src)[0];
+            assert_eq!(ann.body_hash, crate::hash::body_hash(proto));
+            assert_eq!(ann.line, src.lines().count());
+            let implicit =
+                format!("// @aristo intent(\"load\")\nint im{splice}port(void) {{return 9;}}");
+            assert!(extract_from_c_source(&implicit)
+                .unwrap_err()
+                .to_string()
+                .contains("line 1:"));
+        }
+    }
+
+    #[test]
+    fn macro_identity_uses_logical_lines_but_hashes_keep_physical_bytes() {
+        for define in [
+            "#de\\\nfine READ fetch",
+            "#define RE\\\n\\\nAD fetch",
+            "#d\\\r\nefine RE\\\r\nAD fetch",
+        ] {
+            let proto = "int READ(void);";
+            let src = format!("{proto}\n{define}\nint READ(void) {{return 9;}}\n// @aristo intent(site=\"READ\", \"original\")");
+            let ann = &extract(&src)[0];
+            assert_eq!(ann.body_hash, crate::hash::body_hash(proto));
+            assert_eq!(ann.line, src.lines().count());
+            let src =
+                format!("{define}\n// @aristo intent(\"load\")\nint READ(void) {{return 0;}}");
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err
+                .to_string()
+                .contains(&format!("line {}:", define.lines().count() + 1)));
+        }
+        let body = "{return 1 + \\\r\n 2;}";
+        let src =
+            format!("#define LONG \\\r\n 3\n// @aristo intent(\"sum\")\nint sum(void) {body}");
+        let row = &extract(&src)[0];
+        assert_eq!(row.line, 3);
+        assert_eq!(row.body_hash, crate::hash::body_hash(body));
+    }
+
+    #[test]
+    fn repeated_declarations_need_a_single_compatible_implementation() {
+        for source in [
+            "int read(int);\nint read(float n) { return 1; }",
+            "int read(int *);\nint read(int n) { return 1; }",
+            "int *read(int);\nint read(int n) { return 1; }",
+            "const int *read(int);\nint *read(int n) { return 0; }",
+            "int (*read(int))(float);\nint (*read(int n))(double) { return 0; }",
+            "int read(int);\nint read(int n);",
+        ] {
+            let src = format!("{source}\n// @aristo intent(site=\"read\", \"type\")");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 3:"));
+        }
+        for source in [
+            "int *read(int);\nint *read(int n) { return 0; }",
+            "extern int read(int);\nint read(int n) { return 0; }",
+            "int (*read(int))(float);\nint (*read(int n))(float) { return 0; }",
+        ] {
+            let src = format!("{source}\n// @aristo intent(site=\"read\", \"type\")");
+            assert_eq!(
+                extract(&src)[0].body_hash,
+                crate::hash::body_hash("{ return 0; }")
+            );
+        }
+
+        let src = "int read(int);\nint read(int n);\nint read(int x) { return 2; }\n// @aristo intent(site=\"read\", \"type\")";
+        assert_eq!(
+            extract(src)[0].body_hash,
+            crate::hash::body_hash("{ return 2; }")
+        );
+    }
+
+    #[test]
+    fn a_tag_and_a_typedef_for_the_same_body_are_one_target() {
+        let src = "typedef struct Node {int n;} Node;\n// @aristo intent(site=\"Node\", \"type\")";
+        assert_eq!(
+            extract(src)[0].body_hash,
+            crate::hash::body_hash("{int n;}")
+        );
+    }
+
+    #[test]
+    fn macro_visibility_ends_at_an_exclusive_branch_or_an_unconditional_undef() {
+        for source in [
+            "#if MS\n#define WRITE _write\n#elif OLD\n#define WRITE(name) name\n#else\nint WRITE(void) {return 1;}\n#endif",
+            "#define WRITE _write\n#undef WRITE\nint WRITE(void) {return 1;}",
+        ] {
+            let mut parser = Parser::new();
+            parser.set_language(&tree_sitter_c::LANGUAGE.into()).unwrap();
+            let tree = parser.parse(source, None).unwrap();
+            assert!(uncertain_functions(tree.root_node(), source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn selectors_see_tags_inside_declarations() {
+        for decl in [
+            "struct List { int n; } head;",
+            "typedef struct List { int n; } Node;",
+        ] {
+            let src =
+                format!("{decl}\nint List(void);\n// @aristo intent(site=\"List\", \"which?\")");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 3:"));
+        }
+    }
+
+    #[test]
+    fn a_claim_cannot_hide_a_second_block_on_its_line() {
+        let src = "/* @aristo intent(\"one\") */ /* @aristo intent(site=\"two\", \"two\") */\nint one(void) {return 0;}\nint two(void) {return 1;}";
+        let err = extract_from_c_source(src).unwrap_err();
+        assert!(err.to_string().contains("line 1:"), "{err}");
+    }
+
+    #[test]
+    fn prototypes_need_literal_names_too() {
+        for src in [
+            "#define API(n) n(void)\nint API(open);\n// @aristo intent(site=\"API\", \"open\")",
+            "int re\\\nad(void);\n// @aristo intent(site=\"ad\", \"read\")",
+        ] {
+            let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains("line 3:"), "{err}");
+        }
     }
 
     #[test]
@@ -1175,14 +1320,19 @@ mod tests {
 
     #[test]
     fn uncertain_declarators_never_stand_in_for_a_file_scope_function() {
-        for (line, src) in [
-            (4, "#define API(n) n(void)\nint (API)(void);\nint API(load) { return 1; }\n// @aristo intent(site=\"API\", \"load\")"),
-            (2, "int ad(void);\n// @aristo intent(site=\"ad\", \"only ad\")\nint re\\\nad(void) { return 1; }"),
-            (2, "#define EXPORT(n) n(void)\n// @aristo intent(\"load\")\nint EXPORT(load) { return 2; }"),
+        for (decl, implementation, site) in [
+            ("int (API)(void);", "int API(load) { return 1; }", "API"),
+            ("int ad(void);", "int re\\\nad(void) { return 1; }", "ad"),
         ] {
-            let err = extract_from_c_source(src).unwrap_err();
-            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+            let src = format!("#define API(n) n(void)\n{decl}\n{implementation}\n// @aristo intent(site=\"{site}\", \"declaration\")");
+            let rows = extract(&src);
+            assert_eq!(rows[0].body_hash, crate::hash::body_hash(decl), "{src}");
         }
+        let src = "#define EXPORT(n) n(void)\n// @aristo intent(\"load\")\nint EXPORT(load) { return 2; }";
+        assert!(extract_from_c_source(src)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2:"));
     }
 
     #[test]
@@ -1220,6 +1370,91 @@ mod tests {
     }
 
     #[test]
+    fn a_row_match_must_belong_to_the_adjacent_declaration() {
+        for src in [
+            "// @aristo intent(\"state\")\nint state; int other(void) { return 2; }",
+            "// @aristo intent(\"attribute gap\")\n[[nodiscard]]\n\nint f(void) { return 1; }",
+        ] {
+            let err = extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains("line 1:"), "{err}");
+        }
+    }
+
+    #[test]
+    fn c_recovery_preserves_complete_bodies_without_inventing_a_declarator() {
+        for (signature, body) in [
+            ("API int read(void)", "{ return 1; }"),
+            ("int EXPORT read(unsigned long n)", "{ return (int)n; }"),
+            ("static int read(_Atomic(int) *x)", "{ return *x; }"),
+            ("int read(x) int x;", "{ return x; }"),
+            ("int read(int x)", "{ EACH(i) { x += i; } return x; }"),
+            (
+                "int read(int x)",
+                "{\n#if A\n x++;\n#else\n x--;\n#endif\n return x;\n}",
+            ),
+        ] {
+            let src = format!("// @aristo intent(\"read\")\n{signature} {body}");
+            let rows = extract(&src);
+            assert_eq!(rows[0].site, "fn read", "{src}");
+            assert_eq!(rows[0].body_hash, crate::hash::body_hash(body));
+        }
+        for broken in [
+            "int read(void) { return +; }",
+            "int read(void) {",
+            "API(read) { return 1; }",
+            "int Cache::read() { return 1; }",
+            "int api::Box::read() const { return 2; }",
+            "const int *Cache::read() { return 0; }",
+        ] {
+            let src = format!("// @aristo intent(\"read\")\n{broken}");
+            let err = extract_from_c_source(&src).unwrap_err();
+            assert!(err.to_string().contains("line 1:"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_parenthesized_function_name_is_not_a_pointer_variable() {
+        for src in [
+            "int (max)(int a) { return a; }",
+            "int (*max(void))(int) { return 0; }",
+        ] {
+            let rows = extract(&format!("// @aristo intent(\"max\")\n{src}"));
+            assert_eq!(rows[0].site, "fn max");
+        }
+    }
+
+    #[test]
+    fn only_file_scope_declarations_participate_in_explicit_lookups() {
+        let source = "// @aristo intent(site=\"open\", \"external\")\nint open(const char *name);\nint other(void) { struct open { int count; }; return 1; }";
+        let rows = extract(source);
+        assert_eq!(rows[0].site, "fn open");
+        assert_eq!(
+            rows[0].body_hash,
+            crate::hash::body_hash("int open(const char *name);")
+        );
+        let source = format!("{source}\nint open(const char *name) {{ return 3; }}");
+        assert_eq!(
+            extract(&source)[0].body_hash,
+            crate::hash::body_hash("{ return 3; }")
+        );
+    }
+
+    #[test]
+    fn distinct_declarations_cannot_share_a_bare_selector() {
+        for declarations in [
+            "int f(void) { return 1; }\nint f(void) { return 2; }",
+            "struct f { int x; };\nint f(struct f *);",
+            "struct f { int x; };\nint f(struct f *x) { return x->x; }",
+        ] {
+            let src = format!("// @aristo intent(site=\"f\", \"named\")\n{declarations}");
+            assert!(extract_from_c_source(&src)
+                .unwrap_err()
+                .to_string()
+                .contains("line 1:"));
+        }
+    }
+
+    #[test]
     fn unsafe_adjacency_reports_the_directive_instead_of_another_name() {
         for (line, src) in [
             (1, "int a(void) {} // @aristo intent(\"a\")\nint b(void) {}"),
@@ -1231,6 +1466,26 @@ mod tests {
             let error = extract_from_c_source(src).unwrap_err().to_string();
             assert!(error.contains(&format!("line {line}:")), "{src}: {error}");
         }
+    }
+
+    #[test]
+    fn continuations_use_their_first_line_and_adjoin_the_end_of_the_run() {
+        let source = r#"// @aristo intent("call", // named argument below
+//     id="call")
+// documentation
+int value(int x) {
+    // @aristo assume("unused",
+    //     id="statement")
+    return x;
+}"#;
+        let rows = extract(source);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].line, rows[0].id.as_deref()), (1, Some("call")));
+        assert_eq!(
+            (rows[1].line, rows[1].id.as_deref()),
+            (5, Some("statement"))
+        );
+        assert_eq!(rows[1].body_hash, crate::hash::body_hash("return x;"));
     }
 
     #[test]
@@ -1518,7 +1773,7 @@ struct Foo x;
 
     // ─── explicit target selection (C-2): site = "..." ──────────────────
     // `site = "name"` must be the FIRST argument — it is peeled off before the
-    // shared grammar (Option B; see CArgs).
+    // shared grammar (Option B; see DirectiveArgs).
 
     #[test]
     fn site_targets_a_function_not_adjacent() {
@@ -1597,6 +1852,40 @@ int beta(void) { return 0; }
     // ─── statement-form directives (C-2): the intent_stmt analog ─────────
 
     #[test]
+    fn statements_are_not_expression_fragments() {
+        for rest in [
+            "return call(\n// @aristo intent(\"no\")\nx);",
+            "return\n// @aristo intent(\"no\")\nx * 2;",
+            "int y;\n// @aristo intent(\"no\")\nreturn +;",
+        ] {
+            let src = format!("int f(int x) {{ {rest} }}");
+            assert!(
+                extract_from_c_source(&src)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("line 2:"),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_declarations_and_conditional_statements_stay_with_their_owner() {
+        let src = "int f(void) {\n#if FEATURE\n// @aristo intent(\"alias\")\ntypedef int Value;\n// @aristo intent(\"proto\")\nextern Value read(void);\n// @aristo intent(\"read\")\nreturn read();\n#else\nreturn 0;\n#endif\n}";
+        let rows = extract(src);
+        assert_eq!(rows.len(), 3);
+        for (row, text) in rows.iter().zip([
+            "typedef int Value;",
+            "extern Value read(void);",
+            "return read();",
+        ]) {
+            assert_eq!(row.covered_region, CoveredRegion::Statement);
+            assert_eq!(row.site, "fn f");
+            assert_eq!(row.body_hash, crate::hash::body_hash(text));
+        }
+    }
+
+    #[test]
     fn extracts_stmt_directive_before_a_loop() {
         let src = "\
 int checksum(const char *buf, int n) {
@@ -1666,12 +1955,40 @@ int g(int n) {
     }
 
     #[test]
-    fn block_comment_is_not_a_directive() {
-        let src = "\
-/* @aristo intent(\"block comments are not directives\") */
-int f(void) { return 0; }
-";
-        assert!(extract(src).is_empty());
+    fn block_claims_use_parser_boundaries_and_the_opening_row() {
+        let src = r#"char s[] = "/* @aristo intent(\"ignored\") */";
+/* prose @aristo intent("also ignored") */
+/* @aristo intent("block",
+                  verify="neural") */
+// @aristo assume("ordinary")
+int f(void) {
+    /* @aristo intent("statement") */ return 3;
+}"#;
+        let rows = extract(src);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].line, 3);
+        assert_eq!(rows[0].site, "fn f");
+        assert_eq!(rows[0].body_hash, rows[1].body_hash);
+        assert_eq!(rows[2].body_hash, crate::hash::body_hash("return 3;"));
+        for invalid in [
+            "/* @aristo intent(\"broken\")",
+            "/* @aristo intent( */",
+            "/* @aristo intent(\"broken\") */\n",
+        ] {
+            let err = extract_from_c_source(&format!("{invalid}\nint f(void) {{}}")).unwrap_err();
+            assert!(err.to_string().contains("line 1"), "{err}");
+        }
+    }
+
+    #[test]
+    fn block_comments_in_macros_and_after_code_do_not_move_to_the_next_function() {
+        for (line,src) in [
+            (2, "#define X(x) \\\n    /* @aristo intent(\"no\") */ \\\n    (x)\nint f(void) { return X(1); }"),
+            (1, "int a(void) {} /* @aristo intent(\"a\") */\nint b(void) {}"),
+        ] {
+            let err=extract_from_c_source(src).unwrap_err();
+            assert!(err.to_string().contains(&format!("line {line}:")), "{err}");
+        }
     }
 
     // ─── inspect directives (I-2): codegen input, separate from the index ──

@@ -38,7 +38,6 @@ pub struct SourceLanguage {
 
 pub(super) enum Counter {
     Rust,
-    None,
     Tree {
         grammar: fn() -> tree_sitter::Language,
         body: fn(Node) -> Option<Node>,
@@ -155,6 +154,14 @@ fn c_signal(root: &Path) -> Option<String> {
     .map(String::from)
 }
 
+fn c_function_body(node: Node) -> Option<Node> {
+    if node.kind() != "function_definition" {
+        return None;
+    }
+    node.child_by_field_name("body")
+        .filter(|b| b.kind() == "compound_statement")
+}
+
 const C_EXTENSIONS: &[&str] = &["c", "h"];
 
 pub static LANGUAGES: &[SourceLanguage] = &[
@@ -191,7 +198,11 @@ pub static LANGUAGES: &[SourceLanguage] = &[
         manifest: c_signal,
         extract: |s| extract_from_c_source(s).map_err(Into::into),
         strict_utf8: true,
-        counter: Counter::None,
+        counter: Counter::Tree {
+            grammar: || tree_sitter_c::LANGUAGE.into(),
+            body: c_function_body,
+            skip: |_| false,
+        },
     },
 ];
 

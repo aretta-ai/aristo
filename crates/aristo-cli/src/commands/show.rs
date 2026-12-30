@@ -202,7 +202,7 @@ pub(crate) fn load_index(ws: &Workspace) -> CliResult<IndexFile> {
 }
 
 // Bump when extraction changes even if the package version does not.
-const CACHE_TAG: &str = "# aristo-source-v2 ";
+const CACHE_TAG: &str = "# aristo-source-v3 ";
 
 #[aristo::intent(
     "Source cache identity covers config, canon, and every included path and its bytes. \
@@ -1048,17 +1048,22 @@ mod load_index_tests {
 
     #[test]
     fn extraction_changes_invalidate_an_otherwise_current_cache() {
+        assert_reindexed(1, "f.c", "// @aristo intent(\"one\")\nint one(void) {}");
+    }
+
+    #[test]
+    fn upgrading_c_syntax_discovers_block_claims_in_unchanged_files() {
+        assert_reindexed(2, "f.c", "/* @aristo intent(\"one\") */\nint one(void) {}");
+    }
+
+    fn assert_reindexed(generation: u32, file: &str, source: &str) {
         let (_tmp, ws) = make_ws_no_index();
-        fs::write(
-            ws.root.join("f.c"),
-            "// @aristo intent(\"one\")\nint one(void) {}",
-        )
-        .unwrap();
+        fs::write(ws.root.join(file), source).unwrap();
         let mut index = crate::commands::stamp::regenerate_index(&ws).unwrap();
         index.entries.clear();
         let payload = toml::to_string(&index).unwrap();
         let raw = format!(
-            "# aristo-source-v1 {} {}\n{payload}",
+            "# aristo-source-v{generation} {} {}\n{payload}",
             source_key(&ws).unwrap(),
             Sha256::from_bytes(payload.as_bytes())
         );

@@ -65,6 +65,8 @@ above functions and classes, before any decorators.
 **[Go (Alpha)](./docs/comment-claims.md#go):** use `// @aristo` comments
 above functions and methods. Use `Receiver.Method` to target a method by name.
 
+**[C](./docs/comment-claims.md#c):** use `// @aristo` or `/* @aristo ... */` before the definition. The CLI doesn't expand macros.
+
 In your project root, run `aristo init`, then pick your agent:
 
 - **Claude Code:** `aristo install-skills --agent claude-code`.

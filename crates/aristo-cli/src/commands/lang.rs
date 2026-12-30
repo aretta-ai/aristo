@@ -82,8 +82,10 @@ Macros are not expanded. Name the helper itself, not a macro that calls it.
   when you accept a pending canon match. NEVER write them manually.
 
 ## Notes
-  Only `//` line comments are directives (not `/* ... */`). Keep the text on one
-  line; whitespace in the text is normalized when hashed.
+  Continue an open argument list on consecutive `//` lines, or use one block:
+  /* @aristo intent(\"text here\", verify = \"neural\") */
+  Blank lines detach a claim. Ordinary comments can intervene.
+  Whitespace in the claim text is normalized when hashed.
 ";
 
 const TYPESCRIPT_CHEAT_SHEET: &str = r#"# Aristo annotation syntax — TypeScript
