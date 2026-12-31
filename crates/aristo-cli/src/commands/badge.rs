@@ -227,21 +227,19 @@ fn is_verified_state(status: Status) -> bool {
 const LABEL: &str = "aristo";
 
 /// Dark stone (D11) label-half background. The `aristo` wordmark and the
-/// white bridge glyph sit on it; the tier color fills the message half.
+/// white Aretta mark sit on it; the tier color fills the message half.
 const LABEL_COLOR: &str = "#2b2824";
 
-/// The bridge glyph, embedded as the badge logo: a stroked suspension
-/// bridge (catenary arc + deck + three cables), white so it reads on the
-/// dark label half. `badge-maker` inlines this SVG as a base64 data-URI,
-/// so the rendered badge is fully self-contained — no external logo
-/// fetch, which keeps `aristo badge` an offline command. The logo
-/// *concept* is still unsettled (bridge vs. keystone vs. shield); this
-/// is the mockup placeholder, not a locked logo.
-const BRIDGE_GLYPH: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5 Q12 5 21 16.5"/><path d="M3 16.5h18"/><path d="M8 11v5.5"/><path d="M12 8v8.5"/><path d="M16 11v5.5"/></svg>"##;
+/// Aretta's mark, embedded as the badge logo: the brand's three flat
+/// pieces in their exact geometry (never redrawn), white so they read on
+/// the dark label half. `badge-maker` inlines this SVG as a base64
+/// data-URI, so the rendered badge is fully self-contained — no external
+/// logo fetch, which keeps `aristo badge` an offline command.
+const ARETTA_MARK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30" fill="#ffffff"><path d="M10 20 30 0v20Z"/><path d="M0 30 10 20v10Z"/><path d="M30 20h10v10H30Z"/></svg>"##;
 
 /// Render the badge SVG via `badge-maker` (shields.io-parity output,
 /// generated entirely offline): the `aristo` label on the dark stone
-/// half with the bridge glyph, then the headline value (tier / count /
+/// half with Aretta's mark, then the headline value (tier / count /
 /// rate) in the tier color on the message half.
 fn render_svg(
     counters: &Counters,
@@ -258,10 +256,13 @@ fn render_svg(
         .color_parse(color)
         .style(style.to_badge_maker())
         .logo(Logo::SVGLogo {
-            svg: BRIDGE_GLYPH.to_string(),
+            svg: ARETTA_MARK.to_string(),
             color: None,
-            width: 14,
-            padding: 3,
+            // 16px makes one unit square of the mark exactly 4px, so its
+            // edges stay sharp; the padding is that square, the mark's
+            // clear space.
+            width: 16,
+            padding: 4,
         })
         .build()
         // The inputs are a fixed label, a fixed dark stone label color,
@@ -658,10 +659,10 @@ mod tests {
     }
 
     #[test]
-    fn render_svg_embeds_bridge_glyph_as_inline_logo() {
-        // The bridge ships embedded as a base64 SVG data-URI <image>, so
+    fn render_svg_embeds_aretta_mark_as_inline_logo() {
+        // The mark ships embedded as a base64 SVG data-URI <image>, so
         // the badge is self-contained — no external logo fetch. Catches a
-        // regression that drops the glyph.
+        // regression that drops the mark.
         let svg = render_svg(
             &demo_counters(),
             &sample_computation(),
@@ -676,6 +677,19 @@ mod tests {
             svg.contains("data:image/svg+xml;base64,"),
             "logo inlined as a data-URI (offline, self-contained); got:\n{svg}"
         );
+    }
+
+    #[test]
+    fn aretta_mark_is_the_brand_drawing_in_white() {
+        // The mark is never redrawn: three flat pieces with the brand's
+        // exact geometry, all white so it reads on the dark label half.
+        assert!(ARETTA_MARK.contains(r#"viewBox="0 0 40 30""#));
+        for piece in ["M10 20 30 0v20Z", "M0 30 10 20v10Z", "M30 20h10v10H30Z"] {
+            assert!(ARETTA_MARK.contains(piece), "missing piece {piece}");
+        }
+        assert_eq!(ARETTA_MARK.matches("fill=").count(), 1);
+        assert!(ARETTA_MARK.contains(r##"fill="#ffffff""##));
+        assert!(!ARETTA_MARK.contains("stroke"));
     }
 
     #[test]
