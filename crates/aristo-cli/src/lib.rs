@@ -39,7 +39,7 @@ use std::process::ExitCode;
 #[derive(Parser, Debug)]
 #[command(
     name = "aristo",
-    version,
+    version = env!("ARISTO_BUILD_VERSION"),
     about = "Aristo annotation SDK — write, verify, and document intent.",
     long_about = None,
 )]

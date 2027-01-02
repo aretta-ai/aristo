@@ -8,6 +8,7 @@ See [`CLAUDE.md`](./CLAUDE.md) §3 for the discipline.
 
 ## [Unreleased]
 
+- cli: `aristo --version` of a build from this repository names its commit, as in `0.8.4+3b352930f`, so two builds between releases can be told apart. The release from crates.io prints the plain version as before.
 - cli: `aristo verify` says which of the three attempts a repeated check is, and that `--rerun` doesn't reset the count. Once they are used up, `verify` and `stamp` name the proof to delete instead of advising a rerun that would be refused.
 - build: the crates no longer name a `homepage` that repeats their `repository`, so Cargo 1.100 and later build the workspace without four warnings.
 - cli: `aristo badge` now shows Aretta's mark in white in place of the placeholder bridge. Tier names and colors are unchanged; run `aristo badge` again to update an existing badge.
