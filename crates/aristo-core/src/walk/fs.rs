@@ -341,7 +341,7 @@ pub fn walk_for_freshness_with(
     Ok(out)
 }
 
-fn is_ignored_dir(entry: &walkdir::DirEntry) -> bool {
+pub(super) fn is_ignored_dir(entry: &walkdir::DirEntry) -> bool {
     if !entry.file_type().is_dir() {
         return false;
     }

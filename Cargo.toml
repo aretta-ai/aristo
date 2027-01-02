@@ -12,7 +12,6 @@ version = "0.8.4"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/aretta-ai/aristo"
-homepage = "https://github.com/aretta-ai/aristo"
 rust-version = "1.88"
 authors = ["Aretta <hello@aretta.ai>"]
 # Workspace-level keywords inherited by all 4 crates via

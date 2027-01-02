@@ -250,3 +250,64 @@ fn json_output_combines_with_filter() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["id"], "alpha");
 }
+
+#[test]
+fn a_claim_in_a_language_without_a_reader_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    aristo_in(tmp.path()).arg("init").assert().success();
+    for (file, source) in [
+        ("lib/a.rb", "# @aristo intent(\"one\")\ndef a; end\n"),
+        ("lib/b.rb", "# @aristo assume(\"two\")\ndef b; end\n"),
+        ("src/C.java", "// @aristo intent(\"three\")\nclass C {}\n"),
+    ] {
+        let path = tmp.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    for args in [
+        &["list"][..],
+        &["stamp", "--check"],
+        &["stamp"],
+        &["list", "--json"],
+    ] {
+        let out = aristo_in(tmp.path()).args(args).assert().success();
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).into_owned();
+        assert_eq!(stderr.matches("warning:").count(), 1, "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("warning: 3 claims in 3 files aren't read, because aristo ")
+                && stderr.contains(
+                    " has no support for .java or .rb files: lib/a.rb, lib/b.rb, src/C.java\n"
+                ),
+            "{args:?}: {stderr}"
+        );
+    }
+    // The warning never mixes with what a script parses.
+    aristo_in(tmp.path())
+        .args(["list", "--json"])
+        .assert()
+        .stdout("[]\n");
+
+    fs::remove_dir_all(tmp.path().join("src")).unwrap();
+    fs::remove_file(tmp.path().join("lib/b.rb")).unwrap();
+    aristo_in(tmp.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stderr(contains(
+            "warning: 1 claim in 1 file isn't read, because aristo ",
+        ))
+        .stderr(contains(" has no support for .rb files: lib/a.rb\n"));
+}
+
+#[test]
+fn a_project_whose_claims_are_all_read_gets_no_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    init_with_three_annotations(tmp.path());
+    fs::write(tmp.path().join("run.rb"), "# no claim here\n").unwrap();
+    aristo_in(tmp.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stderr("");
+}

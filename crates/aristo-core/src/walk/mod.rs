@@ -19,6 +19,7 @@ pub mod extract_c;
 pub mod extract_ts;
 pub mod fs;
 pub mod scan_ids;
+pub mod unread;
 
 pub use count::{
     count_fns_in_source, count_fns_per_module, count_fns_per_module_with, FnCountByModule,

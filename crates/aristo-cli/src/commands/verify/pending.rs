@@ -162,9 +162,12 @@ fn enqueue_pending(
             queue::enqueue(&qdir, id, &task_toml)?;
         }
         pending_count += 1;
+        if prior_attempts > 0 {
+            eprintln!("  • {id}: {}", attempt_hint(ws, id, prior_attempts + 1));
+        }
     }
     if !budget_exhausted.is_empty() {
-        warn_budget_exhausted(&budget_exhausted);
+        warn_budget_exhausted(ws, &budget_exhausted);
     }
     Ok(pending_count)
 }
@@ -288,22 +291,59 @@ pub(super) fn backup_existing_proof(ws: &Workspace, id: &AnnotationId) {
     let _ = std::fs::copy(&src, &bak);
 }
 
-fn warn_budget_exhausted(ids: &[&AnnotationId]) {
+/// `--rerun` re-checks an entry, and its attempts still add up. So whoever
+/// dispatches one again reads which attempt it is and what starts over.
+fn attempt_hint(ws: &Workspace, id: &AnnotationId, attempt: u32) -> String {
+    let last = if attempt == MAX_REPAIR_ATTEMPTS {
+        ", the last one"
+    } else {
+        ""
+    };
+    format!(
+        "attempt {attempt} of {MAX_REPAIR_ATTEMPTS}{last}. `--rerun` doesn't reset the count; \
+         to start over, delete {} first",
+        proof_name(ws, id)
+    )
+}
+
+/// True when another dispatch of this entry would be refused.
+pub(crate) fn budget_is_exhausted(ws: &Workspace, id: &AnnotationId) -> bool {
+    read_prior_attempts(ws, id) >= MAX_REPAIR_ATTEMPTS
+}
+
+/// The two steps that start a spent budget over.
+pub(crate) fn start_over_hint(ws: &Workspace, id: &AnnotationId) -> String {
+    format!(
+        "delete {}, then run `aristo verify --filter id={id}`",
+        proof_name(ws, id)
+    )
+}
+
+/// The proof's path from the workspace root, as a person would type it.
+fn proof_name(ws: &Workspace, id: &AnnotationId) -> String {
+    let path = proof_path_for(ws, id);
+    path.strip_prefix(&ws.root)
+        .unwrap_or(&path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn warn_budget_exhausted(ws: &Workspace, ids: &[&AnnotationId]) {
     eprintln!();
     eprintln!(
         "⚠  {} annotation(s) have exhausted the repair budget ({} attempts) and \
-         will not be re-dispatched until you intervene:",
+         will not be dispatched again, also not with `--rerun`:",
         ids.len(),
         MAX_REPAIR_ATTEMPTS
     );
     for id in ids {
         eprintln!("    {id}");
+        eprintln!("      to start over, {}", start_over_hint(ws, id));
     }
     eprintln!();
     eprintln!(
-        "    The proof file on disk records why each attempt failed. Either fix \
-         the underlying issue and `aristo verify --rerun --filter id=<id>`, or \
-         delete `.aristo/proofs/<id>.proof` to start the budget fresh."
+        "    The proof file records why the last attempt failed. Read it and fix \
+         that first, because deleting it starts the count at 0."
     );
 }
 

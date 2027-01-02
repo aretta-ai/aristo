@@ -24,4 +24,5 @@ pub(crate) mod show;
 pub(crate) mod stamp;
 pub(crate) mod status;
 pub(crate) mod statusline;
+pub(crate) mod unread;
 pub(crate) mod verify;

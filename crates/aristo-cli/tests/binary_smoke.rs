@@ -21,14 +21,35 @@ fn no_subcommand_shows_clap_usage_with_exit_2() {
         .stderr(contains("Usage:").or(contains("usage:")));
 }
 
+/// Two builds of one release differ by their commit, so an image that pins a
+/// commit can check what it got. Readers take the last word and cut it at `+`,
+/// so the commit is semver build metadata and not a third word.
 #[test]
-fn version_flag_succeeds() {
-    Command::cargo_bin("aristo")
+fn version_flag_names_the_commit_of_a_source_build() {
+    let output = Command::cargo_bin("aristo")
         .unwrap()
         .arg("--version")
-        .assert()
-        .success()
-        .stdout(contains("aristo"));
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let words: Vec<&str> = stdout.split_whitespace().collect();
+    let release = env!("CARGO_PKG_VERSION");
+
+    let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    if !std::path::Path::new(repo).join(".git").exists() {
+        assert_eq!(words, ["aristo", release]);
+        return;
+    }
+    let head = std::process::Command::new("git")
+        .args(["-C", repo, "rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let head = String::from_utf8(head.stdout).unwrap();
+    assert_eq!(
+        words,
+        ["aristo", format!("{release}+{}", &head[..9]).as_str()]
+    );
 }
 
 #[test]

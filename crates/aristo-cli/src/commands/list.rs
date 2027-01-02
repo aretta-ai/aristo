@@ -25,6 +25,7 @@ pub(crate) fn run(filter_strings: &[String], json: bool) -> CliResult<()> {
         .filter(|(id, e)| filters.iter().all(|f| matches_filter(id, e, f)))
         .collect();
 
+    super::unread::warn_on_unread_claims(&ws);
     if json {
         emit_json(&matches)
     } else {
