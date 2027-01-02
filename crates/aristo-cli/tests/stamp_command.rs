@@ -225,7 +225,21 @@ fn stamp_warns_loudly_on_counterexample_proof() {
         .assert()
         .success()
         .stderr(contains("refuted by counterexample"))
-        .stderr(contains("refuted_one"));
+        .stderr(contains("refuted_one"))
+        .stderr(contains("aristo verify --rerun --filter id=refuted_one"));
+
+    // After the third attempt a rerun is refused, so the advice changes.
+    let proof = tmp.path().join(".aristo/proofs/refuted_one.proof");
+    let raw = fs::read_to_string(&proof).unwrap();
+    assert!(raw.contains("attempts = 1"), "got:\n{raw}");
+    fs::write(&proof, raw.replace("attempts = 1", "attempts = 3")).unwrap();
+    aristo_in(tmp.path())
+        .arg("stamp")
+        .assert()
+        .success()
+        .stderr(contains("refuted_one"))
+        .stderr(contains("delete .aristo/proofs/refuted_one.proof"))
+        .stderr(contains("--rerun").not());
 }
 
 #[test]

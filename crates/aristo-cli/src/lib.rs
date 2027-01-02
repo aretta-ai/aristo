@@ -248,7 +248,7 @@ enum Commands {
         filters: Vec<String>,
         /// Re-verify entries that are already in a clean verified
         /// state. By default they're skipped; pass `--rerun` to force
-        /// a re-check.
+        /// a re-check. It doesn't reset an entry's three attempts.
         #[arg(long)]
         rerun: bool,
         /// Treat warn-severity verification outcomes as failure too.

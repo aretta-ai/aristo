@@ -33,7 +33,7 @@ relation_to_parent = "decomposes"
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "264-267"
+lines = "267-270"
 code_text_hash = "sha256:818c9aceda3e81f63bb9026b9bea424d76aa4adfafaa1f238019283d146ab49f"
 reason = "The local id foo maps to .aristo/proofs/foo.proof."
 
@@ -54,7 +54,7 @@ reason = "The Graph match arm passes out unchanged to graph::run, not to the ver
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/stamp.rs"
-lines = "812-817"
+lines = "816-821"
 code_text_hash = "sha256:eb73baf0f87395a3b0bbaa0fd414f6f0c3db9abbba4d9fb670fc1e0d6a7c230d"
 reason = "A missing proof does not block loading the source index."
 

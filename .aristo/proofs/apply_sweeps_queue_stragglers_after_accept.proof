@@ -39,7 +39,7 @@ reason = "Only validation passes enter updates. Any required proof rewrite and t
 [[verified.proof.steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/verify/pending.rs"
-lines = "264-272"
+lines = "267-275"
 code_text_hash = "sha256:65d905405d76ec8a1770e055d1e6406448b6df4e8195fac5872ff5d1e9ebf584"
 reason = "The backup is the same id-derived stem under proofs with .proof.bak instead of .proof."
 

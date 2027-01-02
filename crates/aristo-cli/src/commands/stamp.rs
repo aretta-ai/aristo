@@ -42,7 +42,7 @@ use crate::commands::index::{
     atomic_write, build_entries, now_rfc3339, walk_options_from_workspace, workspace_or_error,
 };
 use crate::commands::verify::apply::derived_status;
-use crate::commands::verify::pending::proof_path_for;
+use crate::commands::verify::pending::{budget_is_exhausted, proof_path_for, start_over_hint};
 use crate::commands::verify::validator::validate;
 use crate::{CliError, CliResult};
 use aristo_core::proof::ProofFile;
@@ -127,7 +127,7 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
             check_canon_matches_drift(&ws, &index, &discovered)?;
             println!();
             println!("ok: index is up to date (no rewrite needed).");
-            warn_on_counterexamples(&index);
+            warn_on_counterexamples(&ws, &index);
             return Ok(());
         }
         println!();
@@ -176,7 +176,7 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
     let rel = path.strip_prefix(&ws.root).unwrap_or(&path).display();
     let noun = if n == 1 { "annotation" } else { "annotations" };
     println!("ok: stamped {n} {noun} into {rel}");
-    warn_on_counterexamples(&index);
+    warn_on_counterexamples(&ws, &index);
     Ok(())
 }
 
@@ -581,7 +581,7 @@ fn gc_archived_proofs(ws: &crate::Workspace) -> CliResult<()> {
     verify = "test",
     id = "stamp_surfaces_counterexamples_loudly"
 )]
-fn warn_on_counterexamples(index: &IndexFile) {
+fn warn_on_counterexamples(ws: &crate::Workspace, index: &IndexFile) {
     let counterexamples: Vec<(&AnnotationId, &IndexEntry)> = index
         .entries
         .iter()
@@ -600,12 +600,16 @@ fn warn_on_counterexamples(index: &IndexFile) {
         let (file, site) = entry_location(entry);
         eprintln!("    {id}");
         eprintln!("      at {file}:{site}");
+        // A rerun is refused once the attempts are used up.
+        let again = if budget_is_exhausted(ws, id) {
+            start_over_hint(ws, id)
+        } else {
+            format!("aristo verify --rerun --filter id={id}")
+        };
+        eprintln!("      re-verify after fixing: {again}");
     }
     eprintln!();
-    eprintln!(
-        "    Inspect: aristo show <id>     |     Re-verify after fixing: \
-         aristo verify --rerun --filter id=<id>"
-    );
+    eprintln!("    Inspect: aristo show <id>");
 }
 
 fn entry_status(entry: &IndexEntry) -> Status {

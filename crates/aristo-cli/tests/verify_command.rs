@@ -682,25 +682,17 @@ fn terminal_status_without_proof_file_forces_reverify() {
 
 // ─── GAP-9: attempts persistence across re-spawns ─────────────────────
 
-#[test]
-fn pending_carries_prior_attempts_from_existing_proof() {
-    // A rejected proof for an entry leaves attempts=2 (say) on disk.
-    // Next `aristo verify` must include `prior_attempts = 2` so the
-    // skill's next subagent writes attempts=3, not attempts=1.
-    let tmp = tempfile::tempdir().unwrap();
-    let text_h = workspace_with_one_neural_intent(tmp.path(), "my_intent", "the property");
-    let zero_hash = format!("sha256:{}", "0".repeat(64));
-    // Write a proof with attempts=2 that will validate at hash-check
-    // (focal hashes correct) but never gets accepted because we want
-    // it to coexist with the verify-list-time check.
-    let proof = format!(
+/// A proof that reads well, of an attempt that came to no verdict.
+fn inconclusive_proof(text_hash: &str, attempts: u32) -> String {
+    let body_hash = format!("sha256:{}", "0".repeat(64));
+    format!(
         r#"[verdict]
 type = "inconclusive"
 method = "neural"
-produced_at_text_hash = "{text_h}"
-produced_at_body_hash = "{zero_hash}"
+produced_at_text_hash = "{text_hash}"
+produced_at_body_hash = "{body_hash}"
 produced_by = "test@0"
-attempts = 2
+attempts = {attempts}
 property_kind = "invariant"
 
 [inconclusive.gap]
@@ -712,8 +704,20 @@ suggested_text = "something not in the index"
 at_site = "fn x (line 1)"
 rationale = "would close gap"
 "#
-    );
-    write_proof(tmp.path(), "my_intent", &proof);
+    )
+}
+
+#[test]
+fn pending_carries_prior_attempts_from_existing_proof() {
+    // A rejected proof for an entry leaves attempts=2 (say) on disk.
+    // Next `aristo verify` must include `prior_attempts = 2` so the
+    // skill's next subagent writes attempts=3, not attempts=1.
+    let tmp = tempfile::tempdir().unwrap();
+    let text_h = workspace_with_one_neural_intent(tmp.path(), "my_intent", "the property");
+    // Write a proof with attempts=2 that will validate at hash-check
+    // (focal hashes correct) but never gets accepted because we want
+    // it to coexist with the verify-list-time check.
+    write_proof(tmp.path(), "my_intent", &inconclusive_proof(&text_h, 2));
     // Apply once to flip status to Inconclusive.
     aristo_in(tmp.path())
         .args(["verify", "--apply-verdicts"])
@@ -731,7 +735,15 @@ rationale = "would close gap"
     let raw = raw.replace(&text_h, &stale);
     fs::write(&path, raw).unwrap();
 
-    aristo_in(tmp.path()).arg("verify").assert().success();
+    // A rerun continues the count, so it says which attempt this is and how to
+    // start over.
+    aristo_in(tmp.path())
+        .args(["verify", "--rerun", "--filter", "id=my_intent"])
+        .assert()
+        .success()
+        .stderr(contains("my_intent: attempt 3 of 3, the last one"))
+        .stderr(contains("`--rerun` doesn't reset the count"))
+        .stderr(contains("delete .aristo/proofs/my_intent.proof"));
     let task_path = tmp
         .path()
         .join(".aristo/verify-queue/pending/my_intent.toml");
@@ -751,28 +763,7 @@ fn pending_skips_and_warns_when_budget_exhausted() {
     // the user loudly on stderr.
     let tmp = tempfile::tempdir().unwrap();
     let text_h = workspace_with_one_neural_intent(tmp.path(), "stuck_intent", "the property");
-    let zero_hash = format!("sha256:{}", "0".repeat(64));
-    let proof = format!(
-        r#"[verdict]
-type = "inconclusive"
-method = "neural"
-produced_at_text_hash = "{text_h}"
-produced_at_body_hash = "{zero_hash}"
-produced_by = "test@0"
-attempts = 3
-property_kind = "invariant"
-
-[inconclusive.gap]
-description = "stuck"
-unfilled_path = "0"
-[[inconclusive.gap.suggested_annotations]]
-kind = "assume"
-suggested_text = "something not in the index"
-at_site = "fn x (line 1)"
-rationale = "would close gap"
-"#
-    );
-    write_proof(tmp.path(), "stuck_intent", &proof);
+    write_proof(tmp.path(), "stuck_intent", &inconclusive_proof(&text_h, 3));
     aristo_in(tmp.path())
         .args(["verify", "--apply-verdicts"])
         .assert()
@@ -787,12 +778,22 @@ rationale = "would close gap"
     let raw = raw.replace(&text_h, &stale);
     fs::write(&path, raw).unwrap();
 
-    aristo_in(tmp.path())
-        .arg("verify")
-        .assert()
-        .success()
-        .stderr(contains("exhausted the repair budget"))
-        .stderr(contains("stuck_intent"));
+    // The advice has to work: a rerun would be refused again, so it names the
+    // proof to delete and a command without `--rerun`.
+    for args in [
+        &["verify"][..],
+        &["verify", "--rerun", "--filter", "id=stuck_intent"],
+    ] {
+        aristo_in(tmp.path())
+            .args(args)
+            .assert()
+            .success()
+            .stderr(contains("exhausted the repair budget"))
+            .stderr(contains("also not with `--rerun`"))
+            .stderr(contains("delete .aristo/proofs/stuck_intent.proof"))
+            .stderr(contains("aristo verify --filter id=stuck_intent"))
+            .stderr(contains("verify --rerun").not());
+    }
 
     // Queue must NOT have a task file for the budget-exhausted entry.
     let task_path = tmp
@@ -802,4 +803,33 @@ rationale = "would close gap"
         !task_path.exists(),
         "budget-exhausted entry must not be enqueued"
     );
+}
+
+#[test]
+fn deleting_the_proof_of_an_exhausted_entry_starts_the_count_over() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text_h = workspace_with_one_neural_intent(tmp.path(), "my_intent", "the property");
+    write_proof(tmp.path(), "my_intent", &inconclusive_proof(&text_h, 3));
+    // Stale, so that it isn't skipped as a verdict that still holds.
+    let proof_path = tmp.path().join(".aristo/proofs/my_intent.proof");
+    let raw = fs::read_to_string(&proof_path).unwrap();
+    let stale = format!("sha256:{}", "f".repeat(64));
+    fs::write(&proof_path, raw.replace(&text_h, &stale)).unwrap();
+    let verify = || {
+        aristo_in(tmp.path())
+            .args(["verify", "--filter", "id=my_intent"])
+            .assert()
+            .success()
+    };
+    let task_path = tmp
+        .path()
+        .join(".aristo/verify-queue/pending/my_intent.toml");
+    verify().stderr(contains("exhausted the repair budget"));
+    assert!(!task_path.exists());
+
+    fs::remove_file(&proof_path).unwrap();
+    // A first attempt needs no explanation.
+    verify().stderr(contains("attempt").not());
+    let task = fs::read_to_string(&task_path).unwrap();
+    assert!(!task.contains("prior_attempts"), "got:\n{task}");
 }
