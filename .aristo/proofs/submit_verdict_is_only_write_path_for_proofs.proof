@@ -54,7 +54,7 @@ reason = "The Graph match arm passes out unchanged to graph::run, not to the ver
 [[counterexample.violation.trigger_steps.grounds]]
 kind = "code"
 file = "crates/aristo-cli/src/commands/stamp.rs"
-lines = "816-821"
+lines = "817-822"
 code_text_hash = "sha256:eb73baf0f87395a3b0bbaa0fd414f6f0c3db9abbba4d9fb670fc1e0d6a7c230d"
 reason = "A missing proof does not block loading the source index."
 

@@ -79,6 +79,7 @@ pub(crate) fn run(check: bool, skip_canon: bool, refresh_canon: bool, gc: bool) 
         exit_code: 1,
     })?;
     println!("→ Found {} annotations", discovered.len());
+    super::unread::warn_on_unread_claims(&ws);
 
     let (mut entries, parents_map) = build_entries(&discovered, &ws.root)?;
 
